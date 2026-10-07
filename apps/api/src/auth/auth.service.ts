@@ -17,6 +17,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import { Prisma, User } from '@prisma/client';
 import { EventsService } from '../events/events.service';
 import { MailService } from '../mail/mail.service';
+import { ChangePasswordDto } from './dto/change-password.dto';
 
 const PASSWORD_RESET_TOKEN_MINUTES = 30;
 // At most one reset email per address in this period, so the endpoint can't be used to flood an inbox.
@@ -346,5 +347,25 @@ export class AuthService {
     if (this.lastResetEmailAt.has(email)) return false;
     this.lastResetEmailAt.set(email, now);
     return true;
+  }
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const isCurrentValid = await bcrypt.compare(
+      dto.currentPassword,
+      user.passwordHash,
+    );
+    if (!isCurrentValid) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+
+    const newHash = await bcrypt.hash(dto.newPassword, 10);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: newHash },
+    });
+
+    return { success: true };
   }
 }
