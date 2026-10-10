@@ -1,4 +1,6 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+import { loginUrlWithNext } from './next-path';
+
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface ApiError {
   message: string | string[];
@@ -52,7 +54,8 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
     // Refresh failed too — clear tokens and force a real re-login
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
-    window.location.href = '/login';
+    // back to this page after signing in again
+    window.location.href = loginUrlWithNext();
     throw new Error('Session expired, please log in again');
   }
 
@@ -60,7 +63,8 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
     // Not every error response is JSON (e.g. a proxy's HTML error page).
     const errorBody: Partial<ApiError> = await res.json().catch(() => ({}));
     const message = errorBody.message ?? `Request failed (${res.status} ${res.statusText})`;
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+    // the status travels with the error, so pages can tell "not found" from "failed"
+    throw Object.assign(new Error(Array.isArray(message) ? message.join(', ') : message), { status: res.status });
   }
 
   return res.json();
