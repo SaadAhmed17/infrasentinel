@@ -225,6 +225,7 @@ export class RuleEngineService {
       where: {
         ruleType: 'METRIC_THRESHOLD',
         isActive: true,
+        deletedAt: null,
       },
     });
 
@@ -240,6 +241,7 @@ export class RuleEngineService {
       where: {
         ruleType: 'EVENT_FREQUENCY',
         isActive: true,
+        deletedAt: null,
       },
     });
 
@@ -255,6 +257,7 @@ export class RuleEngineService {
       where: {
         ruleType: 'HEARTBEAT_MISSING',
         isActive: true,
+        deletedAt: null,
       },
     });
 
@@ -269,6 +272,7 @@ export class RuleEngineService {
       where: {
         ruleType: 'CREDENTIAL_STUFFING',
         isActive: true,
+        deletedAt: null,
       },
     });
 
@@ -285,6 +289,7 @@ export class RuleEngineService {
       where: {
         ruleType: 'ANOMALY_DETECTION',
         isActive: true,
+        deletedAt: null,
       },
     });
 
@@ -297,7 +302,7 @@ export class RuleEngineService {
     }
 
     const activeUnusualAccessRules = await this.prisma.rule.findMany({
-      where: { ruleType: 'UNUSUAL_ACCESS', isActive: true },
+      where: { ruleType: 'UNUSUAL_ACCESS', isActive: true, deletedAt: null },
     });
     for (const rule of activeUnusualAccessRules) {
       await this.evaluateSafely(rule, () =>
