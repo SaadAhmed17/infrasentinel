@@ -79,9 +79,25 @@ Goal: honest, reproducible numbers for the LSTM detector, measured against basel
 
 M7 and M8 don't depend on M5/M6, but the frozen evaluation model must not be swapped mid-evaluation.
 
+### Frozen evaluation models and T0 (Stage 2 freeze point)
+On 2026-12-05 at 19:24 UTC, the live models were retrained with list A applied in `preprocess.py`. The Dec 5 range was extended to 19:20, and the previous models are backed up in `apps/ai-service/artifacts_backup_before_exclusions/`.
+
+**T0** is each model's `data_end`, the last metric row loaded for training:
+
+| Server | T0 (naive UTC) | Threshold (P95 × 1.0) | Rows excluded |
+|---|---|---|---|
+| InfraServer01 (`7a46cf07`) | 2026-12-05 19:16:26.997 | 0.009242 | 8,703 |
+| InfraServer02 (`1015919d`) | 2026-12-05 19:16:18.206 | 0.009778 | 8,359 |
+| InfraServer03 (`b7a48c13`) | 2026-12-05 19:16:24.972 | 0.012665 | 8,724 |
+
+Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside its range), so the last reading actually trained on is from 2026-10-12.
+
+**Rules until the Stage 2 evaluation is finished:**
+- All dev and test fault labels (and normal periods) must come **after T0**.
+- **These models must not be retrained.** M7 candidates may be built, but they must not be promoted.
+
 ### Next step
-1. **Retrain the frozen evaluation model on cleaned data.** Apply list A to training. Keep the current live models in a backup and don't overwrite them without approval. Needs owner approval before running.
-2. **Then M1.** No milestone starts without approval.
+**M1**, after owner approval.
 
 ## Stage 3: Remaining attack categories
 
