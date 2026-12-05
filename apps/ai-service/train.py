@@ -1,122 +1,200 @@
+"""
+Trains one LSTM-Autoencoder per server from artifacts/<serverId>/prepared/.
+
+Changes in this version (Stage 1 reliability fixes):
+1. The best checkpoint is now a real copy. Before, model.state_dict() returned
+   references to the live weights, so "best" silently became "last epoch".
+2. Fixed random seed, so the same data gives the same model and threshold.
+3. Feature count comes from the prepared data (9 for Linux, fewer if a server
+   lacks a metric), not a hard-coded 9.
+4. One failing server no longer stops the others (artifacts/training_report.json).
+5. config.json records what produced the model: features, data range, row
+   counts, threshold method, seed, best epoch, and per-feature validation error.
+6. Files are written atomically, config.json last, so the running AI service
+   never loads a new model with an old scaler (it reloads when config.json changes).
+
+Unchanged: model architecture (model.py), 20-step windows, hidden size 32, MSE
+loss, early stopping, and the threshold strategy (P95 of validation error, no margin;
+see lstm_config.py).
+"""
+
+import copy
 import json
 import os
+import random
+import shutil
+import traceback
+from datetime import datetime, timezone
 
 import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+import lstm_config as C
 from model import LSTMAutoencoder
 
-ARTIFACTS_DIR = "artifacts"
-WINDOW_SIZE = 20
-NUM_FEATURES = 9
-HIDDEN_SIZE = 32
-EPOCHS = 50
-BATCH_SIZE = 32
-LEARNING_RATE = 0.001
-PATIENCE = 5  # stop early if validation loss doesn't improve for this many epochs in a row
+
+def set_seed(seed: int = C.SEED):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
 
-def load_server_sequences(server_id: str):
-    server_dir = os.path.join(ARTIFACTS_DIR, server_id)
-    train_seq = np.load(os.path.join(server_dir, "train_sequences.npy"))
-    val_seq = np.load(os.path.join(server_dir, "val_sequences.npy"))
-    return train_seq, val_seq
+def snapshot_state(model: nn.Module) -> dict:
+    """An independent copy of the weights (fix for the aliasing bug)."""
+    return copy.deepcopy(model.state_dict())
 
 
-def train_one_server(server_id: str):
-    print(f"\n{'='*60}")
-    print(f"Training model for server: {server_id}")
-    print(f"{'='*60}")
+def compute_threshold(per_window_error: np.ndarray) -> float:
+    return float(np.percentile(per_window_error, C.THRESHOLD_PERCENTILE) * C.THRESHOLD_MARGIN)
 
-    train_seq, val_seq = load_server_sequences(server_id)
 
+def _atomic_write_bytes(path: str, data: bytes):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def train_one_server(server_id: str, artifacts_dir: str | None = None, epochs: int = C.EPOCHS) -> dict:
+    artifacts_dir = artifacts_dir or C.ARTIFACTS_DIR
+    server_dir = os.path.join(artifacts_dir, server_id)
+    prep_dir = os.path.join(server_dir, "prepared")
+
+    with open(os.path.join(prep_dir, "meta.json")) as f:
+        meta = json.load(f)
+    train_seq = np.load(os.path.join(prep_dir, "train_sequences.npy"))
+    val_seq = np.load(os.path.join(prep_dir, "val_sequences.npy"))
+    num_features = len(meta["features"])
+
+    print(f"\n{'=' * 60}\nTraining {server_id}: {num_features} features, "
+          f"{len(train_seq)} train / {len(val_seq)} val windows\n{'=' * 60}")
+
+    set_seed()
     train_tensor = torch.tensor(train_seq, dtype=torch.float32)
     val_tensor = torch.tensor(val_seq, dtype=torch.float32)
-
-    train_loader = DataLoader(TensorDataset(
-        train_tensor), batch_size=BATCH_SIZE, shuffle=True)
+    generator = torch.Generator().manual_seed(C.SEED)
+    train_loader = DataLoader(TensorDataset(train_tensor), batch_size=C.BATCH_SIZE,
+                              shuffle=True, generator=generator)
     val_loader = DataLoader(TensorDataset(val_tensor),
-                            batch_size=BATCH_SIZE, shuffle=False)
+                            batch_size=C.BATCH_SIZE, shuffle=False)
 
-    model = LSTMAutoencoder(num_features=NUM_FEATURES,
-                            window_size=WINDOW_SIZE, hidden_size=HIDDEN_SIZE)
-    optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
+    model = LSTMAutoencoder(num_features=num_features,
+                            window_size=C.WINDOW_SIZE, hidden_size=C.HIDDEN_SIZE)
+    optimizer = torch.optim.Adam(model.parameters(), lr=C.LEARNING_RATE)
     loss_fn = nn.MSELoss()
 
-    best_val_loss = float("inf")
+    best_val_loss, best_epoch, best_state = float("inf"), 0, None
     epochs_without_improvement = 0
-    best_model_state = None
+    history = []
 
-    for epoch in range(1, EPOCHS + 1):
+    for epoch in range(1, epochs + 1):
         model.train()
         train_losses = []
         for (batch,) in train_loader:
             optimizer.zero_grad()
-            reconstructed = model(batch)
-            loss = loss_fn(reconstructed, batch)
+            loss = loss_fn(model(batch), batch)
             loss.backward()
             optimizer.step()
             train_losses.append(loss.item())
 
         model.eval()
-        val_losses = []
         with torch.no_grad():
-            for (batch,) in val_loader:
-                reconstructed = model(batch)
-                loss = loss_fn(reconstructed, batch)
-                val_losses.append(loss.item())
+            val_losses = [loss_fn(model(b), b).item() for (b,) in val_loader]
 
-        avg_train_loss = np.mean(train_losses)
-        avg_val_loss = np.mean(val_losses)
+        avg_train, avg_val = float(
+            np.mean(train_losses)), float(np.mean(val_losses))
+        history.append(
+            {"epoch": epoch, "train_loss": avg_train, "val_loss": avg_val})
         print(
-            f"Epoch {epoch:3d}/{EPOCHS} — train_loss: {avg_train_loss:.6f}  val_loss: {avg_val_loss:.6f}")
+            f"Epoch {epoch:3d}/{epochs}  train_loss: {avg_train:.6f}  val_loss: {avg_val:.6f}")
 
-        if avg_val_loss < best_val_loss:
-            best_val_loss = avg_val_loss
-            best_model_state = model.state_dict()
+        if avg_val < best_val_loss:
+            best_val_loss, best_epoch = avg_val, epoch
+            best_state = snapshot_state(model)
             epochs_without_improvement = 0
         else:
             epochs_without_improvement += 1
-            if epochs_without_improvement >= PATIENCE:
-                print(f"Early stopping — no improvement for {PATIENCE} epochs")
+            if epochs_without_improvement >= C.PATIENCE:
+                print(
+                    f"Early stopping: no improvement for {C.PATIENCE} epochs")
                 break
 
-    # Restore the best-performing version of the model, not necessarily the last epoch
-    model.load_state_dict(best_model_state)
-
-    # Compute the anomaly threshold: reconstruction error on validation (normal) data.
-    # Anything reconstructing worse than this, later, is flagged as anomalous.
+    model.load_state_dict(best_state)  # genuinely the best epoch now
     model.eval()
     with torch.no_grad():
-        val_reconstructed = model(val_tensor)
-        per_sequence_error = torch.mean(
-            (val_reconstructed - val_tensor) ** 2, dim=(1, 2)).numpy()
+        sq_err = ((model(val_tensor) - val_tensor) ** 2).numpy()
+    per_window_error = sq_err.mean(axis=(1, 2))
+    threshold = compute_threshold(per_window_error)
+    # Per-feature validation error, saved now for explainable alerts later (Stage 4).
+    per_feature_pct = np.percentile(sq_err.mean(
+        axis=1), C.THRESHOLD_PERCENTILE, axis=0)
 
-    threshold = float(np.percentile(per_sequence_error, 95))
-    print(
-        f"Anomaly threshold (95th percentile of validation reconstruction error): {threshold:.6f}")
+    print(f"Best epoch {best_epoch}, val_loss {best_val_loss:.6f}")
+    print(f"Anomaly threshold = P{C.THRESHOLD_PERCENTILE} of validation error x "
+          f"{C.THRESHOLD_MARGIN} = {threshold:.6f}")
 
-    server_dir = os.path.join(ARTIFACTS_DIR, server_id)
-    torch.save(model.state_dict(), os.path.join(server_dir, "model.pt"))
+    config = {
+        "window_size": C.WINDOW_SIZE,
+        "num_features": num_features,
+        "hidden_size": C.HIDDEN_SIZE,
+        "features": meta["features"],
+        "skewed_features": meta["skewed_features"],
+        "max_gap_seconds": C.MAX_GAP_SECONDS,
+        "anomaly_threshold": threshold,
+        "threshold_method": f"P{C.THRESHOLD_PERCENTILE} of validation window error x {C.THRESHOLD_MARGIN}",
+        "validation_error_p50": float(np.percentile(per_window_error, 50)),
+        f"validation_error_p{C.THRESHOLD_PERCENTILE}": float(np.percentile(per_window_error, C.THRESHOLD_PERCENTILE)),
+        f"per_feature_val_error_p{C.THRESHOLD_PERCENTILE}": dict(zip(meta["features"], map(float, per_feature_pct))),
+        "best_epoch": best_epoch,
+        "epochs_run": len(history),
+        "best_val_loss": best_val_loss,
+        "seed": C.SEED,
+        "data": {k: meta[k] for k in ("data_start", "data_end", "rows_total", "rows_usable",
+                                      "train_windows", "val_windows", "segments_used")},
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "loss_history": history,
+    }
 
-    with open(os.path.join(server_dir, "config.json"), "w") as f:
-        json.dump({
-            "window_size": WINDOW_SIZE,
-            "num_features": NUM_FEATURES,
-            "hidden_size": HIDDEN_SIZE,
-            "anomaly_threshold": threshold,
-            "best_val_loss": best_val_loss,
-        }, f, indent=2)
+    # Write weights and scaler first, config.json last (the AI service reloads on config change).
+    model_tmp = os.path.join(server_dir, "model.pt.tmp")
+    torch.save(model.state_dict(), model_tmp)
+    os.replace(model_tmp, os.path.join(server_dir, "model.pt"))
+    shutil.copyfile(os.path.join(prep_dir, "scaler.pkl"),
+                    os.path.join(server_dir, "scaler.pkl.tmp"))
+    os.replace(os.path.join(server_dir, "scaler.pkl.tmp"),
+               os.path.join(server_dir, "scaler.pkl"))
+    _atomic_write_bytes(os.path.join(server_dir, "config.json"),
+                        json.dumps(config, indent=2).encode())
 
-    print(f"Saved model and config to {server_dir}/")
+    print(f"Saved model, scaler and config to {server_dir}")
+    return config
+
+
+def run_all(artifacts_dir: str | None = None) -> dict:
+    artifacts_dir = artifacts_dir or C.ARTIFACTS_DIR
+    report = {}
+    server_ids = sorted(
+        d for d in os.listdir(artifacts_dir)
+        if os.path.isfile(os.path.join(artifacts_dir, d, "prepared", "meta.json"))
+    )
+    for sid in server_ids:
+        try:
+            cfg = train_one_server(sid, artifacts_dir)
+            report[sid] = {"status": "trained", "threshold": cfg["anomaly_threshold"],
+                           "best_epoch": cfg["best_epoch"], "features": cfg["num_features"]}
+        except Exception as e:  # noqa: BLE001 - one bad server must not stop the rest
+            report[sid] = {"status": "failed",
+                           "reason": f"{type(e).__name__}: {e}"}
+            print(f"[failed] {sid}: {e}")
+            traceback.print_exc()
+
+    with open(os.path.join(artifacts_dir, "training_report.json"), "w") as f:
+        json.dump({"generated_at": datetime.now(
+            timezone.utc).isoformat(), "servers": report}, f, indent=2)
+    return report
 
 
 if __name__ == "__main__":
-    server_ids = [
-        d for d in os.listdir(ARTIFACTS_DIR)
-        if os.path.isdir(os.path.join(ARTIFACTS_DIR, d))
-    ]
-    for server_id in server_ids:
-        train_one_server(server_id)
+    run_all()
