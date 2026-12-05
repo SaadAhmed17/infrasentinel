@@ -1,85 +1,137 @@
+"""
+Live anomaly scoring for one server.
+
+Changes in this version (Stage 1 reliability fixes):
+1. Fetches only the newest INFERENCE_FETCH_ROWS rows instead of the whole history.
+2. Freshness check: if the newest reading is older than STALE_AFTER_SECONDS the
+   server is offline, so no verdict is given (status "stale").
+3. Only a gap-free run of 20 readings is scored, never readings stitched across
+   an agent restart (status "insufficient_data" until 20 contiguous readings exist).
+4. The model cache reloads automatically when config.json changes, so a retrained
+   model goes live without restarting the AI service.
+5. Uses the server's own feature list from config.json. Models trained before this
+   change (no "features" key) keep working with the original 9 features.
+
+The response keeps the same fields as before. When no verdict can be given it
+still includes "error", which NestJS already treats as "no score, no alert".
+"""
+
 import json
 import os
 import pickle
+from datetime import datetime, timezone
 
 import numpy as np
+import pandas as pd
 import torch
 
-from data_pipeline import FEATURE_COLUMNS, load_metrics_for_server
+import lstm_config as C
 from model import LSTMAutoencoder
-from preprocess import SKEWED_COLUMNS, WINDOW_SIZE
 
-ARTIFACTS_DIR = os.path.join(os.path.dirname(
-    os.path.abspath(__file__)), "artifacts")
-
-# Cache loaded models/scalers in memory so we don't reload from disk on every single request
-_model_cache = {}
+# serverId -> (config.json modification time, artifacts)
+_model_cache: dict = {}
 
 
-def load_server_artifacts(server_id: str):
-    """Load (and cache) a server's trained model, scaler, and config."""
-    if server_id in _model_cache:
-        return _model_cache[server_id]
+def load_server_artifacts(server_id: str, artifacts_dir: str | None = None):
+    server_dir = os.path.join(artifacts_dir or C.ARTIFACTS_DIR, server_id)
+    config_path = os.path.join(server_dir, "config.json")
+    if not os.path.isfile(config_path):
+        return None
 
-    server_dir = os.path.join(ARTIFACTS_DIR, server_id)
+    mtime = os.path.getmtime(config_path)
+    cached = _model_cache.get(server_id)
+    if cached and cached[0] == mtime:
+        return cached[1]
 
-    if not os.path.exists(server_dir):
-        return None  # this server has never been trained on — no model exists yet
-
-    with open(os.path.join(server_dir, "config.json")) as f:
+    with open(config_path) as f:
         config = json.load(f)
+    # Backward compatibility with models trained before per-server feature sets.
+    features = config.get("features", list(C.FEATURE_COLUMNS))
+    skewed = config.get("skewed_features", [c for c in C.SKEWED_COLUMNS if c in features])
 
-    model = LSTMAutoencoder(
-        num_features=config["num_features"],
-        window_size=config["window_size"],
-        hidden_size=config["hidden_size"],
-    )
-    model.load_state_dict(torch.load(os.path.join(server_dir, "model.pt")))
+    model = LSTMAutoencoder(num_features=len(features), window_size=config["window_size"],
+                            hidden_size=config["hidden_size"])
+    model.load_state_dict(torch.load(os.path.join(server_dir, "model.pt"), map_location="cpu"))
     model.eval()
-
     with open(os.path.join(server_dir, "scaler.pkl"), "rb") as f:
         scaler = pickle.load(f)
 
-    artifacts = {"model": model, "scaler": scaler, "config": config}
-    _model_cache[server_id] = artifacts
+    artifacts = {"model": model, "scaler": scaler, "config": config,
+                 "features": features, "skewed": skewed}
+    _model_cache[server_id] = (mtime, artifacts)
     return artifacts
 
 
-def score_server(server_id: str):
-    """
-    Pull this server's most recent WINDOW_SIZE readings, run them through its trained
-    model, and return an anomaly score + whether it crosses that server's threshold.
-    """
-    artifacts = load_server_artifacts(server_id)
+def _to_naive_utc(series: pd.Series) -> pd.Series:
+    ts = pd.to_datetime(series)
+    if ts.dt.tz is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    return ts
+
+
+def latest_contiguous_window(df: pd.DataFrame, features: list[str], window: int) -> pd.DataFrame | None:
+    """Newest `window` rows with no gap > MAX_GAP_SECONDS between them, or None."""
+    df = df.dropna(subset=features).reset_index(drop=True)
+    if len(df) < window:
+        return None
+    gaps = _to_naive_utc(df["timestamp"]).diff().dt.total_seconds().to_numpy()
+    start = len(df) - 1
+    while start > 0 and gaps[start] <= C.MAX_GAP_SECONDS:
+        start -= 1
+        if len(df) - start >= window:
+            break
+    run = df.iloc[start:]
+    return run.tail(window).reset_index(drop=True) if len(run) >= window else None
+
+
+def score_server(server_id: str, loader=None, now: datetime | None = None,
+                 artifacts_dir: str | None = None) -> dict:
+    artifacts = load_server_artifacts(server_id, artifacts_dir)
     if artifacts is None:
-        return {"error": f"No trained model exists for server {server_id}"}
+        return {"serverId": server_id, "status": "no_model",
+                "error": f"No trained model exists for server {server_id}"}
 
-    df = load_metrics_for_server(server_id)
-    df = df.dropna(subset=FEATURE_COLUMNS).reset_index(drop=True)
+    if loader is None:
+        from data_pipeline import load_recent_metrics
+        loader = load_recent_metrics
 
-    if len(df) < WINDOW_SIZE:
-        return {"error": f"Not enough recent data — need {WINDOW_SIZE} readings, have {len(df)}"}
+    features, window = artifacts["features"], artifacts["config"]["window_size"]
+    df = loader(server_id, C.INFERENCE_FETCH_ROWS)
+    if df is None or len(df) == 0:
+        return {"serverId": server_id, "status": "insufficient_data", "error": "No metrics received yet"}
 
-    recent_window = df.tail(WINDOW_SIZE).copy()
+    # Freshness: never give a verdict on old data. Timestamps are stored as UTC.
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    last_seen = _to_naive_utc(df["timestamp"]).iloc[-1].to_pydatetime()
+    age = (now - last_seen).total_seconds()
+    if age > C.STALE_AFTER_SECONDS:
+        return {"serverId": server_id, "status": "stale", "lastSeenSecondsAgo": round(age),
+                "error": f"Latest metrics are {round(age)}s old; server appears offline"}
 
-    for col in SKEWED_COLUMNS:
-        recent_window[col] = np.log1p(recent_window[col])
+    recent = latest_contiguous_window(df, features, window)
+    if recent is None:
+        return {"serverId": server_id, "status": "insufficient_data", "lastSeenSecondsAgo": round(age),
+                "error": f"Need {window} consecutive readings without gaps; collecting"}
 
-    scaled = artifacts["scaler"].transform(recent_window[FEATURE_COLUMNS])
-    sequence = torch.tensor(scaled, dtype=torch.float32).unsqueeze(
-        0)  # add batch dimension: (1, 20, 9)
+    for col in artifacts["skewed"]:
+        recent[col] = np.log1p(recent[col].clip(lower=0))
+
+    scaler = artifacts["scaler"]
+    # Old scalers were fitted on a DataFrame (with column names), new ones on arrays.
+    values = recent[features] if hasattr(scaler, "feature_names_in_") else recent[features].to_numpy()
+    sequence = torch.tensor(scaler.transform(values), dtype=torch.float32).unsqueeze(0)
 
     with torch.no_grad():
-        reconstructed = artifacts["model"](sequence)
-        error = torch.mean((reconstructed - sequence) ** 2).item()
+        error = torch.mean((artifacts["model"](sequence) - sequence) ** 2).item()
 
     threshold = artifacts["config"]["anomaly_threshold"]
-    is_anomaly = error > threshold
-
     return {
         "serverId": server_id,
+        "status": "ok",
         "reconstructionError": round(error, 6),
         "threshold": round(threshold, 6),
-        "isAnomaly": is_anomaly,
-        "windowSize": WINDOW_SIZE,
+        "isAnomaly": error > threshold,
+        "windowSize": window,
+        "features": features,
+        "lastSeenSecondsAgo": round(age),
     }
