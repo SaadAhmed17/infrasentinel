@@ -37,7 +37,9 @@ For the whole session (fault slots **and** normal periods):
   - An event is refused if the bound is wider than ±1 s.
 - **Metric time vs API time.** Run `python eval/clock_check.py --api-url <same API_URL as the VMs> --record --note "<session> start"` on the laptop at the start and end of each session.
   - It measures `Metric.timestamp − API time` from each server's last heartbeat.
-  - First measurement (2026-12-05): **+0.24 to +0.48 s** (database latency), so no correction is needed.
+  - Measured on 2026-12-05: **+0.23 s** on all three servers, which is one database round trip. No correction is needed.
+  - `Metric.timestamp` is stamped by the API host's clock (the laptop), not by Neon, so labels and metrics share one clock.
+  - The VMs reach the API at the VMware host address on port 3001 (their `API_URL`). Pass only the URL to `--api-url`, not `API_URL=...`.
   - If the verdict ever says CHECK, M3 must correct label times.
 
 ## Fault catalogue (dev: 36 fault slots = 3 VMs × 6 types × 2 intensities)

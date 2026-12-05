@@ -48,7 +48,8 @@ Current status, verified results, known issues and next steps. Feature history l
 | Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
-| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | Not started | needed for defence; see Development Plan, Stage 2 |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); M2–M9 pending |
+| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | 26 tests; dry run on InfraServer01 passed (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
 
@@ -90,6 +91,23 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | K9 | Low | Refresh tokens are stateless: no revocation on logout or password change. Tokens live in `localStorage`. | `auth.service.ts`, web |
 | K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. `apps/api/.env.example` contains real-looking JWT secrets and `apps/agent/.env.example` a real-looking API key. README's "9 remaining" attack types lists only 8 names. | docs |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
+
+## Stage 2 M1 dry run (2026-12-05, InfraServer01)
+
+| Check | Result |
+|---|---|
+| Script copied intact | sha256 `dcf94c22…` matches commit `d026832` |
+| VM | hostname `server1`, Python 3.12.3, stress-ng 0.17.06, 10.4 GiB free disk, loopback present |
+| Env guard | `--server InfraServer02` with `.env.server1` → `REFUSED`, exit 2 |
+| Clock (VM → API at the VMware host address, port 3001) | API − VM = −0.915 s ± 0.002 s over 3 measurements, RTT 2.5 ms |
+| Label | 1 dry-run row written; passes `inject_faults.py validate` |
+| `Metric.timestamp` − API time (`clock_check.py`) | +0.231 / +0.233 / +0.236 s on all 3 servers, about one DB round trip (224 ms). Verdict OK, no correction needed |
+| Memory on VM1 | 1,915 MiB total, 714 MiB available: memory and memory_ramp **high** (30 % = 575 MiB) would be refused by the 200 MiB floor. Open decision before the dev schedule |
+
+**Which clock stamps `Metric.timestamp`?** The API host's clock (Prisma fills `now()`), not Neon's.
+- The API runs on the laptop, and the laptop is about 2.4–2.5 s behind Neon.
+- If Neon stamped the row, `Metric − heartbeat` would be about 2.7 s. It is 0.23 s.
+- So labels (API time) and metrics share the laptop clock, and drift of the laptop against real time does not affect alignment.
 
 ## Next steps
 

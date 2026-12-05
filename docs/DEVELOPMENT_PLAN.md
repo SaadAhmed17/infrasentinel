@@ -97,7 +97,11 @@ Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside it
 - **These models must not be retrained.** M7 candidates may be built, but they must not be promoted.
 
 ### Next step
-**M1**, after owner approval.
+- **M1 is done.** The dry run on InfraServer01 passed on 2026-12-05; see PROGRESS.md.
+- **Open before the dev schedule:**
+  - memory-fault intensities: VM1 has only about 714 MiB available, so 30 % of RAM is refused;
+  - whether "combined" high should differ from low.
+- **Then M2**, after owner approval.
 
 ## Stage 3: Remaining attack categories
 
