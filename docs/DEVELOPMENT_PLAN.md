@@ -108,18 +108,17 @@ Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside it
   - The VMs are named `server1`, `server2` and `server3`, and `/etc/hosts` was fixed to match.
   - The API runs on the laptop at `http://192.168.247.1:3001` (the VMware host address); this is the VMs' `API_URL`.
 
-### Decisions made by the owner (not yet implemented)
+### Decisions made by the owner (implemented 2026-12-06)
 | # | Decision |
 |---|---|
-| a | **Memory faults** (memory and memory_ramp): low **10 %** of RAM, high **20 %**; keep the 200 MiB floor. Reason: VM1 has ~714 MiB available, so 30 % (575 MiB) would be refused. |
+| a | **Memory faults** (memory and memory_ramp): low **10 %** of RAM, high **20 %**; keep the 200 MiB floor. Reason: VM1 has ~714 MiB available, so 30 % (575 MiB) would be refused. VM3 needed memory freed first (524 → 767 MiB available). |
 | b | **Combined:** low = CPU 50 % + memory 10 % + network 5 MB/s; high = CPU 70 % + memory 15 % + network 10 MB/s. |
-| c | **The dev schedule is split into 2 sessions** (`plan --parts 2`). The owner gives the start times (UTC) next session. |
+| c | **The dev schedule is split into 2 sessions**, seed 42: part 1 on 2026-12-06 05:00–10:15 UTC, part 2 on 11:00–16:15 UTC. |
 
 ### Next steps
-1. Update the `INTENSITY` catalogue in `eval/inject_faults.py` and its tests (`tests/test_inject_faults.py`, command strings) to match decisions a and b, and the catalogue table in `eval/PROTOCOL.md`. Run the tests and ruff, then commit.
-2. Generate the dev schedule as 2 parts, using the owner's start times and seed 42 unless the owner says otherwise, and commit it to `eval/schedules/`.
-3. Give the owner the copy and `tmux` start commands for all 3 VMs (`run --server InfraServer0N --env-file ~/agent/.env.serverN --schedule …`), plus the clock check with `--record` at the start and end of each session.
-4. **M2 has not started.** It needs owner approval.
+1. Run the 2 dev sessions on all 3 VMs (commands in PROTOCOL.md, "Running a fault session"). Check `free -m` on each VM first: 20 % needs at least 583 MiB available on the 1,915 MiB VMs.
+2. After each session, copy the labels back, append them to `eval/labels/dev.jsonl`, run `validate`, commit, and record the results in PROGRESS.md.
+3. **M2 has not started.** It needs owner approval.
 
 ## Stage 3: Remaining attack categories
 

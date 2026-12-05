@@ -49,7 +49,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
 | Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); M2–M9 pending |
-| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | 26 tests; dry run on InfraServer01 passed (below) |
+| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev schedule generated 2026-12-06, not yet run (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
 
@@ -102,7 +102,24 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | Clock (VM → API at the VMware host address, port 3001) | API − VM = −0.915 s ± 0.002 s over 3 measurements, RTT 2.5 ms |
 | Label | 1 dry-run row written; passes `inject_faults.py validate` |
 | `Metric.timestamp` − API time (`clock_check.py`) | +0.231 / +0.233 / +0.236 s on all 3 servers, about one DB round trip (224 ms). Verdict OK, no correction needed |
-| Memory on VM1 | 1,915 MiB total, 714 MiB available: memory and memory_ramp **high** (30 % = 575 MiB) would be refused by the 200 MiB floor. Open decision before the dev schedule |
+| Memory on VM1 | 1,915 MiB total, 714 MiB available: memory and memory_ramp **high** (30 % = 575 MiB) would be refused by the 200 MiB floor. Resolved: memory sizes lowered (below) |
+
+### VM2 and VM3 dry runs (2026-12-05)
+| Check | VM2 (InfraServer02) | VM3 (InfraServer03) |
+|---|---|---|
+| Script | sha256 `dcf94c22…`, same as VM1 | same |
+| VM | `server2`, Python 3.12.3, stress-ng 0.17.06, 5.0 GiB free disk, loopback present | `server3`, same versions, 10.7 GiB free disk, loopback present |
+| Memory | 2,920 MiB total, 1,576 MiB available | 1,915 MiB total, 524 MiB available at first. 20 % (383 MiB) would still have been refused. After the owner freed memory, the owner reported 767 MiB available (184 MiB above the floor at 20 %) |
+| Clock API − VM | −0.689 s ± 0.002 s, RTT 2.0–2.3 ms | −1.049 s ± 0.002 s, RTT 2.1 ms |
+| Label | dry-run row, `status: completed`, `dry_run: true` | same |
+| `clock_check.py` (laptop) | Metric − API +0.23 to +0.27 s, verdict OK | +0.22 to +0.24 s, verdict OK |
+
+### Dev schedule ready (2026-12-06)
+- **Catalogue updated** (decisions a and b): memory and memory_ramp are now 10 % / 20 % of RAM. Combined high is now CPU 70 % + memory 15 % + network 10 MB/s (before, it was a copy of low). Commit `df6fdb4`.
+- **Fix:** `plan` now writes schedules with LF line endings. On Windows it wrote CRLF, so the `schedule_sha256` recorded on the VMs would not have matched the committed file. Commit `bbca87a`.
+- **Tests:** 61 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
+- **Schedule:** `eval/schedules/dev-s42-p1of2.json` covers 2026-12-06 05:00–10:15 UTC, and `dev-s42-p2of2.json` covers 11:00–16:15 UTC. Together they hold 42 slots, 14 per VM, with no VM stressed twice in a row. Commit `55c69c8`. Script sha256 `5c5027e7…`.
+- **Not yet run.** Labels will be recorded here after each session.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
