@@ -1,0 +1,105 @@
+# Development Plan
+
+Upcoming work, in priority order, with acceptance criteria. Known-issue IDs (K1…) refer to [PROGRESS.md](PROGRESS.md). Nothing here is implemented yet unless PROGRESS.md says so. Every stage requires owner approval before work starts.
+
+## Stage 1: Security & correctness fixes (highest priority)
+
+Small, independent fixes. Each gets its own commit and test.
+
+| # | Task | Acceptance criteria |
+|---|---|---|
+| 1.1 | **K1**: stop returning `apiKey` from `getServerMetrics` (use `select`, like `listServers`) | Response has no `apiKey`; unit test asserts it; web server page still renders |
+| 1.2 | **K2**: decide how null-org (pre-auth) events reach tenant rules. Options: (a) only match events whose email maps to the rule's org, (b) keep a platform-level view separate from tenant alerts | Decision recorded in TECHNICAL_DECISIONS.md; test proves org A's rule never alerts on org B's data |
+| 1.3 | **K3**: copy the best weights (`copy.deepcopy(model.state_dict())`) in `train.py` | **Done** in the Stage 1 LSTM reliability package |
+| 1.4 | **K4/K5**: index the incident after alerts are linked; re-index on status change | New incident's embedding content includes its alerts; status change is reflected after update |
+| 1.5 | **K8**: DTO with `@IsEnum(IncidentStatus)` for the status update | Invalid status → 400 |
+| 1.6 | Extend tests: tenant isolation for servers/incidents/rules, RBAC denial, incident cascade | New specs pass; consider adding `pnpm --filter api test` to CI |
+
+## Stage 2: LSTM evaluation (plan approved 2026-12-05)
+
+Goal: honest, reproducible numbers for the LSTM detector, measured against baselines, plus a safe retrain workflow and cold-start states. Built on the Stage 1 reliability package (gap-aware windows, deepcopy fix for K3, auto-reload for K7, stale/offline handling), which is already committed.
+
+### Approved design (summary)
+- **Labels:** git-tracked JSONL under `apps/ai-service/eval/`, written by `inject_faults.py`. Each record holds a seeded schedule, the VM clock and the database clock (`SELECT now()`) at start and end, and staggered slots. A written protocol covers normal and benign-busy periods.
+- **Frozen evaluation model:** one model per server, trained up to a cutoff and not retrained during Stage 2. Order: collect dev data → tune → write the success criteria down → only then generate and collect the sealed test set.
+- **`evaluate.py`** replays `score_server()` step by step. It reports:
+  - event-level recall, detection latency and false alarms per server-day (the headline numbers);
+  - window-level precision, recall, F1, FPR and PR-AUC;
+  - an alert simulation that replays the rule engine;
+  - Wilson and block-bootstrap confidence intervals.
+  Output goes to `eval/results/` with all hashes. `--split test` requires `--final`.
+- **Baselines:** a per-feature z-score (same training rows, same P95 calibration) and the existing `METRIC_THRESHOLD` rules.
+- **Retrain workflow:** candidate → gate on dev labels → promote (archive to `history/`, atomic install) → rollback.
+- **Cold-start states:** `NO_DATA`, `COLLECTING`, `READY_TO_TRAIN`, `PENDING_APPROVAL` and `ACTIVE`, carried from ai-service through NestJS to the server badge.
+
+### Decisions (all approved as recommended)
+| # | Decision | Approved choice |
+|---|---|---|
+| 1 | Dev vs test size | Dev: 30 fault events (10 per VM: 5 types × 2 intensities) + 24 h normal per VM. Test: 60 events + 48 h normal per VM |
+| 1b | Benign-busy counts as normal | Yes (idle + benign) |
+| 2 | Threshold tuning | Dev data only. Grid: percentile {95, 99} × margin {1.0, 1.25, 1.5, 2.0}. Pick the highest event recall with ≤ 1 false alarm per server-day. Lock the setting if high-intensity recall ≥ 80 %, false alarms ≤ 1 per server-day and median latency ≤ 3 min. The final value needs owner approval |
+| 3 | k readings in a row | Measure k ∈ {1, 2, 3} on dev; prior k = 2 rule-engine ticks |
+| 4 | First model / retrain promotion | Manual for a new server, after sanity checks. Retrains: automatic gate + one-command confirm |
+| 5 | z-score during cold start | No |
+| 6 | Label storage | Git-tracked JSONL |
+| 7 | Old stress-ng runs in training data | Resolved by exclusion list A (below) |
+| 8 | VM vs DB clock alignment | Record both clocks at each injection start and end |
+| 9 | Static-rule baseline | Yes, alongside z-score |
+| 10 | Shadow mode | Deferred |
+
+### Clean training data: exclusion list A (decided 2026-12-05)
+- **List A chosen.** It removes the `load_variation.sh` periods (Aug 8/9–16) and the matched manual 800M stress runs (Oct 1 and Oct 3), each with a ±10 min buffer.
+  - Ranges are in [`apps/ai-service/eval/exclusions.json`](../apps/ai-service/eval/exclusions.json).
+  - The analysis is in `apps/ai-service/eval/analysis/`. It needs the evidence files in `eval/evidence/` and only reads.
+- **Usable hours left:**
+
+  | VM | As trained | After list A |
+  |---|---|---|
+  | VM1 | 92.6 h | 71.6 h |
+  | VM2 | 92.0 h | 71.9 h |
+  | VM3 | 91.0 h | 69.8 h |
+
+  All three stay above the 12 h minimum.
+- **List B rejected.** List B added every other calibrated-rule hit, which removes VM3's real normal workload (VM3 down to 63.7 h).
+- The 2026-12-05 15:50–17:57 UTC manual load test is **excluded from future retrains**.
+- The method and its limitations are recorded in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) (D20–D22).
+
+### Milestones (each approved separately, own tests and commit)
+| # | Milestone | Touches | Done when |
+|---|---|---|---|
+| M1 | Label format + `inject_faults.py` (seeded schedule, both clocks, staggering) + written protocol for normal periods | `apps/ai-service/eval/` | A dry run on 1 VM writes valid labels, and the clock offset is recorded |
+| M2 | Training leaves out labelled periods + buffer | `preprocess.py`, tests | A test shows no training window overlaps any label; existing tests still pass |
+| M3 | `evaluate.py`: replay, all metrics, intervals, report, `--final` lock | `eval/`, tests | Synthetic data gives the known answers, and a rerun reproduces the same report |
+| M4 | `baseline_zscore.py` + static-rule baseline in the same harness | `eval/`, tests | Runs side by side on synthetic data |
+| M5 | Collect dev data; tune threshold and k; write down and lock criteria | data + docs | Dev report committed; locked values recorded in TECHNICAL_DECISIONS.md |
+| M6 | Generate the test schedule, collect it, **one** final evaluation | data + docs | Final report with intervals in PROGRESS.md |
+| M7 | Candidate / promote / rollback | `train.py`, `promote.py`, `rollback.py`, tests | Candidate can't go live without the command; rollback is tested |
+| M8 | Cold-start states through ai-service → NestJS → badge | ai-service, `anomaly.service.ts`, server page | Each state shows correctly; responses still include `error` |
+| M9 | Apply the locked threshold and k to live, only if M5 changes them | `lstm_config.py`, `rule-engine.service.ts` | Separate owner approval |
+
+M7 and M8 don't depend on M5/M6, but the frozen evaluation model must not be swapped mid-evaluation.
+
+### Next step
+1. **Retrain the frozen evaluation model on cleaned data.** Apply list A to training. Keep the current live models in a backup and don't overwrite them without approval. Needs owner approval before running.
+2. **Then M1.** No milestone starts without approval.
+
+## Stage 3: Remaining attack categories
+
+The README lists these as pending: data exfiltration, log tampering, port scanning, ransomware, insider threat, cryptomining, direct DB attack, DoS (partly covered by LSTM). The README says 9 remain but names 8; confirm the full list of 15 against the scope document.
+
+Approach: reuse existing rule types where possible before adding new ones.
+- Cryptomining and DoS: `METRIC_THRESHOLD` (CPU/load/network) plus `ANOMALY_DETECTION`.
+- Data exfiltration: `NETWORK_OUT` threshold or anomaly.
+- New agent events (e.g. log-file truncation, new listening ports) would follow the `ssh_log_agent.py` → `POST /log-event` → `EVENT_FREQUENCY` pattern.
+
+**Acceptance per type:** a rule or preset exists, a controlled simulation on a VM produces an alert and incident, and the evidence is captured in PROGRESS.md.
+
+## Stage 4: Product completeness
+
+- Email notifications for new HIGH/CRITICAL incidents, and invitation emails (currently links are shared manually).
+- Configurable CORS origin and deployment configuration (K11).
+- Clean up docs: fix the README port, replace secrets in `.env.example` with placeholders and rotate any real values (K10).
+
+## Out of scope for the FYP
+
+- Billing/subscription tiers (README: "planned for commercial launch").
