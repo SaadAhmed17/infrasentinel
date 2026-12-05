@@ -1,0 +1,76 @@
+"""
+Single source of truth for every LSTM pipeline setting.
+
+Before this file existed, WINDOW_SIZE, the feature list and the artifacts path
+were copied into several scripts, and ARTIFACTS_DIR was a relative path that
+broke depending on which folder a script was launched from.
+"""
+
+import os
+
+# Absolute path next to this file, so it works no matter where Python is started.
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ARTIFACTS_DIR = os.path.join(BASE_DIR, "artifacts")
+
+# --- Features -----------------------------------------------------------------
+# All features the agent can send, in a fixed order.
+FEATURE_COLUMNS = [
+    "cpuUsage",
+    "memUsage",
+    "diskUsage",
+    "networkIn",
+    "networkOut",
+    "diskReadRate",
+    "diskWriteRate",
+    "processCount",
+    "loadAverage",
+]
+
+# A server cannot be modeled without these three.
+REQUIRED_FEATURES = ["cpuUsage", "memUsage", "diskUsage"]
+
+# Right-skewed byte rates (mostly near zero, occasional huge bursts): log1p-transformed.
+SKEWED_COLUMNS = ["networkIn", "networkOut", "diskReadRate", "diskWriteRate"]
+
+# A feature is used for a server only if at least this share of its rows have it.
+# Fixes the Windows case: a server that never sends loadAverage simply gets an
+# 8-feature model instead of losing every row.
+FEATURE_AVAILABILITY_MIN = 0.95
+
+# --- Windows and gaps ---------------------------------------------------------
+WINDOW_SIZE = 20  # unchanged: 20 readings x 10 s = about 200 s of history
+
+# The agent pushes every 10 s. A gap longer than 30 s (3 missed pushes) means the
+# agent or VM stopped, so readings on either side are NOT one continuous sequence.
+MAX_GAP_SECONDS = 30
+
+# --- Train / validation split -------------------------------------------------
+VAL_FRACTION = 0.10  # unchanged ratio
+# Readings dropped between the training part and the validation part of each
+# segment, so overlapping behaviour cannot leak across the boundary (~10 minutes).
+PURGE_ROWS = 60
+
+# --- Cold start / minimum data ------------------------------------------------
+# 12 hours of usable, gap-free readings (12 h x 360 readings per hour).
+MIN_TRAIN_ROWS = 4320
+
+# --- Model (unchanged) --------------------------------------------------------
+HIDDEN_SIZE = 32
+EPOCHS = 50
+BATCH_SIZE = 32
+LEARNING_RATE = 0.001
+PATIENCE = 5
+SEED = 42
+
+# --- Threshold (unchanged strategy: P95 of validation window error, no margin) --
+# This is the formula the original train.py used. Changing it is a detection-
+# strategy decision that needs Stage 2 evaluation evidence first.
+THRESHOLD_PERCENTILE = 95
+THRESHOLD_MARGIN = 1.0
+
+# --- Runtime inference --------------------------------------------------------
+# A verdict is only given on readings this fresh; older data means the server is
+# offline, and scoring it would produce a stale, misleading result.
+STALE_AFTER_SECONDS = 60
+# Rows fetched per score: enough to find 20 contiguous readings after dropping nulls.
+INFERENCE_FETCH_ROWS = 60
