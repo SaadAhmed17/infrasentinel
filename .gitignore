@@ -16,4 +16,4 @@ apps/agent/.env.server2
 apps/agent/.env.server3
 apps/ai-service/artifacts/
 .claude/settings.local.json
-apps/ai-service/artifacts_backup_before_stage1/
+apps/ai-service/artifacts_backup*/
