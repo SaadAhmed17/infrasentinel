@@ -72,11 +72,11 @@
       "server_id": "all",
       "server_name": "InfraServer01, InfraServer02, InfraServer03",
       "start": "2026-12-05T15:50:00",
-      "end": "2026-12-05T17:57:00",
+      "end": "2026-12-05T19:20:00",
       "scope": "future_retrains",
       "category": "manual_stress_test",
       "note": "exclude from future retrains",
-      "evidence": "Manual load test after Stage 1 reported by the project owner; combined CPU+memory runs 16:08-17:47 on all three VMs. Not in shell history (shells still open). After the current models' training cutoff (2026-10-12)."
+      "evidence": "Manual load test after Stage 1 reported by the project owner; combined CPU+memory runs 16:08-17:47 on all three VMs. Not in shell history (shells still open). Extended on 2026-12-06 from 17:57 to 19:20 (last reading 19:10 + 10 min buffer) because stress-like readings continue until 18:54 (InfraServer01 combined, InfraServer03 memory steps 18:24-18:31); the whole session was a test."
     }
   ]
 }
