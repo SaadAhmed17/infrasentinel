@@ -96,12 +96,30 @@ Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside it
 - All dev and test fault labels (and normal periods) must come **after T0**.
 - **These models must not be retrained.** M7 candidates may be built, but they must not be promoted.
 
-### Next step
-- **M1 is done.** The dry run on InfraServer01 passed on 2026-12-05; see PROGRESS.md.
-- **Open before the dev schedule:**
-  - memory-fault intensities: VM1 has only about 714 MiB available, so 30 % of RAM is refused;
-  - whether "combined" high should differ from low.
-- **Then M2**, after owner approval.
+### M1 status (2026-12-05)
+- **M1 is done**: `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md`, 26 tests (commits `d026832`, `7b0f947`, `d548e84`, `da7fb9a`).
+- **The dry run on VM1 (InfraServer01) passed.** Details are in PROGRESS.md.
+  - The script hash matched the commit.
+  - The env guard refused `InfraServer02` paired with `.env.server1` (exit 2).
+  - Clock offset API − VM = −0.915 s ± 0.002 s.
+  - The label row passed `validate`.
+- **No clock correction is needed.** `Metric.timestamp` is stamped by the API laptop's clock (Prisma `now()`), not Neon's. `Metric − heartbeat` = +0.23 s on all three servers, one database round trip.
+- **Environment:**
+  - The VMs are named `server1`, `server2` and `server3`, and `/etc/hosts` was fixed to match.
+  - The API runs on the laptop at `http://192.168.247.1:3001` (the VMware host address); this is the VMs' `API_URL`.
+
+### Decisions made by the owner (not yet implemented)
+| # | Decision |
+|---|---|
+| a | **Memory faults** (memory and memory_ramp): low **10 %** of RAM, high **20 %**; keep the 200 MiB floor. Reason: VM1 has ~714 MiB available, so 30 % (575 MiB) would be refused. |
+| b | **Combined:** low = CPU 50 % + memory 10 % + network 5 MB/s; high = CPU 70 % + memory 15 % + network 10 MB/s. |
+| c | **The dev schedule is split into 2 sessions** (`plan --parts 2`). The owner gives the start times (UTC) next session. |
+
+### Next steps
+1. Update the `INTENSITY` catalogue in `eval/inject_faults.py` and its tests (`tests/test_inject_faults.py`, command strings) to match decisions a and b, and the catalogue table in `eval/PROTOCOL.md`. Run the tests and ruff, then commit.
+2. Generate the dev schedule as 2 parts, using the owner's start times and seed 42 unless the owner says otherwise, and commit it to `eval/schedules/`.
+3. Give the owner the copy and `tmux` start commands for all 3 VMs (`run --server InfraServer0N --env-file ~/agent/.env.serverN --schedule …`), plus the clock check with `--record` at the start and end of each session.
+4. **M2 has not started.** It needs owner approval.
 
 ## Stage 3: Remaining attack categories
 

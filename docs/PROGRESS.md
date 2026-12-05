@@ -104,6 +104,8 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | `Metric.timestamp` − API time (`clock_check.py`) | +0.231 / +0.233 / +0.236 s on all 3 servers, about one DB round trip (224 ms). Verdict OK, no correction needed |
 | Memory on VM1 | 1,915 MiB total, 714 MiB available: memory and memory_ramp **high** (30 % = 575 MiB) would be refused by the 200 MiB floor. Open decision before the dev schedule |
 
+**Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
+
 **Which clock stamps `Metric.timestamp`?** The API host's clock (Prisma fills `now()`), not Neon's.
 - The API runs on the laptop, and the laptop is about 2.4–2.5 s behind Neon.
 - If Neon stamped the row, `Metric − heartbeat` would be about 2.7 s. It is 0.23 s.
