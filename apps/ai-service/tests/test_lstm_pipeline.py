@@ -135,6 +135,107 @@ class TestFeaturesAndPreparation(unittest.TestCase):
         self.assertEqual(meta["segments_with_validation"], 3)
 
 
+def ts_at(df: pd.DataFrame, i: int) -> pd.Timestamp:
+    return pd.Timestamp(df["timestamp"].iat[i])
+
+
+class TestExclusions(TempArtifactsTest):
+    """Stage 2: stress-test periods from eval/exclusions.json never reach training."""
+
+    def _write(self, ranges: list[dict]) -> str:
+        path = os.path.join(self.tmp, "exclusions.json")
+        with open(path, "w") as f:
+            json.dump({"ranges": ranges}, f)
+        return path
+
+    def test_rows_inside_range_are_dropped_including_boundaries(self):
+        df = make_metrics(100)
+        kept, n = P.drop_excluded(df, [(ts_at(df, 40), ts_at(df, 49))])
+        self.assertEqual(n, 10)
+        self.assertEqual(len(kept), 90)
+        self.assertFalse(kept["timestamp"].isin(df["timestamp"].iloc[40:50]).any())
+
+    def test_short_removed_block_still_splits_the_segment(self):
+        df = make_metrics(100)
+        rng = [(ts_at(df, 50), ts_at(df, 50))]  # one reading: leaves only a 20 s gap
+        kept, _ = P.drop_excluded(df, rng)
+        self.assertEqual(len(P.split_into_segments(kept)), 1)  # time gap alone would not split
+        self.assertEqual([len(s) for s in P.split_into_segments(kept, rng)], [50, 49])
+
+    def test_no_segment_overlaps_or_spans_an_exclusion(self):
+        df = make_metrics(3000, gaps={1500: 3600})
+        ranges = [(ts_at(df, 300), ts_at(df, 420)), (ts_at(df, 1490), ts_at(df, 1510)),
+                  (ts_at(df, 2995), ts_at(df, 2999) + pd.Timedelta(hours=1))]
+        kept, _ = P.drop_excluded(df, ranges)
+        for seg in P.split_into_segments(kept, ranges):
+            first, last = pd.Timestamp(seg["timestamp"].min()), pd.Timestamp(seg["timestamp"].max())
+            for s, e in ranges:
+                # windows are contiguous slices of a segment, so this covers every window
+                self.assertFalse(first <= e and last >= s, f"segment {first}-{last} touches {s}-{e}")
+
+    def test_excluded_readings_never_reach_train_or_val_windows(self):
+        df = make_metrics(8000)
+        ranges = [(ts_at(df, 1000), ts_at(df, 1200)), (ts_at(df, 7950), ts_at(df, 7999))]
+        for s, e in ranges:
+            df.loc[(df["timestamp"] >= s) & (df["timestamp"] <= e), "cpuUsage"] = 99.0  # marker
+        prepared = P.prepare_server(df, ranges)
+        cpu = prepared["meta"]["features"].index("cpuUsage")
+        self.assertLess(prepared["scaler"].data_max_[cpu], 31.0)
+        limit = prepared["scaler"].transform([[31.0 if i == cpu else 0.0
+                                               for i in range(len(prepared["meta"]["features"]))]])[0][cpu]
+        for seq in (prepared["train_seq"], prepared["val_seq"]):
+            self.assertLess(seq[:, :, cpu].max(), limit)
+        self.assertEqual(prepared["meta"]["rows_excluded"], 201 + 50)
+
+    def test_all_servers_and_future_retrain_ranges_apply(self):
+        path = self._write([
+            {"server_id": "a", "start": "2026-12-01T00:10:00", "end": "2026-12-01T00:20:00",
+             "scope": "training_data"},
+            {"server_id": "b", "start": "2026-12-01T01:00:00", "end": "2026-12-01T01:10:00",
+             "scope": "training_data"},
+            {"server_id": "all", "start": "2026-12-01T02:00:00", "end": "2026-12-01T02:30:00",
+             "scope": "future_retrains"},
+        ])
+        ex = P.load_exclusions(path)
+        a = P.ranges_for("a", ex)
+        self.assertEqual(len(a), 2)
+        self.assertIn((pd.Timestamp("2026-12-01T02:00:00"), pd.Timestamp("2026-12-01T02:30:00")), a)
+        self.assertNotIn((pd.Timestamp("2026-12-01T01:00:00"), pd.Timestamp("2026-12-01T01:10:00")), a)
+        self.assertEqual(len(P.ranges_for("unknown", ex)), 1)
+        self.assertEqual(P.ranges_for("a", None), [])
+
+    def test_invalid_range_is_rejected(self):
+        bad = [
+            {"server_id": "a", "start": "2026-12-01T01:00:00", "end": "2026-12-01T00:00:00",
+             "scope": "training_data"},
+            {"server_id": "a", "start": "2026-12-01T00:00:00", "end": "2026-12-01T01:00:00",
+             "scope": "typo"},
+            {"server_id": "a", "start": "2026-12-01T00:00:00+05:00", "end": "2026-12-01T01:00:00+05:00",
+             "scope": "training_data"},
+        ]
+        for r in bad:
+            with self.assertRaises(ValueError):
+                P.load_exclusions(self._write([r]))
+
+    def test_real_exclusions_file_loads(self):
+        ex = P.load_exclusions()
+        dec5 = (pd.Timestamp("2026-12-05T15:50:00"), pd.Timestamp("2026-12-05T19:20:00"))
+        for sid in ("7a46cf07-104b-41c3-b7e0-9039a899c63f", "1015919d-0c86-43e5-944c-017522a1d4f8",
+                    "b7a48c13-f663-49d9-b37b-4fb3e817eb1f"):
+            ranges = P.ranges_for(sid, ex)
+            self.assertIn(dec5, ranges)
+            self.assertGreaterEqual(len(ranges), 3)  # script period + manual test(s) + Dec 5
+
+    def test_run_all_applies_each_servers_own_ranges(self):
+        data = {"a": make_metrics(6000), "b": make_metrics(6000)}
+        ex = {"a": [(ts_at(data["a"], 100), ts_at(data["a"], 199))]}
+        report = P.run_all(["a", "b"], data.__getitem__, self.tmp, exclusions=ex)
+        self.assertEqual(report["a"]["rows_excluded"], 100)
+        self.assertEqual(report["b"]["rows_excluded"], 0)
+        with open(os.path.join(self.tmp, "a", "prepared", "meta.json")) as f:
+            self.assertEqual(json.load(f)["rows_excluded"], 100)
+
+
 class TestRunnerIsolation(TempArtifactsTest):
     def test_one_bad_server_does_not_stop_the_others(self):
         data = {"good": make_metrics(6000), "tiny": make_metrics(1), "broken": None}
@@ -172,6 +273,13 @@ class TestTraining(TempArtifactsTest):
         self.assertNotIn("loadAverage", cfg["features"])
         for name in ("model.pt", "scaler.pkl", "config.json"):
             self.assertTrue(os.path.isfile(os.path.join(self.tmp, "win", name)))
+
+    def test_config_records_rows_excluded(self):
+        df = make_metrics(5000)
+        ex = {"x": [(ts_at(df, 10), ts_at(df, 29))]}
+        P.run_all(["x"], lambda _: df, artifacts_dir=self.tmp, exclusions=ex)
+        cfg = T.train_one_server("x", artifacts_dir=self.tmp, epochs=1)
+        self.assertEqual(cfg["data"]["rows_excluded"], 20)
 
     def test_same_seed_gives_same_threshold(self):
         P.run_all(["a"], lambda _: make_metrics(5000), artifacts_dir=self.tmp)
