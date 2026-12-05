@@ -14,6 +14,10 @@ Changes in this version (Stage 1 reliability fixes):
    line in artifacts/preprocess_report.json.
 5. Output goes to artifacts/<serverId>/prepared/, so preparing new data never
    touches the model that is currently live. train.py promotes it.
+
+Stage 2 addition: rows inside the stress-test periods listed in
+eval/exclusions.json are dropped before anything else, and each removed period
+is treated as a gap, so no training or validation window spans it.
 """
 
 import json
@@ -31,6 +35,52 @@ import lstm_config as C
 
 class InsufficientDataError(Exception):
     """Not enough usable history to train a model yet (cold start)."""
+
+
+Range = tuple[pd.Timestamp, pd.Timestamp]
+
+
+# ----------------------------------------------------------------------------
+# Training-data exclusions (known stress-test periods)
+# ----------------------------------------------------------------------------
+def load_exclusions(path: str = C.EXCLUSIONS_FILE) -> dict[str, list[Range]]:
+    """
+    Read eval/exclusions.json into {server_id: [(start, end), ...]}.
+    Every scope applies (including "exclude from future retrains"); server_id "all"
+    applies to every server. A malformed range raises instead of being skipped,
+    so a broken file can never silently let stress data into training.
+    """
+    with open(path) as f:
+        ranges = json.load(f)["ranges"]
+    out: dict[str, list[Range]] = {}
+    for i, r in enumerate(ranges):
+        if r.get("scope") not in C.EXCLUSION_SCOPES:
+            raise ValueError(f"exclusion range {i}: unknown scope {r.get('scope')!r}")
+        start, end = pd.Timestamp(r["start"]), pd.Timestamp(r["end"])
+        if start.tzinfo is not None or end.tzinfo is not None:
+            raise ValueError(f"exclusion range {i}: timestamps must be naive UTC")
+        if end < start:
+            raise ValueError(f"exclusion range {i}: end {end} is before start {start}")
+        out.setdefault(r["server_id"], []).append((start, end))
+    return out
+
+
+def ranges_for(server_id: str, exclusions: dict[str, list[Range]] | None) -> list[Range]:
+    """This server's own ranges plus the ranges marked for "all" servers."""
+    if not exclusions:
+        return []
+    return exclusions.get(server_id, []) + exclusions.get("all", [])
+
+
+def drop_excluded(df: pd.DataFrame, ranges: list[Range]) -> tuple[pd.DataFrame, int]:
+    """Remove rows with start <= timestamp <= end (buffers are already in the ranges)."""
+    if not ranges or len(df) == 0:
+        return df, 0
+    ts = pd.to_datetime(df["timestamp"])
+    inside = pd.Series(False, index=df.index)
+    for start, end in ranges:
+        inside |= (ts >= start) & (ts <= end)
+    return df[~inside].reset_index(drop=True), int(inside.sum())
 
 
 # ----------------------------------------------------------------------------
@@ -61,13 +111,24 @@ def clean_and_transform(df: pd.DataFrame, features: list[str] | None = None) -> 
     return df
 
 
-def split_into_segments(df: pd.DataFrame) -> list[pd.DataFrame]:
-    """Cut the timeline wherever two consecutive readings are > MAX_GAP_SECONDS apart."""
+def split_into_segments(df: pd.DataFrame, cut_ranges: list[Range] | None = None) -> list[pd.DataFrame]:
+    """
+    Cut the timeline wherever two consecutive readings are > MAX_GAP_SECONDS apart,
+    and wherever an excluded range starts between two consecutive readings (so a
+    removed period counts as a gap even when it was shorter than MAX_GAP_SECONDS).
+    """
     if len(df) == 0:
         return []
     ts = pd.to_datetime(df["timestamp"])
     gaps = ts.diff().dt.total_seconds()
-    segment_id = (gaps > C.MAX_GAP_SECONDS).cumsum()
+    cut = gaps > C.MAX_GAP_SECONDS
+    if cut_ranges:
+        starts = np.sort(np.array([s for s, _ in cut_ranges], dtype="datetime64[ns]"))
+        # Number of ranges that have started by each reading; if it grows between
+        # two readings, a removed period lies between them.
+        started = np.searchsorted(starts, ts.to_numpy(dtype="datetime64[ns]"), side="right")
+        cut |= pd.Series(np.diff(started, prepend=started[0]) > 0, index=df.index)
+    segment_id = cut.cumsum()
     return [seg.reset_index(drop=True) for _, seg in df.groupby(segment_id, sort=True)]
 
 
@@ -91,13 +152,15 @@ def create_sequences(data: np.ndarray, window_size: int = C.WINDOW_SIZE) -> np.n
     return np.stack([data[i:i + window_size] for i in range(len(data) - window_size + 1)]).astype(np.float32)
 
 
-def prepare_server(df: pd.DataFrame) -> dict:
+def prepare_server(df: pd.DataFrame, exclusions: list[Range] | None = None) -> dict:
     """Full preprocessing for one server. Raises on bad or insufficient data."""
-    features, availability = select_features(df)
-    clean = clean_and_transform(df, features)
+    exclusions = exclusions or []
+    kept, rows_excluded = drop_excluded(df, exclusions)
+    features, availability = select_features(kept)
+    clean = clean_and_transform(kept, features)
 
     segments = [s for s in split_into_segments(
-        clean) if len(s) >= C.WINDOW_SIZE]
+        clean, exclusions) if len(s) >= C.WINDOW_SIZE]
     usable_rows = sum(len(s) for s in segments)
     if usable_rows < C.MIN_TRAIN_ROWS:
         raise InsufficientDataError(
@@ -133,6 +196,8 @@ def prepare_server(df: pd.DataFrame) -> dict:
         "skewed_features": [c for c in C.SKEWED_COLUMNS if c in features],
         "feature_availability": availability,
         "rows_total": len(df),
+        "rows_excluded": rows_excluded,
+        "exclusion_ranges": [[str(s), str(e)] for s, e in exclusions],
         "rows_after_null_drop": len(clean),
         "rows_usable": int(usable_rows),
         "segments_used": len(segments),
@@ -166,17 +231,20 @@ def save_prepared(server_id: str, prepared: dict, artifacts_dir: str | None = No
     return out
 
 
-def run_all(server_ids, loader, artifacts_dir: str | None = None) -> dict:
+def run_all(server_ids, loader, artifacts_dir: str | None = None,
+            exclusions: dict[str, list[Range]] | None = None) -> dict:
     """Prepare every server independently; a failure is recorded, never fatal."""
     report = {}
     for sid in server_ids:
         try:
-            prepared = prepare_server(loader(sid))
+            prepared = prepare_server(loader(sid), ranges_for(sid, exclusions))
             save_prepared(sid, prepared, artifacts_dir)
             m = prepared["meta"]
             report[sid] = {"status": "prepared", "features": len(m["features"]),
+                           "rows_excluded": m["rows_excluded"], "rows_usable": m["rows_usable"],
                            "train_windows": m["train_windows"], "val_windows": m["val_windows"]}
             print(f"[prepared] {sid}: {len(m['features'])} features, "
+                  f"{m['rows_excluded']} rows excluded, {m['rows_usable']} usable, "
                   f"{m['train_windows']} train / {m['val_windows']} val windows, "
                   f"{m['segments_used']} segments")
         except InsufficientDataError as e:
@@ -200,4 +268,5 @@ def run_all(server_ids, loader, artifacts_dir: str | None = None) -> dict:
 if __name__ == "__main__":
     from data_pipeline import list_server_ids, load_metrics_for_server
 
-    run_all(list_server_ids(), load_metrics_for_server)
+    # A missing exclusions file is an error: training on stress-test data must never happen silently.
+    run_all(list_server_ids(), load_metrics_for_server, exclusions=load_exclusions())

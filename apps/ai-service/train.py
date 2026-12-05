@@ -152,7 +152,8 @@ def train_one_server(server_id: str, artifacts_dir: str | None = None, epochs: i
         "best_val_loss": best_val_loss,
         "seed": C.SEED,
         "data": {k: meta[k] for k in ("data_start", "data_end", "rows_total", "rows_usable",
-                                      "train_windows", "val_windows", "segments_used")},
+                                      "train_windows", "val_windows", "segments_used")}
+        | {"rows_excluded": meta.get("rows_excluded", 0)},  # 0 for data prepared before exclusions
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "loss_history": history,
     }

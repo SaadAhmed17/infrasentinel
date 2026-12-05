@@ -12,6 +12,11 @@ import os
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARTIFACTS_DIR = os.path.join(BASE_DIR, "artifacts")
 
+# Periods of known synthetic load (stress tests) that must never be used for training.
+# See docs/TECHNICAL_DECISIONS.md D21 and eval/analysis/.
+EXCLUSIONS_FILE = os.path.join(BASE_DIR, "eval", "exclusions.json")
+EXCLUSION_SCOPES = ("training_data", "future_retrains")
+
 # --- Features -----------------------------------------------------------------
 # All features the agent can send, in a fixed order.
 FEATURE_COLUMNS = [
