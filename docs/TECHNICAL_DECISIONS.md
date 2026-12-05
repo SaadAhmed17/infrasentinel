@@ -1,0 +1,125 @@
+# Technical Decisions
+
+Important architecture, security and ML decisions, each with its reason and trade-off. Verified against the code on 2026-12-05. When you change a decision, add or update the entry rather than deleting history.
+
+## Architecture
+
+**D1. pnpm monorepo with four apps.** `web` (Next.js), `api` (NestJS), `ai-service` (FastAPI), `agent` (Python).
+*Why:* one repo and one CI for a small team; ML and NLP libraries are Python-only, so the AI work is a separate service.
+*Trade-off:* two languages and two runtimes to set up locally.
+
+**D2. NestJS on Fastify, with Prisma on Neon Postgres.**
+*Why:* modules, guards and DI give a clear structure for auth and RBAC. Prisma provides typed queries and migrations. Neon is hosted Postgres that also supports pgvector.
+*Rule:* Controller → Service → Prisma; logic stays in services.
+
+**D3. A Python agent pushes data; the server does not pull.** The agent POSTs metrics every `PUSH_INTERVAL_SECONDS` and authenticates with a per-server `x-api-key`.
+*Why:* works behind NAT and firewalls, and needs no inbound ports on monitored servers.
+*Trade-off:* keys are stored in plaintext in `Server.apiKey` (looked up by unique index), are shown once and can be regenerated.
+
+## Security & multi-tenancy
+
+**D4. Shared-schema multi-tenancy.** Every tenant record has an `organizationId`, which is always taken from the JWT and never from the request body.
+*Why:* simplest model to build and explain. Isolation depends on every query filtering by org, which is why services take `organizationId` as their first argument.
+*Exception:* pre-auth events have no org yet; see K2 in PROGRESS.md.
+
+**D5. Stateless JWTs**: 15-minute access token and 7-day refresh token with separate secrets. The web client stores them in `localStorage` and refreshes once on a 401.
+*Why:* no session store needed. On refresh, the API re-reads the user's role and org from the DB, so role changes take effect.
+*Trade-off:* no token revocation, and `localStorage` is readable by injected scripts (XSS).
+
+**D6. Six-role RBAC using `@Roles` + `RolesGuard`.**
+- OWNER/ADMIN: org settings, members, invites.
+- OWNER/ADMIN/DEVOPS_ENGINEER: servers.
+- OWNER/ADMIN/SECURITY_ANALYST: rules and incident status.
+- Every authenticated member: read endpoints.
+- Only an OWNER can grant or change the OWNER role, and the last OWNER cannot be demoted. This was a privilege-escalation fix (commit `81c3a4b`).
+
+**D7. Shared secret for service-to-service calls.** The api sends `x-internal-secret` to the ai-service, which rejects the request if the secret is missing or wrong. The api checks server ownership before proxying an anomaly score.
+*Why:* the ai-service trusts the `organizationId` it receives, so only the api may call it.
+
+## SIEM engine
+
+**D8. Polling rule engine on in-process crons** (`@nestjs/schedule`): rules are evaluated every 30 s, offline detection runs every 30 s, and correlation runs every 60 s.
+*Why:* simple and easy to debug, and fast enough for a few servers.
+*Trade-off:* detection is up to about 30 s late, every rule runs a DB query on each tick, and it does not scale out to multiple api instances without duplicate alerts.
+
+**D9. One generic `Event` model with JSON `metadata`.** Auth events, SSH logins, sudo commands and API requests all share it.
+*Why:* new detections can reuse `EVENT_FREQUENCY` (group by a metadata field, count within a window). For example, SSH brute-force and API abuse needed no new rule type.
+
+**D10. Alert deduplication and lifecycle.** A rule creates no new alert while one is OPEN for the same rule and server (or group or event). Resolving an incident also resolves its alerts, so the attack can be detected again; reopening the incident reopens them (commit `575d456`).
+
+**D11. LSTM anomalies are a rule type (`ANOMALY_DETECTION`)**, not a separate alert path.
+*Why:* ML and rule-based detections share one Alert → Incident pipeline and UI.
+
+## Machine learning
+
+**D12. One LSTM-Autoencoder per server.**
+*Why:* each server has a different normal baseline, and an autoencoder needs no labelled attacks, only normal history.
+*Configuration:*
+- All settings live in `lstm_config.py`, which preprocessing, training and inference all import.
+- Up to 9 features (`FEATURE_COLUMNS`). Each server uses the features that are present in at least 95 % of its rows; cpu, memory and disk usage are always required. The chosen list is saved in `config.json`. `log1p` is applied to network and disk I/O.
+- `MinMaxScaler` fitted on the training portion only, to avoid leakage.
+- Windows never cross a data gap longer than 30 s.
+- Chronological split: a 10 % validation tail per segment, with a purge gap of 60 rows before it. Window of 20 readings (about 200 s at a 10 s interval).
+- Encoder and decoder: one layer each, hidden size 32. Loss: MSE. Optimizer: Adam (lr 1e-3), batch size 32, up to 50 epochs, early stopping with patience 5. The best weights are deep-copied (K3 fix).
+- Threshold: P95 × 1.0 of validation reconstruction error, saved in `config.json` (see D20).
+- Inference reloads a model when its `config.json` changes.
+*Rule:* changing the window, hidden size, features, loss or threshold strategy needs evidence and approval.
+*Known limitation:* there is no labelled test set yet (K6). Stage 2 adds one.
+
+**D13. Artifacts on local disk** (`apps/ai-service/artifacts/<serverId>/`, gitignored).
+*Why:* simple for the FYP.
+*Trade-off:* models are not versioned, and they would be lost on an ephemeral host.
+
+**D20. Anomaly threshold kept at P95 × 1.0 (decided 2026-12-05, Stage 1).** The Stage 1 package proposed P99 × 1.5. The owner kept the existing P95 strategy (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0` in `lstm_config.py`).
+*Why:* CLAUDE.md requires evidence before a threshold change, and no labelled data existed to show P99 × 1.5 was better. The threshold will be tuned on Stage 2 dev data only (grid P95/P99 × margin 1.0–2.0), and any change to the live value needs separate approval (Stage 2, M9).
+*Effect of Stage 1 retraining (same P95 rule, trained 2026-12-05):*
+
+| Server | Old threshold | New threshold |
+|---|---|---|
+| `7a46cf07` (InfraServer01) | 0.015036 | 0.013440 |
+| `1015919d` (InfraServer02) | 0.018650 | 0.011954 |
+| `b7a48c13` (InfraServer03) | 0.025856 | 0.013004 |
+
+The thresholds fell mainly because of gap-aware windows and the best-weights fix.
+
+**D21. Calibrated stress-detection rule for cleaning training data (2026-12-05).** The rule finds stress-ng periods in the metrics. It is implemented in `detect_all()` in `apps/ai-service/eval/analysis/final_analysis.py`.
+- **Setup.** Data gaps over 30 s split the series into segments, and the first 3 readings of each segment are ignored (start-up spikes).
+- **Memory rise.** Memory rise = memUsage minus a trailing 40-minute 5th percentile of memUsage.
+
+| Signature | Condition | Min readings | Dips allowed |
+|---|---|---|---|
+| `vm` (one core busy + memory step) | mem rise ≥ 10 points and CPU 40–65 % | 6 | 2 |
+| `combined` (`--cpu 2 --vm 1 --vm-bytes 800M`) | mem rise ≥ 15 and CPU ≥ 90 % | 3 | 1 |
+| `hdd` | disk write ≥ 50 MB/s | 6 | 2 |
+| `cpu2` | CPU ≥ 90 % and mem rise < 10 | 6 | 1 |
+
+A plateau may not cross a data gap. A fifth signature (`cpu1`, single core ~50 %) is computed but **not used**, because normal activity matches it too often.
+- **Matching.** Logged shell-history commands are matched to plateaus in history order. The match must be the same kind, the duration within max(30 s, 15 %), and a 512M `vm` run must have a memory rise ≥ 18. No matches are forced.
+- **Calibration.**
+  - Against the one timestamped `load_variation.sh` run (Aug 15–16), the rule finds 137 / 132 / 124 bursts on VM1 / VM2 / VM3. The earlier strict rule (CPU ≥ 80 % | processes ≥ 340 | disk ≥ 100 MB/s) caught only 92 / 82 / 66 of them.
+  - Disk bursts ≥ 50 MB/s never occur after Aug 16.
+- **Result.** This produced exclusion list A (`apps/ai-service/eval/exclusions.json`). List B, which also removed every other rule hit, was rejected because it removes VM3's real normal workload.
+
+**D22. Training-data limitation statement (2026-12-05).** To be used as written in the report and defence:
+
+> The training data for each server's LSTM-Autoencoder were collected between 8 August and 12 October 2026 on three VMware virtual machines hosted on a single laptop. During this period, synthetic load was deliberately generated with stress-ng, both by a background script (load_variation.sh) and by manual commands. The commands themselves are known exactly from each VM's shell history and the script's source code. However, shell history timestamps were not enabled, so the exact times of most manual runs are not recorded. Only the final run of the background script has a timestamped log (15–16 August), and stress-ng's installation date (2 August) is the only other recorded anchor. The excluded periods were therefore determined by matching the logged commands to their distinctive signatures in the collected metrics: sustained disk writes, memory steps with one fully used CPU core, and combined CPU-and-memory saturation. All periods that could be attributed to the background script or to logged manual tests in this way (about 20 hours per server) were removed, leaving about 70 hours of training data per server. Most logged manual runs, including all long memory and disk runs, could not be found in the collected metrics and are believed to have taken place before metric collection began on 8 August. This cannot be verified, and some unlogged synthetic load may remain in the training data, so the exclusion is a best-effort reconstruction rather than an exact record.
+
+## RAG assistant
+
+**D14. pgvector in the same Postgres database, not a separate vector DB.**
+*Why:* one database, and tenant filtering can sit in the same SQL query as the similarity search, so isolation is enforced by the database query. Prisma cannot type `vector(384)`, so `rag.py` uses raw psycopg2 SQL.
+
+**D15. Embeddings and retrieval.** Embeddings use `all-MiniLM-L6-v2` (384 dimensions, runs locally, free). Retrieval is hybrid: the top 5 by cosine distance plus the 3 most recent incidents, with duplicates removed.
+*Why:* pure semantic search failed on questions like "what happened today?" (commits `f2a7169`, `c1949ac`).
+*Trade-off:* recent rows get a fixed placeholder relevance of 0.5.
+
+**D16. Groq (`openai/gpt-oss-120b`, temperature 0.2) with a grounded prompt.** The prompt tells the model to answer only from the retrieved incidents, gives it the current date, and returns the sources.
+*Why:* free tier, fast. The Groq client is created lazily so CI can import the module without an API key.
+
+**D17. Incidents are indexed automatically when created** (fire-and-forget from the correlation job), plus a manual "Reindex" button.
+*Trade-off:* the embedding can go stale; see K4 and K5.
+
+## Process
+
+**D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.
+**D19. Git workflow.** Feature branches from `develop` and Conventional Commits (`feat:`, `fix:`, `docs:` …), as in CONTRIBUTING.md.
