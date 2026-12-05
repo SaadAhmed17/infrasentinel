@@ -46,11 +46,13 @@ For the whole session (fault slots **and** normal periods):
 | Type | Low | High | How |
 |---|---|---|---|
 | cpu | 2 cores at 40 % | 2 cores at 90 % | `stress-ng --cpu 2 --cpu-load P` |
-| memory | 15 % of RAM | 30 % of RAM | `stress-ng --vm 1 --vm-bytes N --vm-hang 0` (allocate and hold) |
-| memory_ramp | rising to 15 % of RAM | rising to 30 % | built-in worker: linear rise over the first 80 % of the event, then held (memory leak) |
+| memory | 10 % of RAM | 20 % of RAM | `stress-ng --vm 1 --vm-bytes N --vm-hang 0` (allocate and hold) |
+| memory_ramp | rising to 10 % of RAM | rising to 20 % | built-in worker: linear rise over the first 80 % of the event, then held (memory leak) |
 | disk | 5 MB/s writes | 40 MB/s writes | built-in writer: writes fsync'd blocks to a temp file, then deletes it |
 | network | 1 MB/s | 20 MB/s | built-in loopback TCP transfer (the agent's counters include `lo`) |
-| combined | CPU 50 % + memory 15 % + network 5 MB/s | same as low (as approved) | all three at once |
+| combined | CPU 50 % + memory 10 % + network 5 MB/s | CPU 70 % + memory 15 % + network 10 MB/s | all three at once |
+
+Memory sizes were lowered from 15 %/30 % after the M1 dry runs: the 1915 MiB VMs (VM1, VM3) could not hold 30 % above the 200 MiB floor. 20 % (383 MiB there) needs at least 583 MiB available, so check `free -m` on each VM before a session.
 
 - **Duration.** Each fault lasts 180–300 s, chosen by the seed, inside a 15-minute slot, which leaves at least 10 minutes of cooldown.
 - **Refusal rules.** An event is refused, skipped and **not labelled** if:

@@ -65,12 +65,12 @@ STATUSES = ["completed", "aborted", "timeout", "failed", "stopped_early"]
 # Intensity catalogue (approved M1 design). MB = 1,000,000 bytes, like the agent's rates.
 INTENSITY = {
     "cpu": {"low": {"cpu_load": 40}, "high": {"cpu_load": 90}},
-    "memory": {"low": {"mem_frac": 0.15}, "high": {"mem_frac": 0.30}},
-    "memory_ramp": {"low": {"mem_frac": 0.15}, "high": {"mem_frac": 0.30}},
+    "memory": {"low": {"mem_frac": 0.10}, "high": {"mem_frac": 0.20}},
+    "memory_ramp": {"low": {"mem_frac": 0.10}, "high": {"mem_frac": 0.20}},
     "disk": {"low": {"disk_mbps": 5}, "high": {"disk_mbps": 40}},
     "network": {"low": {"net_mbps": 1}, "high": {"net_mbps": 20}},
-    "combined": {"low": {"cpu_load": 50, "mem_frac": 0.15, "net_mbps": 5},
-                 "high": {"cpu_load": 50, "mem_frac": 0.15, "net_mbps": 5}},
+    "combined": {"low": {"cpu_load": 50, "mem_frac": 0.10, "net_mbps": 5},
+                 "high": {"cpu_load": 70, "mem_frac": 0.15, "net_mbps": 10}},
 }
 
 SLOT_MINUTES = 15

@@ -258,22 +258,37 @@ class TestCommandsAndSafety(unittest.TestCase):
     def test_commands_per_type(self):
         self.assertEqual(self.acts("cpu", "low"), ["stress-ng --cpu 2 --cpu-load 40 --timeout 240s"])
         self.assertEqual(self.acts("cpu"), ["stress-ng --cpu 2 --cpu-load 90 --timeout 240s"])
-        self.assertEqual(self.acts("memory"), ["stress-ng --vm 1 --vm-bytes 600M --vm-hang 0 --timeout 240s"])
-        self.assertIn("_worker ramp --bytes 314572800 --duration 240", self.acts("memory_ramp", "low")[0])
+        self.assertEqual(self.acts("memory", "low"), ["stress-ng --vm 1 --vm-bytes 200M --vm-hang 0 --timeout 240s"])
+        self.assertEqual(self.acts("memory"), ["stress-ng --vm 1 --vm-bytes 400M --vm-hang 0 --timeout 240s"])
+        self.assertIn("_worker ramp --bytes 209715200 --duration 240", self.acts("memory_ramp", "low")[0])
+        self.assertIn("_worker ramp --bytes 419430400 --duration 240", self.acts("memory_ramp")[0])
         self.assertIn("_worker disk --mbps 40 --duration 240", self.acts("disk")[0])
         self.assertIn("_worker net --mbps 1 --duration 240", self.acts("network", "low")[0])
-        combined = self.acts("combined")
-        self.assertEqual(len(combined), 3)
-        self.assertIn("--cpu-load 50", combined[0])
+        low, high = self.acts("combined", "low"), self.acts("combined")
+        self.assertEqual(len(low), 3)
+        self.assertEqual(low[0], "stress-ng --cpu 2 --cpu-load 50 --timeout 240s")
+        self.assertEqual(low[1], "stress-ng --vm 1 --vm-bytes 200M --vm-hang 0 --timeout 240s")
+        self.assertIn("_worker net --mbps 5 --duration 240", low[2])
+        self.assertEqual(len(high), 3)
+        self.assertEqual(high[0], "stress-ng --cpu 2 --cpu-load 70 --timeout 240s")
+        self.assertEqual(high[1], "stress-ng --vm 1 --vm-bytes 300M --vm-hang 0 --timeout 240s")
+        self.assertIn("_worker net --mbps 10 --duration 240", high[2])
         self.assertIn("_worker benign --type benign_copy", self.acts("benign_copy", None, "benign_busy")[0])
 
     def test_safety_checks(self):
         e = {"kind": "fault", "fault_type": "memory_ramp", "intensity": "high", "duration_s": 240}
         self.assertIsNone(F.safety_problem(e, self.MEM, 10 * GIB))
-        self.assertIn("memory", F.safety_problem(e, {"total": 2000 * 2**20, "available": 700 * 2**20}, 10 * GIB))
+        self.assertIn("memory", F.safety_problem(e, {"total": 2000 * 2**20, "available": 550 * 2**20}, 10 * GIB))
         d = {"kind": "fault", "fault_type": "disk", "intensity": "low", "duration_s": 240}
         self.assertIn("disk", F.safety_problem(d, self.MEM, GIB))
         self.assertIn("exceeds", F.safety_problem(dict(d, duration_s=601), self.MEM, 10 * GIB))
+
+    def test_memory_high_on_vm3(self):
+        """VM3 (1915 MiB): 20 % (383 MiB) is refused at 524 MiB available, allowed at 767 MiB."""
+        e = {"kind": "fault", "fault_type": "memory", "intensity": "high", "duration_s": 240}
+        total = 1915 * 2**20
+        self.assertIn("memory", F.safety_problem(e, {"total": total, "available": 524 * 2**20}, 10 * GIB))
+        self.assertIsNone(F.safety_problem(e, {"total": total, "available": 767 * 2**20}, 10 * GIB))
 
 
 def row(id_, server, start, end, kind="fault", **kw):
