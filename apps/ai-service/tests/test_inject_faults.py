@@ -137,6 +137,18 @@ class TestIdentityAndEnv(TempDir):
         code = F.main(["clock", "--server", S1, "--env-file", self.env(2), "--workdir", self.tmp])
         self.assertEqual(code, 2)
 
+    def test_plan_writes_lf_only(self):
+        """Same bytes on Windows and Linux, so schedule_sha256 on the VMs matches the committed file."""
+        arts, out = os.path.join(self.tmp, "artifacts"), os.path.join(self.tmp, "schedules")
+        for sid in F.DEFAULT_SERVERS.values():
+            os.makedirs(os.path.join(arts, sid))
+            with open(os.path.join(arts, sid, "config.json"), "w") as f:
+                json.dump({"data": {"data_end": "2026-12-05 19:16:26.997"}}, f)
+        code = F.main(["plan", "--split", "dev", "--seed", "42", "--start", START, "--artifacts", arts, "--out", out])
+        self.assertEqual(code, 0)
+        with open(os.path.join(out, "dev-s42.json"), "rb") as f:
+            self.assertNotIn(b"\r", f.read())
+
     def test_only_api_url_is_read(self):
         self.assertEqual(F.read_api_url(self.env(1)), "http://192.168.1.5:3001")
         with self.assertRaises(F.ConfigError):

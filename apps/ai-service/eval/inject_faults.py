@@ -779,7 +779,7 @@ def main(argv=None) -> int:
             path = os.path.join(args.out, f"{sched['schedule_id']}.json")
             if os.path.exists(path):
                 raise ConfigError(f"{path} already exists; not overwriting")
-            with open(path, "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:  # same bytes on Windows and the VMs
                 json.dump(sched, f, indent=2)
             last = sched["events"][-1]["slot_end_utc"] if sched["events"] else sched["start_utc"]
             print(f"wrote {path}: {len(sched['events'])} slots, {sched['start_utc']} -> {last} UTC")
