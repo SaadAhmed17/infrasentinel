@@ -113,7 +113,7 @@ Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside it
 |---|---|
 | a | **Memory faults** (memory and memory_ramp): low **10 %** of RAM, high **20 %**; keep the 200 MiB floor. Reason: VM1 has ~714 MiB available, so 30 % (575 MiB) would be refused. VM3 needed memory freed first (524 → 767 MiB available). |
 | b | **Combined:** low = CPU 50 % + memory 10 % + network 5 MB/s; high = CPU 70 % + memory 15 % + network 10 MB/s. |
-| c | **The dev schedule is split into 2 sessions**, seed 42: part 1 on 2026-12-06 05:00–10:15 UTC, part 2 on 11:00–16:15 UTC. |
+| c | **The dev schedule is split into 2 sessions**, seed 42: part 1 on 2026-12-07 17:00–22:15 UTC, part 2 on 2026-12-08 05:00–10:15 UTC (re-timed from 2026-12-06, which was not run). |
 
 ### Next steps
 1. Run the 2 dev sessions on all 3 VMs (commands in PROTOCOL.md, "Running a fault session"). Check `free -m` on each VM first: 20 % needs at least 583 MiB available on the 1,915 MiB VMs.

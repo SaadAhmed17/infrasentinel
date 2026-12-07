@@ -118,7 +118,11 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Catalogue updated** (decisions a and b): memory and memory_ramp are now 10 % / 20 % of RAM. Combined high is now CPU 70 % + memory 15 % + network 10 MB/s (before, it was a copy of low). Commit `df6fdb4`.
 - **Fix:** `plan` now writes schedules with LF line endings. On Windows it wrote CRLF, so the `schedule_sha256` recorded on the VMs would not have matched the committed file. Commit `bbca87a`.
 - **Tests:** 61 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
-- **Schedule:** `eval/schedules/dev-s42-p1of2.json` covers 2026-12-06 05:00–10:15 UTC, and `dev-s42-p2of2.json` covers 11:00–16:15 UTC. Together they hold 42 slots, 14 per VM, with no VM stressed twice in a row. Commit `55c69c8`. Script sha256 `5c5027e7…`.
+- **Schedule:** `eval/schedules/dev-s42-p1of2.json` and `dev-s42-p2of2.json` together hold 42 slots, 14 per VM, with no VM stressed twice in a row. First generated for 2026-12-06 (commit `55c69c8`).
+  - **2026-12-07: re-timed.** Session 1 wasn't started in time, so none of the 12-06 slots ran.
+  - **New times:** part 1 runs 2026-12-07 17:00–22:15 UTC (22:00–03:15 PKT), and part 2 runs 2026-12-08 05:00–10:15 UTC (10:00–15:15 PKT).
+  - **Same events:** seed 42, and the events and their order are identical. Only the slot times changed.
+  - **Hashes:** sha256 `39fb1c5f…` (part 1) and `7fe8ecd8…` (part 2). Script sha256 `5c5027e7…`.
 - **Not yet run.** Labels will be recorded here after each session.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
