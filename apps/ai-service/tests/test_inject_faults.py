@@ -188,6 +188,28 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(sorted(ids), sorted(e["id"] for e in self.sched()["events"]))
         self.assertEqual(self.sched(parts=2, part=2)["events"][0]["slot_start_utc"], START + ".000")
 
+    def test_extra_event_is_repeated_at_the_end(self):
+        """A skipped part-1 slot goes to the end of part 2, unchanged apart from its slot time."""
+        p1, p2 = self.sched(parts=2, part=1)["events"], self.sched(parts=2, part=2)["events"]
+        sched = self.sched(parts=2, part=2, extra=["dev-s42-001"])
+        ev = sched["events"]
+        self.assertEqual(sched["extra"], ["dev-s42-001"])
+        self.assertEqual(len(ev), len(p2) + 1)
+        self.assertEqual(ev[:-1], p2)  # the rest of part 2 is untouched
+        strip = lambda e: {k: v for k, v in e.items() if not k.startswith("slot_") and k != "rescheduled"}
+        self.assertEqual(strip(ev[-1]), strip(p1[0]))
+        self.assertTrue(ev[-1]["rescheduled"])
+        self.assertEqual(ev[-1]["slot_start_utc"], ev[-2]["slot_end_utc"])
+        for a, b in itertools.pairwise(ev):
+            self.assertNotEqual(a["server"], b["server"])
+
+    def test_extra_event_refusals(self):
+        p1, p2 = self.sched(parts=2, part=1)["events"], self.sched(parts=2, part=2)["events"]
+        same_vm = next(e["id"] for e in p1 if e["server"] == p2[-1]["server"])
+        for bad in ([same_vm], [p2[0]["id"]], ["dev-s42-999"]):
+            with self.assertRaises(F.ConfigError):
+                self.sched(parts=2, part=2, extra=bad)
+
     def test_refuses_to_schedule_before_t0(self):
         with self.assertRaises(F.ConfigError):
             F.make_schedule("dev", 42, "2026-12-05T19:00:00", T0, F.DEFAULT_SERVERS)
