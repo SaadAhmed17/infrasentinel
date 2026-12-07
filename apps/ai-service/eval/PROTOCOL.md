@@ -77,6 +77,8 @@ Memory sizes were lowered from 15 %/30 % after the M1 dry runs: the 1915 MiB VMs
    python3 ~/infrasentinel-eval/inject_faults.py run --server InfraServer0N --env-file ~/agent/.env.serverN --schedule ~/infrasentinel-eval/<schedule>.json
    ```
    Each VM runs only its own slots and writes `~/infrasentinel-eval/labels/<split>-InfraServer0N.jsonl`.
+   - **A skipped slot** can be repeated at the end of a later part, with `plan ... --part 2 --extra <event id>`. It keeps its id and is marked `"rescheduled": true`. `plan` refuses if this would stress the same VM twice in a row.
+   - **Starting the next part while one is still running:** use a second tmux session and `--workdir ~/infrasentinel-eval/<part>`, so logs and labels don't share files. Don't replace `inject_faults.py` while any `run` is active.
 5. **When the session ends:**
    - copy the three label files back and append them to `eval/labels/<split>.jsonl`;
    - run `python eval/inject_faults.py validate eval/labels/<split>.jsonl`;

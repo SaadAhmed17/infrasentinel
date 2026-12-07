@@ -123,6 +123,15 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - **New times:** part 1 runs 2026-12-07 17:00–22:15 UTC (22:00–03:15 PKT), and part 2 runs 2026-12-08 05:00–10:15 UTC (10:00–15:15 PKT).
   - **Same events:** seed 42, and the events and their order are identical. Only the slot times changed.
   - **Hashes:** sha256 `39fb1c5f…` (part 1) and `7fe8ecd8…` (part 2). Script sha256 `5c5027e7…`.
+- **2026-12-07, session 1 running** (owner report).
+  - VM1 started late, so `dev-s42-001` (network high, 17:00 UTC) was skipped with no label.
+  - VM2 completed `dev-s42-002` (memory low, 255 s, label written). VM3 was waiting for its first slot.
+- **Part 2 moved to start right after part 1:** 2026-12-07 22:30 UTC → 2026-12-08 04:00 UTC, 22 slots.
+  - New `plan --extra` option, commit `41ff280`. It repeats `dev-s42-001` unchanged at the end (03:45 UTC, marked `"rescheduled": true`), so no VM is stressed twice in a row.
+  - The other 21 events are identical to the previous part 2. sha256 `e24d1860…`.
+- **Script on the VMs stays `5c5027e7…` for both parts.** `run` is unchanged since then; only `plan` changed (sha256 `e7c889cd…`).
+  - The script must not be replaced while `run` is active. It re-reads its own file for each label's `script_sha256`, and it starts its load workers from that file.
+- **Part 2 is started early in a second tmux session with its own `--workdir ~/infrasentinel-eval/dev2`**, so its logs, labels and temp files stay separate from part 1's.
 - **Not yet run.** Labels will be recorded here after each session.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
