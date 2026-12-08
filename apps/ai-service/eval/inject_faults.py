@@ -42,6 +42,7 @@ import time
 import traceback
 import urllib.error
 import urllib.request
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -84,6 +85,7 @@ PROBES, MAX_OFFSET_ERR_S = 12, 1.0
 MEM_FLOOR_BYTES = 200 * 1024 * 1024
 DISK_MIN_FREE_BYTES = 2 * 1024 ** 3
 DISK_FILE_MAX_BYTES = 512 * 1_000_000  # disk fault file is overwritten in place, never larger
+BENIGN_COPY_MB = 500                   # benign_copy: one 500 MB file copied (in place on repeats)
 MB = 1_000_000
 DEFAULT_WORKDIR = os.path.expanduser("~/infrasentinel-eval")
 
@@ -264,10 +266,13 @@ def order_without_repeats(events: list[dict], rng: random.Random, prev: str | No
 def make_schedule(split: str, seed: int, start_utc: str, t0: dict[str, str], servers: dict[str, str],
                   repeats: int = 1, benign_per_server: int = 2, parts: int = 1, part: int = 1,
                   slot_minutes: int = SLOT_MINUTES, extra: list[str] | None = None,
-                  only: list[str] | None = None, last: list[str] | None = None, name: str | None = None) -> dict:
+                  only: list[str] | None = None, last: list[str] | None = None, name: str | None = None,
+                  redo_benign: bool = False) -> dict:
     """extra: ids of events from another part (e.g. a slot that was skipped) to repeat at the end of this one.
     only / last / name: a make-up part holding just the events in `only` (those in `last` at the end),
-    named <split>-s<seed>-<name>. Events keep their ids and are marked rescheduled."""
+    named <split>-s<seed>-<name>. Events keep their ids and are marked rescheduled.
+    redo_benign + name: a part that repeats every benign slot (same VM and type) with a 180-300 s
+    duration. These are new events, <split>-s<seed>-<name>-NN, each naming the short one it supersedes."""
     if split not in ("dev", "test"):
         raise ConfigError("split must be dev or test")
     if not 1 <= part <= parts:
@@ -283,6 +288,19 @@ def make_schedule(split: str, seed: int, start_utc: str, t0: dict[str, str], ser
         ev["n"] = i
         ev["id"] = f"{split}-s{seed}-{i:03d}"
     by_id = {ev["id"]: ev for ev in events}
+    if redo_benign:
+        if parts != 1 or extra or only:
+            raise ConfigError("--redo-benign cannot be combined with --parts, --extra or --only")
+        if not name:
+            raise ConfigError("--redo-benign needs --name (e.g. b1)")
+        rng = random.Random(f"{seed}-{name}")  # own stream: the base schedule must not change
+        redo = [{"n": k, "id": f"{split}-s{seed}-{name}-{k:02d}", "server": ev["server"], "kind": "benign_busy",
+                 "fault_type": ev["fault_type"], "intensity": None,
+                 "duration_s": rng.randint(MIN_FAULT_S, MAX_FAULT_S), "supersedes": ev["id"]}
+                for k, ev in enumerate((e for e in events if e["kind"] == "benign_busy"), 1)]
+        return _timed_schedule(split, seed, start, t0, servers, repeats, benign_per_server, slot_minutes,
+                               order_without_repeats(redo, rng), f"{split}-s{seed}-{name}",
+                               parts=1, part=1, extra=[], redo_benign=True)
     if only:
         last = last or []
         if parts != 1 or extra:
@@ -355,7 +373,8 @@ def build_actions(ev: dict, mem_total: int, workdir: str) -> list[list[str]]:
     """Commands (argv lists) started together for one event."""
     py, me = sys.executable or "python3", os.path.abspath(__file__)
     if ev["kind"] == "benign_busy":
-        return [[py, me, "_worker", "benign", "--type", ev["fault_type"], "--dir", workdir]]
+        dur = ["--duration", str(ev["duration_s"])] if ev.get("duration_s") else []  # old parts: run once
+        return [[py, me, "_worker", "benign", "--type", ev["fault_type"], *dur, "--dir", workdir]]
     p, d = event_params(ev), str(ev["duration_s"])
     ft = ev["fault_type"]
     acts = []
@@ -480,6 +499,7 @@ def label_row(ev: dict, *, label_id: str, split: str, server: str, server_id: st
         "end_vm_utc": iso(end_vm), "end_offset_s": round(end_off.offset_s, 4),
         "end_offset_err_s": round(end_off.err_s, 4), "end_api_utc": iso(end_vm + end_off.offset_s),
         "status": status, "exit_code": exit_code, "dry_run": dry_run,
+        **({"supersedes": ev["supersedes"]} if ev.get("supersedes") else {}),
     }
 
 
@@ -743,26 +763,64 @@ def worker_net(mbps: float, duration: float):
     return sent
 
 
-def worker_benign(kind: str, directory: str):
-    """Ordinary busy work that must NOT count as a fault."""
+def _overwrite(path: str):
+    """Open for writing WITHOUT truncating, so a repeat rewrites the same disk blocks instead of
+    new ones (new blocks grow the VM's virtual disk on the laptop; see worker_disk)."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "wb")
+
+
+def _compile_in_memory(tree: str):
+    """Byte-compile every .py file in tree without writing .pyc files (CPU only)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # old stdlib sources raise SyntaxWarning
+        for root, _, files in os.walk(tree):
+            for name in files:
+                if name.endswith(".py"):
+                    with open(os.path.join(root, name), "rb") as f:
+                        source = f.read()
+                    try:
+                        compile(source, os.path.join(root, name), "exec", dont_inherit=True)
+                    except (SyntaxError, ValueError):
+                        pass  # some stdlib test data is invalid on purpose; compileall skips it too
+
+
+def worker_benign(kind: str, directory: str, duration: float | None = None, now=time.monotonic,
+                  copy_mb: int = BENIGN_COPY_MB, tree: str | None = None) -> int:
+    """Ordinary busy work that must NOT count as a fault. Without a duration the task runs once
+    (the dev parts 1-3 behaviour); with one, it repeats until the time is up. Returns the repeats."""
+    if kind not in BENIGN_TYPES:
+        raise ConfigError(f"unknown benign type {kind}")
     os.makedirs(directory, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="benign-", dir=directory)
-    stdlib = sysconfig.get_paths()["stdlib"]
+    tree = tree or sysconfig.get_paths()["stdlib"]
+    skip = shutil.ignore_patterns("site-packages", "__pycache__")
+    start, reps = now(), 0
     try:
-        if kind == "benign_copy":
-            src, block = os.path.join(tmp, "src.bin"), os.urandom(MB)
-            with open(src, "wb") as f:
-                f.writelines(block for _ in range(500))
-            shutil.copyfile(src, os.path.join(tmp, "copy.bin"))
-        elif kind == "benign_archive":
-            with tarfile.open(os.path.join(tmp, "stdlib.tgz"), "w:gz") as tar:
-                tar.add(stdlib, arcname="stdlib", filter=lambda ti: None if "site-packages" in ti.name else ti)
-        elif kind == "benign_compile":
-            dst = os.path.join(tmp, "stdlib")
-            shutil.copytree(stdlib, dst, ignore=shutil.ignore_patterns("site-packages", "__pycache__"))
-            compileall.compile_dir(dst, quiet=2, force=True)
-        else:
-            raise ConfigError(f"unknown benign type {kind}")
+        while True:
+            if kind == "benign_copy":
+                src = os.path.join(tmp, "src.bin")
+                if reps == 0:
+                    block = os.urandom(MB)
+                    with open(src, "wb") as f:
+                        f.writelines(block for _ in range(copy_mb))
+                with open(src, "rb") as fi, _overwrite(os.path.join(tmp, "copy.bin")) as fo:
+                    shutil.copyfileobj(fi, fo, MB)
+                    fo.flush()
+                    os.fsync(fo.fileno())
+            elif kind == "benign_archive":
+                with _overwrite(os.path.join(tmp, "stdlib.tgz")) as f, \
+                        tarfile.open(fileobj=f, mode="w:gz") as tar:
+                    tar.add(tree, arcname="stdlib", filter=lambda ti: None if "site-packages" in ti.name else ti)
+            else:  # benign_compile: copy and compile once, then keep compiling in memory
+                dst = os.path.join(tmp, "stdlib")
+                if reps == 0:
+                    shutil.copytree(tree, dst, ignore=skip)
+                    compileall.compile_dir(dst, quiet=2, force=True)
+                else:
+                    _compile_in_memory(dst)
+            reps += 1
+            if duration is None or now() - start >= duration:
+                return reps
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -820,6 +878,8 @@ def main(argv=None) -> int:
     p.add_argument("--only", default="", help="make-up part: comma-separated event ids to run again")
     p.add_argument("--last", default="", help="comma-separated ids from --only to put at the end")
     p.add_argument("--name", help="make-up part name, e.g. p3 (schedule id <split>-s<seed>-<name>)")
+    p.add_argument("--redo-benign", action="store_true",
+                   help="part repeating every benign slot with a 180-300 s duration (needs --name)")
     p.add_argument("--artifacts", default=os.path.join(HERE, "..", "artifacts"))
     p.add_argument("--out", default=os.path.join(HERE, "schedules"))
 
@@ -857,14 +917,15 @@ def main(argv=None) -> int:
             elif args.what == "net":
                 worker_net(args.mbps, args.duration)
             else:
-                worker_benign(args.type, args.dir)
+                worker_benign(args.type, args.dir, args.duration)
             return 0
 
         if args.cmd == "plan":
             t0 = load_t0(args.artifacts, DEFAULT_SERVERS.values())
             sched = make_schedule(args.split, args.seed, args.start, t0, DEFAULT_SERVERS, args.repeats,
                                   args.benign, args.parts, args.part, extra=args.extra,
-                                  only=_id_list(args.only), last=_id_list(args.last), name=args.name)
+                                  only=_id_list(args.only), last=_id_list(args.last), name=args.name,
+                                  redo_benign=args.redo_benign)
             os.makedirs(args.out, exist_ok=True)
             path = os.path.join(args.out, f"{sched['schedule_id']}.json")
             if os.path.exists(path):

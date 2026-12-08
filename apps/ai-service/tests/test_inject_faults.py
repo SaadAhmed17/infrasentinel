@@ -284,6 +284,31 @@ class TestPlan(unittest.TestCase):
             with self.assertRaises(F.ConfigError, msg=kw):
                 self.sched(**kw)
 
+    def test_benign_redo_part_replaces_each_short_benign_slot(self):
+        """Same VM and benign type as each old slot, 180-300 s, new ids that name the old one."""
+        sched = self.sched(redo_benign=True, name="b1")
+        ev, old = sched["events"], {e["id"]: e for e in self.sched()["events"] if e["kind"] == "benign_busy"}
+        self.assertEqual(sched["schedule_id"], "dev-s42-b1")
+        self.assertTrue(sched["redo_benign"])
+        self.assertEqual(len(ev), 6)
+        self.assertEqual(sorted(e["supersedes"] for e in ev), sorted(old))
+        for e in ev:
+            self.assertRegex(e["id"], r"^dev-s42-b1-0[1-6]$")
+            self.assertEqual((e["server"], e["fault_type"], e["kind"]),
+                             (old[e["supersedes"]]["server"], old[e["supersedes"]]["fault_type"], "benign_busy"))
+            self.assertTrue(F.MIN_FAULT_S <= e["duration_s"] <= F.MAX_FAULT_S)
+        for s in (S1, S2, S3):
+            self.assertEqual(sum(e["server"] == s for e in ev), 2)
+        for a, b in itertools.pairwise(ev):
+            self.assertNotEqual(a["server"], b["server"])
+            self.assertEqual(a["slot_end_utc"], b["slot_start_utc"])
+        self.assertEqual(sched, self.sched(redo_benign=True, name="b1"))  # reproducible
+        self.assertEqual(self.sched()["events"], self.sched()["events"])  # base schedule unaffected
+        for kw in ({}, {"name": "b1", "parts": 2}, {"name": "b1", "only": ["dev-s42-001"]},
+                   {"name": "b1", "extra": ["dev-s42-001"]}):
+            with self.assertRaises(F.ConfigError, msg=kw):
+                self.sched(redo_benign=True, **kw)
+
     def test_refuses_to_schedule_before_t0(self):
         with self.assertRaises(F.ConfigError):
             F.make_schedule("dev", 42, "2026-12-05T19:00:00", T0, F.DEFAULT_SERVERS)
@@ -381,7 +406,11 @@ class TestCommandsAndSafety(unittest.TestCase):
         self.assertEqual(high[0], "stress-ng --cpu 2 --cpu-load 70 --timeout 240s")
         self.assertEqual(high[1], "stress-ng --vm 1 --vm-bytes 300M --vm-hang 0 --timeout 240s")
         self.assertIn("_worker net --mbps 10 --duration 240", high[2])
-        self.assertIn("_worker benign --type benign_copy", self.acts("benign_copy", None, "benign_busy")[0])
+        self.assertIn("_worker benign --type benign_copy --duration 240 --dir",
+                      self.acts("benign_copy", None, "benign_busy")[0])
+        old = {"kind": "benign_busy", "fault_type": "benign_copy", "intensity": None, "duration_s": None}
+        (once,) = F.build_actions(old, self.MEM["total"], "/tmp/w")  # dev parts 1-3: run once
+        self.assertNotIn("--duration", once)
 
     def test_safety_checks(self):
         e = {"kind": "fault", "fault_type": "memory_ramp", "intensity": "high", "duration_s": 240}
@@ -461,6 +490,39 @@ class TestWorkers(TempDir):
         (name,) = os.listdir(self.tmp)
         self.assertEqual(written, 6 * F.MB)  # 2 MB in each of 3 ticks
         self.assertEqual(os.path.getsize(os.path.join(self.tmp, name)), 3 * F.MB)
+
+    def tiny_tree(self):
+        tree = os.path.join(self.tmp, "src")
+        os.makedirs(os.path.join(tree, "pkg"))
+        with open(os.path.join(tree, "pkg", "ok.py"), "w") as f:
+            f.write("x = 1\n")
+        with open(os.path.join(tree, "pkg", "bad.py"), "w") as f:
+            f.write("def (:\n")  # invalid on purpose, like some stdlib test data
+        return tree
+
+    def test_benign_repeats_until_the_duration_is_up(self):
+        work, tree = os.path.join(self.tmp, "work"), self.tiny_tree()
+        for kind in F.BENIGN_TYPES:
+            clock = itertools.count(0, 10)  # every now() call moves 10 s on
+            reps = F.worker_benign(kind, work, 25, now=lambda c=clock: next(c), copy_mb=2, tree=tree)
+            self.assertEqual(reps, 3, kind)  # finished at 10, 20 and 30 s: stops once 25 s have passed
+            self.assertEqual(os.listdir(work), [])  # cleaned up
+        self.assertEqual(F.worker_benign("benign_copy", work, None, copy_mb=2), 1)  # no duration: once
+        with self.assertRaises(F.ConfigError):
+            F.worker_benign("benign_unknown", work, 10)
+
+    def test_benign_repeats_overwrite_in_place(self):
+        """A repeat must reuse the file's disk blocks: no truncation, same file."""
+        path = os.path.join(self.tmp, "copy.bin")
+        with F._overwrite(path) as f:
+            f.write(b"a" * 3 * F.MB)
+        ino = os.stat(path).st_ino
+        with F._overwrite(path) as f:
+            f.write(b"b" * F.MB)
+        self.assertEqual(os.path.getsize(path), 3 * F.MB)
+        self.assertEqual(os.stat(path).st_ino, ino)
+        with open(path, "rb") as f:
+            self.assertEqual((f.read(1), f.read()[-1:]), (b"b", b"a"))
 
     def test_network_sender_is_throttled(self):
         sent = F.worker_net(1, 1.0)

@@ -68,6 +68,11 @@ Memory sizes were lowered from 15 %/30 % after the M1 dry runs: the 1915 MiB VMs
   - its slot started more than 60 s ago;
   - it isn't after T0.
 - **Benign-busy.** There are 2 slots per VM. Each is one of: a 500 MB file write and copy, a gzip archive of the Python standard library, or compiling a copy of the standard library. All run without `sudo`. They are labelled `benign_busy` and **count as normal** when scoring (decision 1b).
+  - **Dev parts 1–3 ran each task once, which took only 2–12 s.** The benign redo part (`plan --redo-benign --name b1`) repeats each benign slot on the same VM with the same type, for 180–300 s (seeded). The task repeats until the time is up and may overrun by one repeat, about 15 s at most.
+  - **Repeats reuse the same disk blocks**, so the VM disk doesn't grow on the laptop:
+    - the copy overwrites one 500 MB file in place, and the archive does the same with one archive file;
+    - the compile task copies and compiles once, then keeps compiling in memory.
+  - **The redo events get new ids** (`dev-s42-b1-NN`), and each label row names the short event it replaces in `supersedes`.
 - **Neighbour stress.** The other VMs' readings during a fault are not labelled here. M3 derives `neighbor_stress` from the fault rows and leaves them out of scoring.
 
 ## Running a fault session
@@ -84,7 +89,7 @@ Memory sizes were lowered from 15 %/30 % after the M1 dry runs: the 1915 MiB VMs
    ```
    Each VM runs only its own slots and writes `~/infrasentinel-eval/labels/<split>-InfraServer0N.jsonl`.
    - **A skipped slot** can be repeated at the end of a later part, with `plan ... --part 2 --extra <event id>`. It keeps its id and is marked `"rescheduled": true`. `plan` refuses if this would stress the same VM twice in a row.
-   - **Starting the next part while one is still running:** use a second tmux session and `--workdir ~/infrasentinel-eval/<part>`, so logs and labels don't share files. Don't replace `inject_faults.py` while any `run` is active.
+   - **Starting the next part while one is still running:** use a second tmux session and `--workdir ~/infrasentinel-eval/<part>`, so logs and labels don't share files. Don't replace `inject_faults.py` while any `run` **or `normal`** is active: both re-read the script file when they write a label.
 5. **When the session ends:**
    - copy the three label files back and append them to `eval/labels/<split>.jsonl`;
    - run `python eval/inject_faults.py validate eval/labels/<split>.jsonl`;
