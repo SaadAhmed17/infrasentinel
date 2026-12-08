@@ -17,6 +17,14 @@ ARTIFACTS_DIR = os.path.join(BASE_DIR, "artifacts")
 EXCLUSIONS_FILE = os.path.join(BASE_DIR, "eval", "exclusions.json")
 EXCLUSION_SCOPES = ("training_data", "future_retrains")
 
+# Stage 2 M2: labelled evaluation periods (faults, benign-busy and normal periods in
+# eval/labels/*.jsonl) and fault load that ran without a label (*unlabelled_load*.json)
+# are evaluation data, so training never uses them. Each period gets this buffer on
+# both sides, the same 10 minutes as exclusion list A and the protocol's cooldown.
+LABELS_DIR = os.path.join(BASE_DIR, "eval", "labels")
+NOT_LABEL_FILES = ("clock_checks.jsonl",)
+LABEL_BUFFER_MINUTES = 10
+
 # --- Features -----------------------------------------------------------------
 # All features the agent can send, in a fixed order.
 FEATURE_COLUMNS = [

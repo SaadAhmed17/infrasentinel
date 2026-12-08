@@ -18,8 +18,11 @@ Changes in this version (Stage 1 reliability fixes):
 Stage 2 addition: rows inside the stress-test periods listed in
 eval/exclusions.json are dropped before anything else, and each removed period
 is treated as a gap, so no training or validation window spans it.
+Stage 2 M2: the same applies to every labelled evaluation period and every fault
+that ran without a label (eval/labels/), each with a 10-minute buffer.
 """
 
+import glob
 import json
 import os
 import pickle
@@ -62,6 +65,60 @@ def load_exclusions(path: str = C.EXCLUSIONS_FILE) -> dict[str, list[Range]]:
         if end < start:
             raise ValueError(f"exclusion range {i}: end {end} is before start {start}")
         out.setdefault(r["server_id"], []).append((start, end))
+    return out
+
+
+def _naive_range(start: str, end: str, where: str, buffer: pd.Timedelta) -> Range:
+    s, e = pd.Timestamp(start), pd.Timestamp(end)
+    if s.tzinfo is not None or e.tzinfo is not None:
+        raise ValueError(f"{where}: timestamps must be naive UTC")
+    if e < s:
+        raise ValueError(f"{where}: end {e} is before start {s}")
+    return s - buffer, e + buffer
+
+
+def load_label_exclusions(labels_dir: str = C.LABELS_DIR,
+                          buffer_minutes: float = C.LABEL_BUFFER_MINUTES) -> dict[str, list[Range]]:
+    """
+    Stage 2 M2: every labelled period (fault, benign-busy or normal; dev or test) and every
+    fault that ran without a label becomes an excluded range with a buffer on both sides.
+    Labels are evaluation data: a model trained on them would be scored on its own
+    training data. Times are API time, the clock that stamps Metric.timestamp.
+    A malformed row raises instead of being skipped.
+    """
+    buffer = pd.Timedelta(minutes=buffer_minutes)
+    out: dict[str, list[Range]] = {}
+    for path in sorted(glob.glob(os.path.join(labels_dir, "*.jsonl"))):
+        name = os.path.basename(path)
+        if name in C.NOT_LABEL_FILES:
+            continue
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                where = f"{name} line {n}"
+                try:
+                    sid, start, end = row["server_id"], row["start_api_utc"], row["end_api_utc"]
+                except KeyError as e:
+                    raise ValueError(f"{where}: missing {e}") from None
+                out.setdefault(sid, []).append(_naive_range(start, end, where, buffer))
+    for path in sorted(glob.glob(os.path.join(labels_dir, "*unlabelled_load*.json"))):
+        with open(path, encoding="utf-8") as f:
+            periods = json.load(f)["periods"]
+        for i, p in enumerate(periods):
+            where = f"{os.path.basename(path)} period {i}"
+            out.setdefault(p["server_id"], []).append(
+                _naive_range(p["start_api_utc"], p["end_api_utc"], where, buffer))
+    return out
+
+
+def load_training_exclusions(exclusions_file: str = C.EXCLUSIONS_FILE,
+                             labels_dir: str = C.LABELS_DIR) -> dict[str, list[Range]]:
+    """Exclusion list A plus every labelled or unlabelled-load evaluation period."""
+    out = {sid: list(r) for sid, r in load_exclusions(exclusions_file).items()}
+    for sid, ranges in load_label_exclusions(labels_dir).items():
+        out.setdefault(sid, []).extend(ranges)
     return out
 
 
@@ -269,4 +326,4 @@ if __name__ == "__main__":
     from data_pipeline import list_server_ids, load_metrics_for_server
 
     # A missing exclusions file is an error: training on stress-test data must never happen silently.
-    run_all(list_server_ids(), load_metrics_for_server, exclusions=load_exclusions())
+    run_all(list_server_ids(), load_metrics_for_server, exclusions=load_training_exclusions())

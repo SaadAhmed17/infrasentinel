@@ -236,6 +236,115 @@ class TestExclusions(TempArtifactsTest):
             self.assertEqual(json.load(f)["rows_excluded"], 100)
 
 
+def iso(t: pd.Timestamp) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+
+
+class TestLabelExclusions(TempArtifactsTest):
+    """Stage 2 M2: labelled evaluation periods and unlabelled fault load never reach training."""
+
+    def _labels(self, rows: list[dict], periods: list[dict] | None = None) -> str:
+        d = os.path.join(self.tmp, "labels")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "dev.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+        # Not a label file: must be ignored even though it is JSONL in the same folder.
+        with open(os.path.join(d, "clock_checks.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"checked_at_laptop_utc": "2026-12-01T00:00:00"}) + "\n")
+        if periods is not None:
+            with open(os.path.join(d, "dev_unlabelled_load.json"), "w", encoding="utf-8") as f:
+                json.dump({"periods": periods}, f)
+        return d
+
+    @staticmethod
+    def _row(sid: str, kind: str, start: pd.Timestamp, end: pd.Timestamp) -> dict:
+        return {"id": f"x-{kind}", "server_id": sid, "kind": kind,
+                "start_api_utc": iso(start), "end_api_utc": iso(end)}
+
+    def test_every_label_kind_and_unlabelled_load_gets_a_10_minute_buffer(self):
+        t = pd.Timestamp("2026-12-01T01:00:00")
+        d = self._labels(
+            [self._row("a", "fault", t, t + pd.Timedelta(minutes=4)),
+             self._row("a", "benign_busy", t + pd.Timedelta(hours=1), t + pd.Timedelta(hours=1, seconds=10)),
+             self._row("b", "normal", t, t + pd.Timedelta(hours=8))],
+            [{"server_id": "a", "start_api_utc": "2026-12-01T05:00:00.000", "end_api_utc": "2026-12-01T05:02:35.323"}])
+        ex = P.load_label_exclusions(d)
+        ten = pd.Timedelta(minutes=10)
+        self.assertEqual(ex["a"], [
+            (t - ten, t + pd.Timedelta(minutes=4) + ten),
+            (t + pd.Timedelta(hours=1) - ten, t + pd.Timedelta(hours=1, seconds=10) + ten),
+            (pd.Timestamp("2026-12-01T04:50:00"), pd.Timestamp("2026-12-01T05:12:35.323"))])
+        self.assertEqual(ex["b"], [(t - ten, t + pd.Timedelta(hours=8) + ten)])
+
+    def test_malformed_label_is_rejected_not_skipped(self):
+        t = pd.Timestamp("2026-12-01T01:00:00")
+        bad = [self._row("a", "fault", t, t - pd.Timedelta(seconds=1)),          # ends before it starts
+               {"id": "x", "server_id": "a", "start_api_utc": iso(t)},           # no end
+               {"server_id": "a", "start_api_utc": "2026-12-01T01:00:00+05:00",  # not naive UTC
+                "end_api_utc": "2026-12-01T01:05:00+05:00"}]
+        for row in bad:
+            with self.assertRaises(ValueError):
+                P.load_label_exclusions(self._labels([row]))
+
+    def test_no_training_or_validation_window_overlaps_any_label(self):
+        df = make_metrics(8000)
+        labels = [(ts_at(df, 1000), ts_at(df, 1025)),   # a fault (about 4 min)
+                  (ts_at(df, 3000), ts_at(df, 3001)),   # a short benign event
+                  (ts_at(df, 7900), ts_at(df, 7990))]   # a fault inside the validation tail
+        unlabelled = (ts_at(df, 5000), ts_at(df, 5015))
+        d = self._labels([self._row("a", "fault", s, e) for s, e in labels],
+                         [{"server_id": "a", "start_api_utc": iso(unlabelled[0]),
+                           "end_api_utc": iso(unlabelled[1])}])
+        for s, e in [*labels, unlabelled]:
+            df.loc[(df["timestamp"] >= s) & (df["timestamp"] <= e), "cpuUsage"] = 99.0  # fault marker
+        ranges = P.ranges_for("a", P.load_label_exclusions(d))
+        self.assertEqual(len(ranges), 4)
+
+        prepared = P.prepare_server(df, ranges)
+        cpu = prepared["meta"]["features"].index("cpuUsage")
+        self.assertLess(prepared["scaler"].data_max_[cpu], 31.0)
+        # 60 readings (10 min) of buffer on each side of every period are dropped as well;
+        # the third label's buffer runs past the last reading (row 7999).
+        self.assertEqual(prepared["meta"]["rows_excluded"],
+                         (26 + 120) + (2 + 120) + (7999 - 7840 + 1) + (16 + 120))
+
+        # Windows are contiguous slices of a segment, so checking segments covers every window.
+        kept, _ = P.drop_excluded(df, ranges)
+        for seg in P.split_into_segments(kept, ranges):
+            first, last = pd.Timestamp(seg["timestamp"].min()), pd.Timestamp(seg["timestamp"].max())
+            for s, e in [*labels, unlabelled]:
+                buffered = (s - pd.Timedelta(minutes=10), e + pd.Timedelta(minutes=10))
+                self.assertFalse(first <= buffered[1] and last >= buffered[0],
+                                 f"segment {first}-{last} touches label {s}-{e} or its buffer")
+
+    def test_training_exclusions_combine_list_a_and_labels(self):
+        t = pd.Timestamp("2026-12-01T01:00:00")
+        d = self._labels([self._row("a", "fault", t, t + pd.Timedelta(minutes=3))])
+        ex_path = os.path.join(self.tmp, "exclusions.json")
+        with open(ex_path, "w") as f:
+            json.dump({"ranges": [{"server_id": "all", "start": "2026-11-01T00:00:00",
+                                   "end": "2026-11-01T01:00:00", "scope": "training_data"}]}, f)
+        ex = P.load_training_exclusions(ex_path, d)
+        self.assertEqual(len(P.ranges_for("a", ex)), 2)
+        self.assertEqual(len(P.ranges_for("b", ex)), 1)
+        self.assertEqual(len(P.load_exclusions(ex_path)["all"]), 1)  # list A itself is not modified
+
+    def test_real_dev_labels_and_unlabelled_load_load(self):
+        ex = P.load_label_exclusions()
+        expected = {"7a46cf07-104b-41c3-b7e0-9039a899c63f": 14,       # InfraServer01: 14 labels
+                    "1015919d-0c86-43e5-944c-017522a1d4f8": 14 + 1,   # + dev-s42-038 unlabelled load
+                    "b7a48c13-f663-49d9-b37b-4fb3e817eb1f": 14 + 1}   # + dev-s42-025 unlabelled load
+        for sid, n in expected.items():
+            self.assertGreaterEqual(len(ex[sid]), n)
+            for s, e in ex[sid]:
+                self.assertGreater(e - s, pd.Timedelta(minutes=20))  # always at least the two buffers
+        vm3 = ex["b7a48c13-f663-49d9-b37b-4fb3e817eb1f"]
+        self.assertIn((pd.Timestamp("2026-12-07T23:04:59.998"), pd.Timestamp("2026-12-07T23:27:35.323")), vm3)
+        all_ex = P.load_training_exclusions()
+        for sid in expected:
+            self.assertGreater(len(P.ranges_for(sid, all_ex)), len(ex[sid]))  # list A is still there
+
+
 class TestRunnerIsolation(TempArtifactsTest):
     def test_one_bad_server_does_not_stop_the_others(self):
         data = {"good": make_metrics(6000), "tiny": make_metrics(1), "broken": None}
