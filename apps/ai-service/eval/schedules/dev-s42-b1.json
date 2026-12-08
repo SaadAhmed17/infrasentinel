@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "schedule_id": "dev-s42-b1",
+  "split": "dev",
+  "seed": 42,
+  "repeats": 1,
+  "benign_per_server": 2,
+  "parts": 1,
+  "part": 1,
+  "slot_minutes": 15,
+  "start_utc": "2026-12-09T23:30:00.000",
+  "extra": [],
+  "redo_benign": true,
+  "servers": {
+    "InfraServer01": "7a46cf07-104b-41c3-b7e0-9039a899c63f",
+    "InfraServer02": "1015919d-0c86-43e5-944c-017522a1d4f8",
+    "InfraServer03": "b7a48c13-f663-49d9-b37b-4fb3e817eb1f"
+  },
+  "t0": {
+    "7a46cf07-104b-41c3-b7e0-9039a899c63f": "2026-12-05T19:16:26.997000",
+    "1015919d-0c86-43e5-944c-017522a1d4f8": "2026-12-05T19:16:18.206000",
+    "b7a48c13-f663-49d9-b37b-4fb3e817eb1f": "2026-12-05T19:16:24.972000"
+  },
+  "events": [
+    {
+      "n": 1,
+      "id": "dev-s42-b1-01",
+      "server": "InfraServer03",
+      "kind": "benign_busy",
+      "fault_type": "benign_archive",
+      "intensity": null,
+      "duration_s": 195,
+      "supersedes": "dev-s42-021",
+      "slot_start_utc": "2026-12-09T23:30:00.000",
+      "slot_end_utc": "2026-12-09T23:45:00.000"
+    },
+    {
+      "n": 3,
+      "id": "dev-s42-b1-03",
+      "server": "InfraServer01",
+      "kind": "benign_busy",
+      "fault_type": "benign_compile",
+      "intensity": null,
+      "duration_s": 214,
+      "supersedes": "dev-s42-026",
+      "slot_start_utc": "2026-12-09T23:45:00.000",
+      "slot_end_utc": "2026-12-10T00:00:00.000"
+    },
+    {
+      "n": 2,
+      "id": "dev-s42-b1-02",
+      "server": "InfraServer02",
+      "kind": "benign_busy",
+      "fault_type": "benign_compile",
+      "intensity": null,
+      "duration_s": 286,
+      "supersedes": "dev-s42-022",
+      "slot_start_utc": "2026-12-10T00:00:00.000",
+      "slot_end_utc": "2026-12-10T00:15:00.000"
+    },
+    {
+      "n": 4,
+      "id": "dev-s42-b1-04",
+      "server": "InfraServer03",
+      "kind": "benign_busy",
+      "fault_type": "benign_copy",
+      "intensity": null,
+      "duration_s": 263,
+      "supersedes": "dev-s42-030",
+      "slot_start_utc": "2026-12-10T00:15:00.000",
+      "slot_end_utc": "2026-12-10T00:30:00.000"
+    },
+    {
+      "n": 5,
+      "id": "dev-s42-b1-05",
+      "server": "InfraServer01",
+      "kind": "benign_busy",
+      "fault_type": "benign_copy",
+      "intensity": null,
+      "duration_s": 264,
+      "supersedes": "dev-s42-031",
+      "slot_start_utc": "2026-12-10T00:30:00.000",
+      "slot_end_utc": "2026-12-10T00:45:00.000"
+    },
+    {
+      "n": 6,
+      "id": "dev-s42-b1-06",
+      "server": "InfraServer02",
+      "kind": "benign_busy",
+      "fault_type": "benign_archive",
+      "intensity": null,
+      "duration_s": 204,
+      "supersedes": "dev-s42-042",
+      "slot_start_utc": "2026-12-10T00:45:00.000",
+      "slot_end_utc": "2026-12-10T01:00:00.000"
+    }
+  ]
+}
