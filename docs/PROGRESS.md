@@ -153,6 +153,18 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Load without a label:** VM3 23:15:00–23:17:35 (`025` ran, no label) and VM2 from 02:30:00 (`038`). M3 must not treat these periods as normal.
 - **Later decision:** the benign events last only 2–11 s.
 
+### Dev part 3 make-up (prepared 2026-12-08)
+- **Fixes, 70 tests passing and `ruff check .` clean:**
+  - refusals, crashes and SIGTERM/SIGHUP now go to the run log (`0eb1d4b`);
+  - the disk fault overwrites one 512 MB file in place (`bcbd801`);
+  - new `plan --only/--last/--name` option (`68fe9ca`);
+  - the M3 missing-data rules and `dev_unlabelled_load.json` (`dd2fafe`).
+- **Schedule:** `eval/schedules/dev-s42-p3.json` runs 2026-12-08 17:20–21:50 UTC (22:20–02:50 PKT).
+  - It holds the 18 unlabelled events with their original ids, marked `rescheduled`.
+  - No VM is stressed twice in a row, and the disk-high events (039, 025, 038) are last.
+  - sha256 `c1acd999…`. The script on the VMs must be `c71fcd8f…`.
+- **Not yet run.**
+
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
 **Which clock stamps `Metric.timestamp`?** The API host's clock (Prisma fills `now()`), not Neon's.
