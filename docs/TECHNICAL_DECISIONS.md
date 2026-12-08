@@ -104,6 +104,16 @@ A plateau may not cross a data gap. A fifth signature (`cpu1`, single core ~50 %
 
 > The training data for each server's LSTM-Autoencoder were collected between 8 August and 12 October 2026 on three VMware virtual machines hosted on a single laptop. During this period, synthetic load was deliberately generated with stress-ng, both by a background script (load_variation.sh) and by manual commands. The commands themselves are known exactly from each VM's shell history and the script's source code. However, shell history timestamps were not enabled, so the exact times of most manual runs are not recorded. Only the final run of the background script has a timestamped log (15–16 August), and stress-ng's installation date (2 August) is the only other recorded anchor. The excluded periods were therefore determined by matching the logged commands to their distinctive signatures in the collected metrics: sustained disk writes, memory steps with one fully used CPU core, and combined CPU-and-memory saturation. All periods that could be attributed to the background script or to logged manual tests in this way (about 20 hours per server) were removed, leaving about 70 hours of training data per server. Most logged manual runs, including all long memory and disk runs, could not be found in the collected metrics and are believed to have taken place before metric collection began on 8 August. This cannot be verified, and some unlogged synthetic load may remain in the training data, so the exclusion is a best-effort reconstruction rather than an exact record.
 
+**D23. Missing data is not normal data (2026-12-08, Stage 2).** In the evaluation, time without metrics is not counted as normal. This covers agent or API down, VM paused, and fault load that ran without a label.
+- Events whose window touches missing data are reported as unscorable, not as misses.
+- False-alarm rates are computed over covered time only.
+
+*Why:* in dev parts 1–2 the API stopped several times and two VMs were paused by VMware because the host disk was full.
+- Counting those hours as normal would understate false alarms per server-day.
+- Counting the affected events as misses would understate recall.
+
+Event validity comes from labels and run logs, not from whether the fault is visible in the metrics, so hard-to-detect faults are not filtered out. Details: DEVELOPMENT_PLAN.md, "M3 requirements".
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**

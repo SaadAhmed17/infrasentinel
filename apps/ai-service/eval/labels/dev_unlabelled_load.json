@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "about": "Periods where fault load ran but no label row exists. M3 must treat them as neither normal nor fault: they are left out of scoring, like no-data periods. Times are API time (naive UTC), the same clock as labels and Metric.timestamp. start = run-log START (VM time) + that run's measured API-VM offset; end = the server's last Metric row before the VM was paused (no data follows).",
+  "periods": [
+    {
+      "event": "dev-s42-025",
+      "server_name": "InfraServer03",
+      "server_id": "b7a48c13-f663-49d9-b37b-4fb3e817eb1f",
+      "fault_type": "disk",
+      "intensity": "high",
+      "start_api_utc": "2026-12-07T23:14:59.998",
+      "end_api_utc": "2026-12-07T23:17:35.323",
+      "evidence": "eval/labels/raw-2026-12-07/p2-run-InfraServer03.log: START 23:14:53.951 VM-UTC, offset +6.047 s, no END. VMware paused VM3: host disk full (vmware.log: 'not enough space on the disk', 'failed to grow disk')."
+    },
+    {
+      "event": "dev-s42-038",
+      "server_name": "InfraServer02",
+      "server_id": "1015919d-0c86-43e5-944c-017522a1d4f8",
+      "fault_type": "disk",
+      "intensity": "high",
+      "start_api_utc": "2026-12-08T02:30:00.001",
+      "end_api_utc": "2026-12-08T02:30:02.677",
+      "evidence": "eval/labels/raw-2026-12-07/p2-run-InfraServer02.log: START 02:29:53.955 VM-UTC, offset +6.046 s, no END. Guest journal silent from 07:27:48 PKT (02:27:48 UTC) with no reboot: VM paused, same host-disk cause."
+    }
+  ]
+}

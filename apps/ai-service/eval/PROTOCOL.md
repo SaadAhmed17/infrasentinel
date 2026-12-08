@@ -20,6 +20,12 @@ For the whole session (fault slots **and** normal periods):
    Also keep the lid open, or set "When I close the lid" to *Do nothing*, and pause Windows Update for the session.
 2. **Keep the host lightly used.** Host activity shows up on all 3 VMs at once, because they share its CPU, memory and disk. Avoid games, builds, large downloads, video calls, antivirus scans and VM snapshots. A browser left idle is fine.
 3. **Keep the API running** for the whole session. The VMs use it for their clock measurements, and the agents need it to deliver metrics.
+   - Run it from a build (`node dist/main`), not in watch mode.
+4. **Keep at least 15 GB free on the laptop drive that holds the VMs, and pause OneDrive syncing.**
+   - The VM disks grow on the host as the VMs write.
+   - In dev part 2 the host disk filled up, and VMware paused VM2 and VM3 mid-fault.
+   - The disk fault now overwrites one 512 MB file in place. Each disk event can grow a VM's disk by at most about 512 MB.
+   - The script can only check the VM's own free space (it needs 2 GiB). It can't see the laptop's, so check that by hand.
 
 ## The VMs
 - Hostnames are `server1`, `server2` and `server3`. The agent env file on VM N is `~/agent/.env.serverN`.

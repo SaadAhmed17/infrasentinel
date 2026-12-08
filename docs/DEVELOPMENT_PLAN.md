@@ -115,10 +115,27 @@ Everything after 2026-10-12 is excluded (the whole Dec 5 session falls inside it
 | b | **Combined:** low = CPU 50 % + memory 10 % + network 5 MB/s; high = CPU 70 % + memory 15 % + network 10 MB/s. |
 | c | **The dev schedule is split into 2 sessions**, seed 42: part 1 on 2026-12-07 17:00–22:15 UTC, part 2 on 2026-12-07 22:30 → 2026-12-08 04:00 UTC (re-timed from 2026-12-06, which was not run). The part-1 slot `dev-s42-001` was skipped and is repeated at the end of part 2. |
 
+### M3 requirements: missing data and unlabelled load (decided 2026-12-08)
+Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So that these gaps can never inflate or deflate the results, `evaluate.py` must:
+1. **Find no-data periods** per server. A no-data period is any gap longer than `lstm_config.MAX_GAP_SECONDS` (30 s) between consecutive `Metric` rows, plus the time before the first row and after the last row of the evaluation range.
+2. **Treat no-data periods as neither normal nor fault.**
+   - No window is scored inside them, and they never count as true negatives.
+   - False alarms per server-day use only covered time, never wall-clock time.
+3. **Report an event as `unscorable` if any part of its [start, end + 200 s] window is a no-data period.**
+   - It is left out of recall entirely, neither a detection nor a miss.
+   - It is listed in the report with its reason.
+4. **Treat the periods in `eval/labels/dev_unlabelled_load.json` the same way.** These are faults that ran without a label.
+5. **Count only covered time** toward the normal-data target (24 h per VM for dev).
+6. **Decide event validity from labels and run logs, never from whether the load shows in the metrics.** Filtering on metric effect would quietly drop hard-to-detect events and inflate recall.
+7. **Include in every report** a coverage table: event, VM, type, intensity, and status (complete / unscorable / skipped).
+
 ### Next steps
-1. Run the 2 dev sessions on all 3 VMs (commands in PROTOCOL.md, "Running a fault session"). Check `free -m` on each VM first: 20 % needs at least 583 MiB available on the 1,915 MiB VMs.
-2. After each session, copy the labels back, append them to `eval/labels/dev.jsonl`, run `validate`, commit, and record the results in PROGRESS.md.
-3. **M2 has not started.** It needs owner approval.
+1. **Done: dev parts 1–2 were run** (24 labelled events in `eval/labels/dev.jsonl`).
+2. **Dev part 3 (make-up):** the 18 unlabelled events, generated with `plan --only … --last dev-s42-025,dev-s42-038,dev-s42-039 --name p3` (disk-high events last).
+   - It needs the fixed script (in-place disk writes, refusals and crashes in the run log) on all 3 VMs.
+   - It also needs at least 15 GB free on the laptop drive that holds the VMs.
+3. After the session, copy the labels back, add them to `eval/labels/dev.jsonl`, run `validate`, commit, and record the results in PROGRESS.md.
+4. **M2 has not started.** It needs owner approval.
 
 ## Stage 3: Remaining attack categories
 
