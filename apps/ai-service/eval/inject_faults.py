@@ -83,6 +83,7 @@ PRE_START_MEASURE_S = 20           # re-measure the clock this long before a slo
 PROBES, MAX_OFFSET_ERR_S = 12, 1.0
 MEM_FLOOR_BYTES = 200 * 1024 * 1024
 DISK_MIN_FREE_BYTES = 2 * 1024 ** 3
+DISK_FILE_MAX_BYTES = 512 * 1_000_000  # disk fault file is overwritten in place, never larger
 MB = 1_000_000
 DEFAULT_WORKDIR = os.path.expanduser("~/infrasentinel-eval")
 
@@ -639,8 +640,11 @@ def worker_ramp(nbytes: int, duration: float, now=time.monotonic, sleep=time.sle
     return len(held) * chunk
 
 
-def worker_disk(mbps: float, duration: float, directory: str):
-    """Write mbps MB every second (fsync'd) to a temp file, then delete it."""
+def worker_disk(mbps: float, duration: float, directory: str, max_bytes: int = DISK_FILE_MAX_BYTES):
+    """Write mbps MB every second (fsync'd) to a temp file, then delete it.
+    The file never grows past max_bytes: writing wraps to the start and overwrites the same
+    blocks. Truncating instead freed the blocks, so new writes kept landing on fresh blocks
+    and the VM's growable virtual disk kept growing until the host disk was full (dev part 2)."""
     os.makedirs(directory, exist_ok=True)
     block = os.urandom(MB)
     fd, path = tempfile.mkstemp(prefix="disk-", dir=directory)
@@ -650,13 +654,12 @@ def worker_disk(mbps: float, duration: float, directory: str):
             while time.monotonic() - start < duration:
                 tick = time.monotonic()
                 for _ in range(int(mbps)):
+                    if f.tell() + MB > max_bytes:
+                        f.seek(0)
                     f.write(block)
                     written += MB
                 f.flush()
                 os.fsync(f.fileno())
-                if f.tell() > 512 * MB:
-                    f.seek(0)
-                    f.truncate()
                 time.sleep(max(0.0, 1.0 - (time.monotonic() - tick)))
     finally:
         if os.path.exists(path):

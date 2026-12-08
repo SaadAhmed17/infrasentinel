@@ -360,6 +360,12 @@ class TestCommandsAndSafety(unittest.TestCase):
         self.assertIn("disk", F.safety_problem(d, self.MEM, GIB))
         self.assertIn("exceeds", F.safety_problem(dict(d, duration_s=601), self.MEM, 10 * GIB))
 
+    def test_disk_events_need_2_gib_free_on_the_vm(self):
+        for it in ("low", "high"):
+            d = {"kind": "fault", "fault_type": "disk", "intensity": it, "duration_s": 240}
+            self.assertIn("disk", F.safety_problem(d, self.MEM, 2 * GIB - 1))
+            self.assertIsNone(F.safety_problem(d, self.MEM, 2 * GIB))
+
     def test_memory_high_on_vm3(self):
         """VM3 (1915 MiB): 20 % (383 MiB) is refused at 524 MiB available, allowed at 767 MiB."""
         e = {"kind": "fault", "fault_type": "memory", "intensity": "high", "duration_s": 240}
@@ -415,6 +421,15 @@ class TestWorkers(TempDir):
         written = F.worker_disk(2, 1.5, self.tmp)
         self.assertEqual(written, 4 * F.MB)  # 2 MB in each of 2 one-second ticks
         self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_disk_writer_overwrites_in_place(self):
+        """Writing more than max_bytes must not grow the file past max_bytes (no fresh blocks)."""
+        from unittest import mock
+        with mock.patch.object(F.os, "remove"):  # keep the file so its final size can be checked
+            written = F.worker_disk(2, 2.5, self.tmp, max_bytes=3 * F.MB)
+        (name,) = os.listdir(self.tmp)
+        self.assertEqual(written, 6 * F.MB)  # 2 MB in each of 3 ticks
+        self.assertEqual(os.path.getsize(os.path.join(self.tmp, name)), 3 * F.MB)
 
     def test_network_sender_is_throttled(self):
         sent = F.worker_net(1, 1.0)
