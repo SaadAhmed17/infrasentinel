@@ -130,11 +130,9 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 7. **Include in every report** a coverage table: event, VM, type, intensity, and status (complete / unscorable / skipped).
 
 ### Next steps
-1. **Done: dev parts 1–2 were run** (24 labelled events in `eval/labels/dev.jsonl`).
-2. **Dev part 3 (make-up):** the 18 unlabelled events, generated with `plan --only … --last dev-s42-025,dev-s42-038,dev-s42-039 --name p3` (disk-high events last).
-   - It needs the fixed script (in-place disk writes, refusals and crashes in the run log) on all 3 VMs.
-   - It also needs at least 15 GB free on the laptop drive that holds the VMs.
-3. After the session, copy the labels back, add them to `eval/labels/dev.jsonl`, run `validate`, commit, and record the results in PROGRESS.md.
+1. **Done: the dev fault set is complete.** Parts 1–3 produced 42 labelled events (36 faults, 6 benign) in `eval/labels/dev.jsonl`, all with complete coverage (see PROGRESS.md).
+2. **Dev normal periods: 0 of 24 h per VM recorded.** Run `inject_faults.py normal` on all 3 VMs at once (PROTOCOL.md). Only covered time counts (M3 rule 5).
+3. **Owner decision still open:** the benign events last only 2–12 s.
 4. **M2 has not started.** It needs owner approval.
 
 ## Stage 3: Remaining attack categories

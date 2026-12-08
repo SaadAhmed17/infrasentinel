@@ -48,8 +48,8 @@ Current status, verified results, known issues and next steps. Feature history l
 | Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
-| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); M2–M9 pending |
-| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev schedule generated 2026-12-06, not yet run (below) |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev fault labels complete (42); normal periods not yet recorded; M2–M9 pending |
+| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
 
@@ -163,7 +163,26 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - It holds the 18 unlabelled events with their original ids, marked `rescheduled`.
   - No VM is stressed twice in a row, and the disk-high events (039, 025, 038) are last.
   - sha256 `c1acd999…`. The script on the VMs must be `c71fcd8f…`.
-- **Not yet run.**
+
+### Dev part 3 results (2026-12-08)
+- **All 18 events completed** (VM1 8, VM2 3, VM3 7). The run logs have no SKIP, REFUSED, CRASHED, failed, timeout or aborted lines.
+- **Labels:** added to `eval/labels/dev.jsonl` (`598e4da`). It now holds 42 rows, and `validate` reports 0 errors. The raw files and run logs are in `eval/labels/raw-2026-12-08-p3/`.
+  - Every part 3 row has script `c71fcd8f…` and schedule `c1acd999…`.
+  - Clock offsets API − VM were −1.45 s (VM1), −0.61 s (VM2) and −0.55 s (VM3). They moved by ≤ 15 ms from start to end. Before the restart they were +6.05 s; each label stores its own offset.
+- **Coverage (Metric table, read-only):** all 18 events have complete metrics for the event plus 200 s (largest gap 17 s), and the load shows for all 15 faults.
+- **The disk-high events no longer freeze the VMs.**
+  - 039 (VM1), 025 (VM3) and 038 (VM2) ran their full 198–287 s at about 40 MB/s, and each ended with `completed`.
+  - The largest metric gap during each event and the 200 s after it was 12–14 s, and all 3 VMs kept reporting afterwards.
+  - The owner reported 6 GB free on the laptop's C: drive during the disk-high slots, below the 15 GB guideline. The in-place file limits each disk event to about 512 MB of growth.
+- **Short gaps outside any event window:** VM1 18:09:59–18:10:29 (30 s), VM3 18:09:48–18:10:20 (32 s) and 20:30:03–20:30:46 (44 s). M3 treats them as no-data.
+- **End clock check:** VM2 showed "not paired", but its 21:47:11 metric row exists. The check read the heartbeat before that push's metric insert had committed, so it was a timing race, not lost data.
+
+### Dev fault set complete (2026-12-08)
+- **42 labelled events:** 36 faults and 6 benign-busy, 14 per VM. Every VM × fault type × intensity cell (3 × 6 × 2) appears exactly once, and every event is `completed` with complete coverage.
+  - Decision 1 says 30 faults (5 types). The catalogue has 6 types, including `memory_ramp`, so there are 36.
+- **No normal periods have been recorded yet.** There are 0 of the 24 h per VM, because `inject_faults.py normal` has not been run.
+- **Covered time after T0 outside fault windows (+10 min):** VM1 28.8 h, VM2 27.5 h, VM3 24.2 h, up to Dec 8 21:53 UTC.
+  - It isn't labelled `normal` and includes setup, dry runs and owner activity on the VMs. Under the protocol it doesn't count toward the target.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
