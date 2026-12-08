@@ -244,10 +244,30 @@ def build_events(seed: int, servers: list[str], repeats: int = 1, benign_per_ser
     return events
 
 
+def order_without_repeats(events: list[dict], rng: random.Random, prev: str | None = None) -> list[dict]:
+    """Always take the VM with the most events left that is not the previous slot's VM (ties broken
+    by rng). This never stresses the same VM twice in a row whenever such an order exists."""
+    queues: dict[str, list[dict]] = {}
+    for ev in sorted(events, key=lambda e: e["n"]):
+        queues.setdefault(ev["server"], []).append(ev)
+    out = []
+    while any(queues.values()):
+        cands = [s for s in sorted(queues) if queues[s] and s != prev]
+        if not cands:
+            raise ConfigError(f"cannot order these events without stressing {prev} twice in a row")
+        most = max(len(queues[s]) for s in cands)
+        prev = rng.choice([s for s in cands if len(queues[s]) == most])
+        out.append(queues[prev].pop(0))
+    return out
+
+
 def make_schedule(split: str, seed: int, start_utc: str, t0: dict[str, str], servers: dict[str, str],
                   repeats: int = 1, benign_per_server: int = 2, parts: int = 1, part: int = 1,
-                  slot_minutes: int = SLOT_MINUTES, extra: list[str] | None = None) -> dict:
-    """extra: ids of events from another part (e.g. a slot that was skipped) to repeat at the end of this one."""
+                  slot_minutes: int = SLOT_MINUTES, extra: list[str] | None = None,
+                  only: list[str] | None = None, last: list[str] | None = None, name: str | None = None) -> dict:
+    """extra: ids of events from another part (e.g. a slot that was skipped) to repeat at the end of this one.
+    only / last / name: a make-up part holding just the events in `only` (those in `last` at the end),
+    named <split>-s<seed>-<name>. Events keep their ids and are marked rescheduled."""
     if split not in ("dev", "test"):
         raise ConfigError("split must be dev or test")
     if not 1 <= part <= parts:
@@ -262,9 +282,28 @@ def make_schedule(split: str, seed: int, start_utc: str, t0: dict[str, str], ser
     for i, ev in enumerate(events, 1):
         ev["n"] = i
         ev["id"] = f"{split}-s{seed}-{i:03d}"
+    by_id = {ev["id"]: ev for ev in events}
+    if only:
+        last = last or []
+        if parts != 1 or extra:
+            raise ConfigError("--only cannot be combined with --parts or --extra")
+        if not name:
+            raise ConfigError("--only needs --name (e.g. p3)")
+        if len(set(only)) != len(only) or len(set(last)) != len(last):
+            raise ConfigError("--only / --last list an event twice")
+        unknown = [i for i in only if i not in by_id]
+        if unknown:
+            raise ConfigError(f"events not in this schedule: {unknown}")
+        if not set(last) <= set(only):
+            raise ConfigError(f"--last events must also be in --only: {sorted(set(last) - set(only))}")
+        rng = random.Random(seed)
+        head = order_without_repeats([by_id[i] for i in only if i not in last], rng)
+        tail = order_without_repeats([by_id[i] for i in last], rng, prev=head[-1]["server"] if head else None)
+        return _timed_schedule(split, seed, start, t0, servers, repeats, benign_per_server, slot_minutes,
+                               [dict(ev, rescheduled=True) for ev in head + tail], f"{split}-s{seed}-{name}",
+                               parts=1, part=1, extra=[], only=list(only), last=list(last))
     size = -(-len(events) // parts)
     chosen = events[(part - 1) * size: part * size]
-    by_id = {ev["id"]: ev for ev in events}
     for eid in extra or []:
         if eid not in by_id:
             raise ConfigError(f"extra event {eid} is not in this schedule")
@@ -273,14 +312,21 @@ def make_schedule(split: str, seed: int, start_utc: str, t0: dict[str, str], ser
         if chosen and chosen[-1]["server"] == by_id[eid]["server"]:
             raise ConfigError(f"extra event {eid} would stress {by_id[eid]['server']} twice in a row")
         chosen.append(dict(by_id[eid], rescheduled=True))
+    sid = f"{split}-s{seed}" + (f"-p{part}of{parts}" if parts > 1 else "")
+    return _timed_schedule(split, seed, start, t0, servers, repeats, benign_per_server, slot_minutes,
+                           chosen, sid, parts=parts, part=part, extra=list(extra or []))
+
+
+def _timed_schedule(split, seed, start, t0, servers, repeats, benign_per_server, slot_minutes, chosen, sid,
+                    **fields) -> dict:
+    """Give the chosen events back-to-back slots from start and wrap them in a schedule."""
     for k, ev in enumerate(chosen):
         s = start + k * slot_minutes * 60
         ev["slot_start_utc"] = iso(s)
         ev["slot_end_utc"] = iso(s + slot_minutes * 60)
-    sid = f"{split}-s{seed}" + (f"-p{part}of{parts}" if parts > 1 else "")
     return {"schema": SCHEMA_VERSION, "schedule_id": sid, "split": split, "seed": seed,
-            "repeats": repeats, "benign_per_server": benign_per_server, "parts": parts, "part": part,
-            "slot_minutes": slot_minutes, "start_utc": iso(start), "extra": list(extra or []),
+            "repeats": repeats, "benign_per_server": benign_per_server, "parts": fields.pop("parts"),
+            "part": fields.pop("part"), "slot_minutes": slot_minutes, "start_utc": iso(start), **fields,
             "servers": dict(servers), "t0": dict(t0), "events": chosen}
 
 
@@ -735,6 +781,10 @@ def _stop_like_ctrl_c_on_signals(io: Io):
             signal.signal(getattr(signal, name), handler)
 
 
+def _id_list(text: str) -> list[str]:
+    return [s.strip() for s in text.split(",") if s.strip()]
+
+
 def _report_exit(io: Io | None, msg: str):
     """Exit reasons go to the run log too, not only the terminal (which is lost if the VM restarts)."""
     if io is not None:
@@ -767,6 +817,9 @@ def main(argv=None) -> int:
     p.add_argument("--part", type=int, default=1)
     p.add_argument("--extra", action="append", default=[],
                    help="event id from another part to repeat at the end (e.g. a skipped slot); can repeat")
+    p.add_argument("--only", default="", help="make-up part: comma-separated event ids to run again")
+    p.add_argument("--last", default="", help="comma-separated ids from --only to put at the end")
+    p.add_argument("--name", help="make-up part name, e.g. p3 (schedule id <split>-s<seed>-<name>)")
     p.add_argument("--artifacts", default=os.path.join(HERE, "..", "artifacts"))
     p.add_argument("--out", default=os.path.join(HERE, "schedules"))
 
@@ -810,7 +863,8 @@ def main(argv=None) -> int:
         if args.cmd == "plan":
             t0 = load_t0(args.artifacts, DEFAULT_SERVERS.values())
             sched = make_schedule(args.split, args.seed, args.start, t0, DEFAULT_SERVERS, args.repeats,
-                                  args.benign, args.parts, args.part, extra=args.extra)
+                                  args.benign, args.parts, args.part, extra=args.extra,
+                                  only=_id_list(args.only), last=_id_list(args.last), name=args.name)
             os.makedirs(args.out, exist_ok=True)
             path = os.path.join(args.out, f"{sched['schedule_id']}.json")
             if os.path.exists(path):

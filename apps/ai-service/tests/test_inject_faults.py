@@ -253,6 +253,37 @@ class TestPlan(unittest.TestCase):
             with self.assertRaises(F.ConfigError):
                 self.sched(parts=2, part=2, extra=bad)
 
+    MAKEUP: ClassVar[list] = [f"dev-s42-{n:03d}" for n in (1, 3, 4, 24, 25, 26, 28, 30, 31, 33, 35, 36, 37,
+                                                            38, 39, 40, 41, 42)]
+    LAST: ClassVar[list] = ["dev-s42-025", "dev-s42-038", "dev-s42-039"]
+
+    def test_makeup_part_holds_exactly_the_listed_events(self):
+        sched = self.sched(only=self.MAKEUP, last=self.LAST, name="p3")
+        ev, full = sched["events"], {e["id"]: e for e in self.sched()["events"]}
+        self.assertEqual(sched["schedule_id"], "dev-s42-p3")
+        self.assertEqual(sorted(e["id"] for e in ev), sorted(self.MAKEUP))
+        self.assertEqual({e["id"] for e in ev[-3:]}, set(self.LAST))  # risky events at the end
+        strip = lambda e: {k: v for k, v in e.items() if not k.startswith("slot_") and k != "rescheduled"}
+        for e in ev:
+            self.assertTrue(e["rescheduled"])
+            self.assertEqual(strip(e), strip(full[e["id"]]))  # same type, intensity, duration, VM
+        for a, b in itertools.pairwise(ev):
+            self.assertNotEqual(a["server"], b["server"])
+            self.assertEqual(a["slot_end_utc"], b["slot_start_utc"])
+        self.assertEqual(sched, self.sched(only=self.MAKEUP, last=self.LAST, name="p3"))  # reproducible
+
+    def test_makeup_part_refusals(self):
+        same_vm = [e["id"] for e in self.sched()["events"] if e["server"] == S1][:2]
+        bad = [{"only": ["dev-s42-999"], "name": "p3"},
+               {"only": self.MAKEUP, "last": ["dev-s42-002"], "name": "p3"},  # --last not in --only
+               {"only": self.MAKEUP},                                          # no --name
+               {"only": self.MAKEUP, "name": "p3", "parts": 2},
+               {"only": ["dev-s42-001", "dev-s42-001"], "name": "p3"},
+               {"only": same_vm, "name": "p3"}]                                # same VM twice in a row
+        for kw in bad:
+            with self.assertRaises(F.ConfigError, msg=kw):
+                self.sched(**kw)
+
     def test_refuses_to_schedule_before_t0(self):
         with self.assertRaises(F.ConfigError):
             F.make_schedule("dev", 42, "2026-12-05T19:00:00", T0, F.DEFAULT_SERVERS)
