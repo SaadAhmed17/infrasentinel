@@ -82,7 +82,7 @@ During implementation:
 - Do not wait until an entire major feature or development stage is completed before committing.
 - If a task contains multiple independent fixes or improvements, commit them separately as they are completed.
 - Continue to the next approved milestone after the previous milestone has been committed.
-- Do not require separate approval for every ordinary local milestone commit within an already approved task.
+- **Confirm every commit first (standing rule, 2026-12-09).** Before each commit, show the owner (1) the proposed one-line commit message, which they can edit or approve, and (2) a 2–3 line plain explanation of what the commit changes. Commit only after the owner confirms. Work can continue on the next milestone while a commit waits for confirmation.
 - Run relevant tests or appropriate verification before creating each commit.
 - Review the staged diff before committing.
 - Stage only files relevant to the current milestone.
@@ -215,4 +215,4 @@ The docs/ files are newer than this file. If they conflict, follow docs/.
 - **Stage 1 (LSTM reliability) is done.** Its settings live in `apps/ai-service/lstm_config.py`; K3 and K7 are fixed.
 - **Anomaly threshold: P95 × 1.0** of validation reconstruction error (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0`). It is not P99 × 1.5. See D20 in docs/TECHNICAL_DECISIONS.md. Changing it needs Stage 2 dev evidence and approval.
 - **Stage 2 (LSTM evaluation) is in progress** as described in docs/DEVELOPMENT_PLAN.md: decisions 1–10, milestones M1–M9, and training-data exclusion list A (`apps/ai-service/eval/exclusions.json`). Each milestone needs owner approval before it starts.
-- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked. Never push.
+- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked. Never push. Show the proposed message and a 2–3 line explanation, and commit only after the owner confirms (section 4).
