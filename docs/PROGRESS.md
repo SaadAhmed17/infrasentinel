@@ -48,7 +48,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
-| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev fault labels complete (42); normal periods not yet recorded; M2–M9 pending |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev fault labels complete (42); 24 h normal run in progress; M2 implemented 2026-12-09; M3–M9 pending |
 | Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
@@ -183,6 +183,18 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **No normal periods have been recorded yet.** There are 0 of the 24 h per VM, because `inject_faults.py normal` has not been run.
 - **Covered time after T0 outside fault windows (+10 min):** VM1 28.8 h, VM2 27.5 h, VM3 24.2 h, up to Dec 8 21:53 UTC.
   - It isn't labelled `normal` and includes setup, dry runs and owner activity on the VMs. Under the protocol it doesn't count toward the target.
+
+### Normal run, M2 and the benign redo part (2026-12-09)
+- **Normal run (owner report).** One 24 h `normal` run started on all 3 VMs at about 2026-12-08 22:42 UTC. The API runs from the build, and the start clock check is recorded in `clock_checks.jsonl`.
+- **M2** (D24): `preprocess.py` now leaves out every label period and the unlabelled load, each with a 10-minute buffer, in addition to list A.
+  - 5 new tests in `TestLabelExclusions`, including that no training or validation window overlaps any label.
+  - Nothing was retrained or written to `artifacts/`.
+- **Benign redo** (D25):
+  - benign tasks repeat for their planned duration, overwriting their files in place;
+  - new `plan --redo-benign`;
+  - schedule `dev-s42-b1.json` covers 2026-12-09 23:30 → 2026-12-10 01:00 UTC, sha256 `5413e3bc…`;
+  - script sha256 `8d4da11b…`.
+- **Tests:** 78 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 

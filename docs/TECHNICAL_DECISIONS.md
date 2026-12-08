@@ -114,6 +114,25 @@ A plateau may not cross a data gap. A fifth signature (`cpu1`, single core ~50 %
 
 Event validity comes from labels and run logs, not from whether the fault is visible in the metrics, so hard-to-detect faults are not filtered out. Details: DEVELOPMENT_PLAN.md, "M3 requirements".
 
+**D24. Evaluation periods never reach training (2026-12-09, Stage 2 M2).** `preprocess.py` (`load_training_exclusions`) removes these from training data, on top of exclusion list A, each with a 10-minute buffer on both sides:
+- every label row in `eval/labels/*.jsonl` (fault, benign-busy and normal; dev and test);
+- every period in `eval/labels/*unlabelled_load*.json`.
+
+The removed periods also cut the timeline, so no training or validation window spans one. `clock_checks.jsonl` is the only file in that folder that isn't a label file. A malformed row stops preprocessing; it is never skipped.
+
+*Why:* labels are evaluation data. A model that trained on them would later be scored on its own training data (leakage), and fault load would be learned as normal.
+- **All label kinds, not only faults:** the M7 candidate gate scores false alarms on the dev normal and benign periods. That only means something if the candidate never trained on them.
+- **10 minutes:** the same buffer as list A and the protocol's cooldown. It covers after-effects (memory being released, disk flushes) and the ±0.3 s difference between label and metric clocks.
+
+*Scope:* this only affects future retrains. The frozen evaluation models are not retrained until Stage 2 is finished.
+
+**D25. Benign-busy events last 180–300 s (proposed 2026-12-09).** The 6 dev benign events ran each task once and lasted 2–12 s. That is shorter than one model window (20 readings ≈ 200 s), so they hardly test false alarms.
+- **The redo part (`dev-s42-b1`) repeats each one** on the same VM, with the same type, for 180–300 s.
+- **Repeats overwrite the same files**, so the VM disks don't grow on the laptop. The compile task recompiles in memory after its first pass.
+- **The old rows stay in `dev.jsonl`,** unchanged. The new rows name the old ones in `supersedes`.
+
+**Proposed for M3:** only the new events are scored as benign-busy events. The windows of the superseded events still count as ordinary normal time, because benign work is normal (decision 1b). Training still leaves them out (D24). This needs owner approval.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**
