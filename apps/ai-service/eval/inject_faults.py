@@ -39,6 +39,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -720,6 +721,25 @@ def worker_benign(kind: str, directory: str):
 # ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
+def _stop_like_ctrl_c_on_signals(io: Io):
+    """SIGTERM / SIGHUP (shutdown, tmux kill-session) stop the run the same way as Ctrl+C:
+    the running load is killed, an 'aborted' label is written, and the log says why."""
+    def handler(signum, _frame):
+        io.log(f"received {signal.Signals(signum).name}; stopping as if Ctrl+C was pressed")
+        raise KeyboardInterrupt
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), handler)
+
+
+def _report_exit(io: Io | None, msg: str):
+    """Exit reasons go to the run log too, not only the terminal (which is lost if the VM restarts)."""
+    if io is not None:
+        io.log(msg)
+    else:
+        print(msg, file=sys.stderr)
+
+
 def _vm_io(args, workdir: str) -> Io:
     check_server_matches_env(args.server, args.env_file)
     api_url = read_api_url(args.env_file)
@@ -770,6 +790,7 @@ def main(argv=None) -> int:
     p.add_argument("--type")
 
     args = ap.parse_args(argv)
+    io = None
     try:
         if args.cmd == "_worker":
             _stop_on_sigterm()
@@ -825,17 +846,22 @@ def main(argv=None) -> int:
         if args.server not in sched["servers"]:
             raise ConfigError(f"{args.server} is not in schedule {sched['schedule_id']}")
         labels = os.path.join(workdir, "labels", f"{sched['split']}-{args.server}.jsonl")
+        _stop_like_ctrl_c_on_signals(io)
         if args.cmd == "run":
             run_schedule(sched, sha256_file(args.schedule), args.server, io, labels, workdir, hostname)
         else:
             record_normal(sched, args.server, args.hours, io, labels, hostname)
         return 0
     except (ConfigError, ClockError) as e:
-        print(f"REFUSED: {e}", file=sys.stderr)
+        _report_exit(io, f"REFUSED: {e}")
         return 2
     except KeyboardInterrupt:
-        print("stopped by user", file=sys.stderr)
+        _report_exit(io, "stopped by user")
         return 130
+    except Exception:
+        if io is not None:
+            io.log("CRASHED:\n" + traceback.format_exc().rstrip())
+        raise
 
 
 if __name__ == "__main__":

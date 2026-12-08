@@ -11,6 +11,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -136,6 +137,48 @@ class TestIdentityAndEnv(TempDir):
     def test_cli_refuses_mismatched_env_before_any_probe(self):
         code = F.main(["clock", "--server", S1, "--env-file", self.env(2), "--workdir", self.tmp])
         self.assertEqual(code, 2)
+
+    def keep_signal_handlers(self):
+        for name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):
+                sig = getattr(signal, name)
+                self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+
+    def run_log(self, server=S1):
+        with open(os.path.join(self.tmp, "logs", f"run-{server}.log"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_refusal_is_written_to_run_log(self):
+        """API down at a clock check: the REFUSED reason must survive in the log, not only the terminal."""
+        self.keep_signal_handlers()
+        sched = os.path.join(self.tmp, "s.json")
+        with open(sched, "w") as f:
+            json.dump(F.make_schedule("dev", 42, START, T0, F.DEFAULT_SERVERS), f)
+        env = self.env(1, body="API_URL=http://127.0.0.1:9\n")
+        code = F.main(["run", "--server", S1, "--env-file", env, "--workdir", self.tmp, "--schedule", sched])
+        self.assertEqual(code, 2)
+        self.assertIn("REFUSED: API not reachable", self.run_log())
+
+    def test_crash_is_written_to_run_log(self):
+        self.keep_signal_handlers()
+        sched = os.path.join(self.tmp, "broken.json")
+        with open(sched, "w") as f:
+            f.write("{")
+        with self.assertRaises(json.JSONDecodeError):
+            F.main(["run", "--server", S1, "--env-file", self.env(1), "--workdir", self.tmp, "--schedule", sched])
+        log = self.run_log()
+        self.assertIn("CRASHED:", log)
+        self.assertIn("JSONDecodeError", log)
+
+    def test_sigterm_stops_like_ctrl_c_and_is_logged(self):
+        self.keep_signal_handlers()
+        io = F.Io(log_file=os.path.join(self.tmp, "x.log"))
+        F._stop_like_ctrl_c_on_signals(io)
+        handler = signal.getsignal(signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt):
+            handler(signal.SIGTERM, None)
+        with open(io.log_file, encoding="utf-8") as f:
+            self.assertIn("received SIGTERM", f.read())
 
     def test_plan_writes_lf_only(self):
         """Same bytes on Windows and Linux, so schedule_sha256 on the VMs matches the committed file."""
