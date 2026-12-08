@@ -1,0 +1,6 @@
+[2026-12-07T18:03:08.618 VM-UTC] run for InfraServer03 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T18:03:08.621 VM-UTC] schedule dev-s42-p2of2: 7 events for InfraServer03; T0 2026-12-05T19:16:24.972000
+[2026-12-07T18:03:17.955 VM-UTC] clock offset API-VM +6.047 s (+/-0.002)
+[2026-12-07T22:44:53.993 VM-UTC] START dev-s42-023 fault disk low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker disk --mbps 5 --duration 217 --dir /home/saad/infrasentinel-eval/dev2
+[2026-12-07T22:48:40.986 VM-UTC] END   dev-s42-023 status=completed (218s); label written
+[2026-12-07T23:14:53.951 VM-UTC] START dev-s42-025 fault disk high: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker disk --mbps 40 --duration 286 --dir /home/saad/infrasentinel-eval/dev2

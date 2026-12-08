@@ -132,7 +132,26 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Script on the VMs stays `5c5027e7…` for both parts.** `run` is unchanged since then; only `plan` changed (sha256 `e7c889cd…`).
   - The script must not be replaced while `run` is active. It re-reads its own file for each label's `script_sha256`, and it starts its load workers from that file.
 - **Part 2 is started early in a second tmux session with its own `--workdir ~/infrasentinel-eval/dev2`**, so its logs, labels and temp files stay separate from part 1's.
-- **Not yet run.** Labels will be recorded here after each session.
+
+### Dev parts 1 and 2 results (2026-12-07/08)
+- **Labels:** `eval/labels/dev.jsonl` holds 24 rows, and `validate` reports 0 errors. The raw files and run logs from the VMs are in `eval/labels/raw-2026-12-07/`.
+- **Script and clock:** every row has script `5c5027e7…`, the right schedule hash, and clock bounds ≤ 4 ms.
+- **Coverage:** checked against the Metric table (read-only). All 24 events have complete metrics for the event plus 200 s (no gap over 30 s), and the load shows in the metrics for all 22 faults.
+- **API outages** (metric gaps on all 3 VMs at once):
+  - Dec 7 16:49–16:52, 17:29–17:47 and 22:15 (0.5 min);
+  - from about Dec 8 03:41 until it was restarted at 04:11.
+- **18 events have no label:**
+  - **001, 003, 004:** late start, and the API was down (the run refused).
+  - **VM1's whole part 2** (024, 026, 028, 031, 036, 039, 041) never ran. Its dev2 log stops after the first clock reading, with no START, SKIP or REFUSED line, because refusals and crashes were printed only to the terminal. The cause can't be recovered.
+  - **VM3's 025, 030, 033, 035, 037 and 040.** VM3 froze 2.5 min into `025` (disk high, 23:15 UTC).
+  - **VM2's 038 and 042.** VM2 froze 2 s into `038` (disk high, 02:30 UTC).
+- **Cause of the freezes (confirmed by the owner from VM3's `vmware.log`):** the host disk ran out of space.
+  - The log shows "not enough space on the disk … failed to grow disk", followed by an error message box (`Msg_Post`). VMware paused the VM.
+  - The disk worker emptied its file every 512 MB, so every disk-high event kept writing to fresh blocks, and the growable virtual disks kept growing.
+  - The guest journals show no OOM or I/O errors. Memory was flat at about 43 %, so the memory sizes stay as they are.
+  - The VMs live under OneDrive (`Documents\Virtual Machines`). Host free space afterwards: C: 21.5 GB, D: 10 GB.
+- **Load without a label:** VM3 23:15:00–23:17:35 (`025` ran, no label) and VM2 from 02:30:00 (`038`). M3 must not treat these periods as normal.
+- **Later decision:** the benign events last only 2–11 s.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 

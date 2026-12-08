@@ -1,0 +1,21 @@
+[2026-12-07T16:50:27.897 VM-UTC] run for InfraServer01 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T16:50:27.904 VM-UTC] schedule dev-s42-p1of2: 7 events for InfraServer01; T0 2026-12-05T19:16:26.997000
+[2026-12-07T16:50:37.961 VM-UTC] clock offset API-VM +6.041 s (+/-0.002)
+[2026-12-07T16:50:57.732 VM-UTC] stopped while waiting; no event was running
+[2026-12-07T17:15:32.506 VM-UTC] run for InfraServer01 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T17:15:32.507 VM-UTC] schedule dev-s42-p1of2: 7 events for InfraServer01; T0 2026-12-05T19:16:26.997000
+[2026-12-07T17:15:40.955 VM-UTC] clock offset API-VM +6.046 s (+/-0.001)
+[2026-12-07T17:15:48.958 VM-UTC] SKIP dev-s42-001: slot started 955s ago (late); no label written
+[2026-12-07T18:14:53.985 VM-UTC] START dev-s42-006 fault disk low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker disk --mbps 5 --duration 208 --dir /home/saad/infrasentinel-eval
+[2026-12-07T18:18:31.992 VM-UTC] END   dev-s42-006 status=completed (209s); label written
+[2026-12-07T18:44:53.970 VM-UTC] START dev-s42-008 fault cpu low: stress-ng --cpu 2 --cpu-load 40 --timeout 261s
+[2026-12-07T18:49:24.964 VM-UTC] END   dev-s42-008 status=completed (262s); label written
+[2026-12-07T19:14:53.950 VM-UTC] START dev-s42-010 fault combined high: stress-ng --cpu 2 --cpu-load 70 --timeout 274s + stress-ng --vm 1 --vm-bytes 287M --vm-hang 0 --timeout 274s + /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker net --mbps 10 --duration 274
+[2026-12-07T19:19:39.980 VM-UTC] END   dev-s42-010 status=completed (277s); label written
+[2026-12-07T20:14:53.976 VM-UTC] START dev-s42-014 fault cpu high: stress-ng --cpu 2 --cpu-load 90 --timeout 194s
+[2026-12-07T20:18:17.960 VM-UTC] END   dev-s42-014 status=completed (195s); label written
+[2026-12-07T20:59:53.954 VM-UTC] START dev-s42-017 fault memory high: stress-ng --vm 1 --vm-bytes 383M --vm-hang 0 --timeout 274s
+[2026-12-07T21:04:37.964 VM-UTC] END   dev-s42-017 status=completed (275s); label written
+[2026-12-07T21:44:53.950 VM-UTC] START dev-s42-020 fault network low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker net --mbps 1 --duration 274
+[2026-12-07T21:49:37.947 VM-UTC] END   dev-s42-020 status=completed (275s); label written
+[2026-12-07T21:49:37.947 VM-UTC] done: 6 labels written to /home/saad/infrasentinel-eval/labels/dev-InfraServer01.jsonl
