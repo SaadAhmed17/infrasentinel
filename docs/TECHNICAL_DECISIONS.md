@@ -126,12 +126,13 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Scope:* this only affects future retrains. The frozen evaluation models are not retrained until Stage 2 is finished.
 
-**D25. Benign-busy events last 180–300 s (proposed 2026-12-09).** The 6 dev benign events ran each task once and lasted 2–12 s. That is shorter than one model window (20 readings ≈ 200 s), so they hardly test false alarms.
+**D25. Benign-busy events last 180–300 s (approved 2026-12-09).** The 6 dev benign events ran each task once and lasted 2–12 s. That is shorter than one model window (20 readings ≈ 200 s), so they hardly test false alarms.
 - **The redo part (`dev-s42-b1`) repeats each one** on the same VM, with the same type, for 180–300 s.
 - **Repeats overwrite the same files**, so the VM disks don't grow on the laptop. The compile task recompiles in memory after its first pass.
 - **The old rows stay in `dev.jsonl`,** unchanged. The new rows name the old ones in `supersedes`.
 
-**Proposed for M3:** only the new events are scored as benign-busy events. The windows of the superseded events still count as ordinary normal time, because benign work is normal (decision 1b). Training still leaves them out (D24). This needs owner approval.
+**For M3 (approved):** only the new events are scored as benign-busy events. The windows of the superseded events still count as ordinary normal time, because benign work is normal (decision 1b). Training still leaves them out (D24).
+- **The benign copy stays unthrottled,** like a real backup job. It may write faster than the disk-high fault (40 MB/s), so it is a deliberately hard false-alarm test.
 
 ## RAG assistant
 

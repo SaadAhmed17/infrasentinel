@@ -186,13 +186,18 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 
 ### Normal run, M2 and the benign redo part (2026-12-09)
 - **Normal run (owner report).** One 24 h `normal` run started on all 3 VMs at about 2026-12-08 22:42 UTC. The API runs from the build, and the start clock check is recorded in `clock_checks.jsonl`.
+- **Owner decisions (2026-12-09):**
+  - M2 also leaves out benign and normal labels;
+  - D25 is approved;
+  - the benign copy stays unthrottled;
+  - Windows Update is paused for a week, so no automatic restart can interrupt a session.
 - **M2** (D24): `preprocess.py` now leaves out every label period and the unlabelled load, each with a 10-minute buffer, in addition to list A.
   - 5 new tests in `TestLabelExclusions`, including that no training or validation window overlaps any label.
   - Nothing was retrained or written to `artifacts/`.
 - **Benign redo** (D25):
   - benign tasks repeat for their planned duration, overwriting their files in place;
   - new `plan --redo-benign`;
-  - schedule `dev-s42-b1.json` covers 2026-12-09 23:30 → 2026-12-10 01:00 UTC, sha256 `5413e3bc…`;
+  - schedule `dev-s42-b1.json` covers 2026-12-10 05:00–06:30 UTC (10:00–11:30 PKT), sha256 `e8b591f3…`. It was first generated for 23:30 UTC Dec 9, then re-timed so the owner is present; the events are unchanged;
   - script sha256 `8d4da11b…`.
 - **Tests:** 78 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
 

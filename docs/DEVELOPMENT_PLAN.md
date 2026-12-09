@@ -128,14 +128,14 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 5. **Count only covered time** toward the normal-data target (24 h per VM for dev).
 6. **Decide event validity from labels and run logs, never from whether the load shows in the metrics.** Filtering on metric effect would quietly drop hard-to-detect events and inflate recall.
 7. **Include in every report** a coverage table: event, VM, type, intensity, and status (complete / unscorable / skipped).
-8. **(Proposed 2026-12-09, needs approval)** A benign event that a later row names in `supersedes` is not scored as a benign-busy event. Its time counts as normal (D25).
+8. **(Approved 2026-12-09)** A benign event that a later row names in `supersedes` is not scored as a benign-busy event. Its time counts as normal (D25).
 
 ### Next steps
 1. **Done: the dev fault set is complete.** Parts 1–3 produced 42 labelled events (36 faults, 6 benign) in `eval/labels/dev.jsonl`, all with complete coverage (see PROGRESS.md).
 2. **Dev normal period running.** One 24 h `normal` run started on all 3 VMs at about 2026-12-08 22:42 UTC (`--workdir ~/infrasentinel-eval/normal`). Only covered time counts (M3 rule 5).
-3. **Benign redo part `dev-s42-b1`:** 6 benign events (2 per VM, 180–300 s) on 2026-12-09 23:30 → 2026-12-10 01:00 UTC, after the normal run ends. See D25. Copy the new script only after the normal run has written its labels.
+3. **Benign redo part `dev-s42-b1`:** 6 benign events (2 per VM, 180–300 s) on 2026-12-10 05:00–06:30 UTC (10:00–11:30 PKT), re-timed so the owner is present. See D25. Copy the new script only after the normal run has written its labels.
 4. **M2 implemented (2026-12-09):** `preprocess.load_training_exclusions` = list A + every label period + unlabelled load, with a 10 min buffer (D24). No retraining was run.
-5. **Still to do before M5:** M3, M4, and the owner's decision on how superseded benign events are scored (D25).
+5. **Still to do before M5:** M3 and M4. The M2 scope and D25 were approved on 2026-12-09.
 
 ## Stage 3: Remaining attack categories
 
