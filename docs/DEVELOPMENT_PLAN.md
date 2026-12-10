@@ -139,7 +139,9 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 3. **Done: benign redo part `dev-s42-b1`.** 6 benign events (2 per VM, 198–287 s as run) ran on 2026-12-10 05:00–06:18 UTC, all complete. `dev.jsonl` now has 51 rows. See D25.
 4. **M2 implemented (2026-12-09):** `preprocess.load_training_exclusions` = list A + every label period + unlabelled load, with a 10 min buffer (D24). No retraining was run.
 5. **Dev data collection is finished. M3 is done (2026-12-10):** `eval/evaluate.py` (snapshot, replay, live checks, run, report, `--final` lock), `eval/scoring.py` and `eval/eval_report.py`, tested on synthetic data only (D26).
-6. **Still to do before M5:** M4 (z-score and static-rule baselines in the same harness). M5 starts with `evaluate.py snapshot` on the real dev period, then `evaluate.py run --split dev`. It needs owner approval.
+6. **M4 is done (2026-12-10):** the z-score baseline (two std variants) and the owner-approved static rules (`eval/static_rules.json`) run in the same harness, on the LSTM's own checks, tested on synthetic data only (D27).
+7. **Next: M5, after owner approval.** `evaluate.py snapshot --split dev` (it first checks the live rules against `eval/static_rules.json`), then `evaluate.py run --split dev`, then the approved real-alert cross-check for the CPU, memory, disk and process > 360 rules.
+8. **After the evaluation:** fix K12 (a "for N s" rule can fire on a single reading) in `rule-engine.service.ts`.
 
 ## Stage 3: Remaining attack categories
 

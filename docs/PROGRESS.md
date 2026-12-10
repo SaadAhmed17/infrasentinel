@@ -91,6 +91,7 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | K9 | Low | Refresh tokens are stateless: no revocation on logout or password change. Tokens live in `localStorage`. | `auth.service.ts`, web |
 | K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. `apps/api/.env.example` contains real-looking JWT secrets and `apps/agent/.env.example` a real-looking API key. README's "9 remaining" attack types lists only 8 names. | docs |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
+| K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -239,6 +240,18 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - Validation errors reproduce each frozen model's stored P95 exactly, from `prepared/val_sequences.npy` (602–744 windows per server). The top-level `val_sequences.npy` files are older and do not match.
   - A rerun gives a byte-identical report, and a changed one is refused. The `--final` lock allows one test run.
 - **Tests:** 124 pass (`python -m unittest discover -s tests`), and `ruff check .` passes. Mutation checks confirmed the replay and live-check tests catch a wrong gap rule, stale limit, fetch limit and tick time.
+
+### M4 baselines (2026-12-10)
+- **Built and tested on synthetic data only.** Nothing has run on the real dev data; that is M5. See D27.
+- **Static rules approved.** A read-only query listed the organization's `METRIC_THRESHOLD` rules. The owner deleted "process count > 400" and raised load from > 1.0 to > 4.0 in the UI. A second read-only query confirmed the 5 approved rules, now in `eval/static_rules.json`. Load > 1.0 had been above its threshold in 29–47 % of normal training readings on these 2-vCPU VMs.
+- **z-score** (`7611437`): built from each frozen model's own training rows.
+  - On the three real models (read-only): 19263, 19787 and 18745 rows, matching `prepared/meta.json`; identical live and prepared scaler. The artifacts folder was unchanged afterwards (hash compared).
+  - Every training std is above the variant-(b) minimum, so the two variants agree on these models.
+- **Static rules** (`aa8cfaf`): a simulation of `evaluateMetricRule`, checked against a line-by-line copy of the live loop on random data with gaps and nulls.
+- **Harness integration:** the z-scores are computed in the same replay as the LSTM. The rules are scored on the LSTM's checks, and the report has a "Baselines" section: a comparison table, z-score grids per variant, the training std table, and the static rules with a per-rule breakdown.
+  - The snapshot step refuses unless the live rules equal the approved file, and the run refuses a snapshot with other rules.
+  - Known answers on synthetic data: an injected CPU fault is caught by the rule set 60 s after it starts (memory > 90 % for 60 s), and by the CPU rule alone after 120 s (100 s, then the next 30 s check). An event with no load is not caught.
+- **Tests:** 173 pass, and `ruff check .` passes.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 

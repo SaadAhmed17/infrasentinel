@@ -148,6 +148,32 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Known limitation (accepted):* live also needs a heartbeat within 120 s (server `ONLINE`). The simulation treats a server as online whenever its data is fresh (60 s), so it misses only heartbeats arriving while metrics stop.
 
+**D27. Baselines: a z-score and the static rules, scored like the LSTM (2026-12-10, Stage 2 M4).** The LSTM has to beat two simple detectors, measured with the same harness (decision 9).
+- **Same checks for every detector (owner decision 4).** The z-score and the rules are scored only on the checks (and, in the secondary view, the readings) where the LSTM has a score. All three share the events, normal time, simulated alerts and scoring code (`eval/scoring.py`).
+- **z-score (`eval/baseline_zscore.py`; owner decision 2).** Score = the largest |z| over the features of the newest reading of the LSTM's window.
+  - Mean and std come from the model's own training rows. They are rebuilt exactly from `prepared/train_sequences.npy` (consecutive windows overlap by 19 rows), and the rebuild must match the row and segment counts in `prepared/meta.json`.
+  - Those rows are already log-transformed and min-max scaled. That scaling is linear per feature, so the z-score equals the z-score after the log step.
+  - Thresholds are percentiles of the same validation windows' scores × margin, over the same grid as the LSTM. On the final test run the z-score is evaluated at the LSTM's locked setting.
+- **Two std variants, fixed before any result was seen (owner decision 3):**
+  - (a) std floored at 1e-12 only, to avoid dividing by zero;
+  - (b) a minimum std per feature, in its own units: 1 percentage point for CPU, memory and disk, 5 processes, 0.1 load, and 0.1 log1p units (about a 10 % change) for the byte rates. These are the smallest spreads still treated as real variation.
+
+  On the three frozen models every training std is above these minimums (the closest is process count at 6.3–7.0), so (a) and (b) give the same results there. Both are still reported.
+- **Static rules (`eval/baseline_rules.py`; owner decision 1).** These are the owner-approved `METRIC_THRESHOLD` rules in `eval/static_rules.json`:
+  - CPU > 80 % for 100 s;
+  - memory > 90 % for 60 s;
+  - disk > 85 % for 60 s;
+  - process count > 360 for 60 s;
+  - load > 4.0 for 60 s.
+
+  The test rule "process count > 400" was deleted, and the load rule was raised from 1.0 to 4.0 (2 × the 2 vCPUs) on 2026-12-10. Each rule is evaluated exactly as `evaluateMetricRule` does: every reading in [t − durationSeconds, t] breaches strictly, and a null or no reading skips the rule. A test compares it with a line-by-line copy of that loop. The rule set is one detector per server that alarms when any rule fires (k = 1).
+- **Rules are checked twice.** The snapshot step reads the active rules (SELECT only) and refuses, before reading any metric, unless they equal the approved file, then records them in the snapshot sidecar. The run refuses a snapshot whose recorded rules differ.
+- **Real-alert cross-check (approved for M5):** compare simulated rule alerts with the real `Alert` rows of the dev period. Only the CPU, memory, disk and process > 360 rules are used, because the load rule changed during the dev period. The Rule table keeps no edit history.
+
+*Why:* a detector that cannot beat a z-score or the existing rules on the same events and the same normal time adds no value, and comparing on different checks or different covered time would not be fair.
+
+*Known live-engine weakness, copied on purpose (owner decision):* a rule "for 60 s" fires when every reading in the window breaches, even when the window holds only one reading (for example right after a data gap). The simulation keeps this, because the evaluation must match what ran. It is listed in the report's limitations and as K12, to be fixed after the evaluation.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**
