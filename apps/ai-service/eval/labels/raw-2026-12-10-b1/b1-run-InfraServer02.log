@@ -1,0 +1,8 @@
+[2026-12-10T04:55:32.043 VM-UTC] run for InfraServer02 using API http://192.168.247.1:3001/health for the clock
+[2026-12-10T04:55:32.043 VM-UTC] schedule dev-s42-b1: 2 events for InfraServer02; T0 2026-12-05T19:16:18.206000
+[2026-12-10T04:55:40.049 VM-UTC] clock offset API-VM +2.955 s (+/-0.003)
+[2026-12-10T05:29:57.040 VM-UTC] START dev-s42-b1-02 benign_busy benign_compile : /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker benign --type benign_compile --duration 286 --dir /home/saad/infrasentinel-eval/benign1
+[2026-12-10T05:34:53.054 VM-UTC] END   dev-s42-b1-02 status=completed (287s); label written
+[2026-12-10T06:14:57.043 VM-UTC] START dev-s42-b1-06 benign_busy benign_archive : /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker benign --type benign_archive --duration 204 --dir /home/saad/infrasentinel-eval/benign1
+[2026-12-10T06:18:34.046 VM-UTC] END   dev-s42-b1-06 status=completed (209s); label written
+[2026-12-10T06:18:34.047 VM-UTC] done: 2 labels written to /home/saad/infrasentinel-eval/benign1/labels/dev-InfraServer02.jsonl

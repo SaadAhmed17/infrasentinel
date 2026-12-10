@@ -1,0 +1,3 @@
+[2026-12-08T22:41:50.166 VM-UTC] normal for InfraServer01 using API http://192.168.247.1:3001/health for the clock
+[2026-12-08T22:41:59.431 VM-UTC] NORMAL period started for InfraServer01 (24.0 h); keep every VM quiet. Ctrl+C ends it early.
+[2026-12-09T22:42:08.195 VM-UTC] NORMAL period ended (completed); label written to /home/saad/infrasentinel-eval/normal/labels/dev-InfraServer01.jsonl
