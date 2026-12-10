@@ -196,6 +196,21 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Why:* writing the settings down and enforcing them in code means the test split cannot be tuned, even by accident.
 
+**D30. Alerts auto-resolve after their condition has been clear for 10 minutes (2026-12-11, owner decision; fixes K13).**
+- **How it works:**
+  - While an alert is OPEN and its rule finds the condition still true, the engine records `lastSeenAt` in the alert's `details` JSON. No schema change.
+  - A job runs every minute and resolves any OPEN alert whose `lastSeenAt` (or creation time, if it has none) is 10 minutes or more in the past.
+  - It then resolves each affected incident that is still OPEN and has no unresolved alert left.
+- **Scope:**
+  - Covered: `METRIC_THRESHOLD`, `ANOMALY_DETECTION` and `HEARTBEAT_MISSING`, whose condition is re-checked every tick.
+  - Not covered: security alerts (event-frequency, credential stuffing, unusual access). They stay open until a person resolves them, because their evidence does not "clear".
+  - An INVESTIGATING incident is left to the person working on it.
+- **Effect on the evaluation:**
+  - None on dev: it reads the saved snapshot and alert file.
+  - Before the sealed test, the rule simulator and the real-alert cross-check must model this behaviour ("engine v2", planned after the presentation). Until then the simulator models the old engine, as the dev data requires.
+
+*Why:* one stale OPEN alert silently blocked every later alert of its rule and server. During the dev period that hid 6 of 8 rule firings, and in a live demo it would hide repeated scenarios.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**

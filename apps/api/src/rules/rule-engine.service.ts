@@ -4,6 +4,36 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AnomalyService } from '../anomaly/anomaly.service';
 import { RagService } from '../rag/rag.service';
 
+// Auto-resolve (known issue K13): an alert whose condition has not been seen for this long
+// is resolved, so one stale OPEN alert no longer blocks every new alert of its rule and server.
+export const AUTO_RESOLVE_AFTER_MS = 10 * 60 * 1000;
+// Only rules whose condition the engine re-checks every tick. Security alerts (login
+// attacks, unusual access) stay open until a person resolves them.
+export const AUTO_RESOLVE_RULE_TYPES = [
+  'METRIC_THRESHOLD',
+  'ANOMALY_DETECTION',
+  'HEARTBEAT_MISSING',
+] as const;
+
+type AlertDetails = Record<string, unknown>;
+
+function detailsOf(alert: { details?: unknown }): AlertDetails {
+  const d = alert.details;
+  return d && typeof d === 'object' && !Array.isArray(d)
+    ? (d as AlertDetails)
+    : {};
+}
+
+/** When the alert's condition was last seen true: details.lastSeenAt, else its creation time. */
+export function lastSeenAt(alert: {
+  details?: unknown;
+  createdAt: Date;
+}): number {
+  const raw = detailsOf(alert).lastSeenAt;
+  const seen = typeof raw === 'string' ? Date.parse(raw) : NaN;
+  return Number.isNaN(seen) ? alert.createdAt.getTime() : seen;
+}
+
 @Injectable()
 export class RuleEngineService {
   private readonly logger = new Logger(RuleEngineService.name);
@@ -175,6 +205,71 @@ export class RuleEngineService {
       await this.evaluateUnusualAccessRule(rule);
     }
   }
+  /** The condition of an OPEN alert is still true: remember when, for auto-resolve. */
+  private async markStillFiring(alert: { id: string; details?: unknown }) {
+    await this.prisma.alert.update({
+      where: { id: alert.id },
+      data: {
+        details: {
+          ...detailsOf(alert),
+          lastSeenAt: new Date().toISOString(),
+        },
+      },
+    });
+  }
+
+  /**
+   * Resolve OPEN metric, anomaly and heartbeat alerts whose condition has not been seen
+   * for AUTO_RESOLVE_AFTER_MS, then resolve each of their incidents that is still OPEN
+   * and has no unresolved alert left. An INVESTIGATING incident is left to the person
+   * working on it.
+   */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async autoResolveClearedAlerts(now: Date = new Date()) {
+    const openAlerts = await this.prisma.alert.findMany({
+      where: {
+        status: 'OPEN',
+        rule: { ruleType: { in: [...AUTO_RESOLVE_RULE_TYPES] } },
+      },
+    });
+    const cutoff = now.getTime() - AUTO_RESOLVE_AFTER_MS;
+    const incidents = new Set<string>();
+
+    for (const alert of openAlerts) {
+      if (lastSeenAt(alert) > cutoff) continue;
+      await this.prisma.alert.update({
+        where: { id: alert.id },
+        data: {
+          status: 'RESOLVED',
+          details: {
+            ...detailsOf(alert),
+            autoResolvedAt: now.toISOString(),
+          },
+        },
+      });
+      if (alert.incidentId) incidents.add(alert.incidentId);
+      this.logger.log(
+        `Alert ${alert.id} auto-resolved: condition clear for ${AUTO_RESOLVE_AFTER_MS / 60000} min`,
+      );
+    }
+
+    for (const incidentId of incidents) {
+      const unresolved = await this.prisma.alert.count({
+        where: { incidentId, status: { not: 'RESOLVED' } },
+      });
+      if (unresolved > 0) continue;
+      const result = await this.prisma.incident.updateMany({
+        where: { id: incidentId, status: 'OPEN' },
+        data: { status: 'RESOLVED', resolvedAt: now },
+      });
+      if (result.count > 0) {
+        this.logger.log(
+          `Incident ${incidentId} auto-resolved: all its alerts are resolved`,
+        );
+      }
+    }
+  }
+
   @Cron(CronExpression.EVERY_30_SECONDS)
   async markStaleServersOffline() {
     const staleCutoff = new Date(Date.now() - 120 * 1000); // no heartbeat in 120s = offline
@@ -276,6 +371,7 @@ export class RuleEngineService {
         this.logger.debug(
           `Server "${server.name}": alert already OPEN, skipping duplicate`,
         );
+        await this.markStillFiring(existingOpenAlert);
         continue;
       }
 
@@ -291,6 +387,7 @@ export class RuleEngineService {
             value: latestValue,
             metricField: rule.metricField,
             threshold: rule.threshold,
+            lastSeenAt: new Date().toISOString(),
           },
           status: 'OPEN',
         },
@@ -323,7 +420,10 @@ export class RuleEngineService {
       const existingOpenAlert = await this.prisma.alert.findFirst({
         where: { ruleId: rule.id, serverId: server.id, status: 'OPEN' },
       });
-      if (existingOpenAlert) continue;
+      if (existingOpenAlert) {
+        await this.markStillFiring(existingOpenAlert);
+        continue;
+      }
 
       const secondsSinceLastHeartbeat = Math.floor(
         (Date.now() - server.lastHeartbeat.getTime()) / 1000,
@@ -336,6 +436,7 @@ export class RuleEngineService {
           details: {
             lastHeartbeat: server.lastHeartbeat.toISOString(),
             secondsSinceLastHeartbeat,
+            lastSeenAt: new Date().toISOString(),
           },
           status: 'OPEN',
         },
@@ -445,6 +546,7 @@ export class RuleEngineService {
         this.logger.debug(
           `Server "${server.name}": anomaly alert already OPEN, skipping duplicate`,
         );
+        await this.markStillFiring(existingOpenAlert);
         continue;
       }
 
@@ -456,6 +558,7 @@ export class RuleEngineService {
             reconstructionError: score.reconstructionError,
             threshold: score.threshold,
             detectionMethod: 'LSTM-Autoencoder',
+            lastSeenAt: new Date().toISOString(),
           },
           status: 'OPEN',
         },

@@ -146,7 +146,9 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
    - The protected frozen models (D28).
    - Settings locked on dev (D29, `eval/locked_settings.json`).
    - The sealed test is planned after the presentation on 2026-12-14.
-8. **After the evaluation:** fix K12 (a "for N s" rule can fire on a single reading) and K13 (alerts never resolve by themselves, so one stale alert blocks all new ones; e.g. auto-resolve after the condition is clear for 10 minutes) in `rule-engine.service.ts`.
+8. **After the presentation:**
+   - Fix K12 (a "for N s" rule can fire on a single reading) in `rule-engine.service.ts`.
+   - Add "engine v2" to the rule simulator and the real-alert cross-check, so they model the K12 fix and the auto-resolve of K13 (done live on 2026-12-11, D30) before the sealed test.
 9. **Done (2026-12-10, about 17:15 UTC):** the owner resolved all open incidents and alerts in the UI, including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`), after the dev snapshot and the alert file were saved. Test-data collection starts with no open alerts.
 
 ## Stage 3: Remaining attack categories

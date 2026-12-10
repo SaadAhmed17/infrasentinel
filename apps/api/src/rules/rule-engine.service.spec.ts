@@ -1,5 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { RuleEngineService } from './rule-engine.service';
+import {
+  AUTO_RESOLVE_AFTER_MS,
+  AUTO_RESOLVE_RULE_TYPES,
+  RuleEngineService,
+  lastSeenAt,
+} from './rule-engine.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AnomalyService } from '../anomaly/anomaly.service';
 import { RagService } from '../rag/rag.service';
@@ -10,20 +15,45 @@ describe('RuleEngineService', () => {
   let prisma: {
     rule: { findMany: jest.Mock };
     server: { findMany: jest.Mock };
-    alert: { findFirst: jest.Mock; create: jest.Mock };
+    alert: {
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      count: jest.Mock;
+    };
     metric: { findMany: jest.Mock };
     event: { findMany: jest.Mock };
-    incident: { create: jest.Mock };
+    incident: { create: jest.Mock; updateMany: jest.Mock };
+  };
+
+  const cpuRule = {
+    id: 'rule-1',
+    organizationId: 'org-1',
+    metricField: 'CPU_USAGE',
+    operator: 'GREATER_THAN',
+    threshold: 80,
+    durationSeconds: 60,
+    severity: 'HIGH',
   };
 
   beforeEach(async () => {
     prisma = {
       rule: { findMany: jest.fn().mockResolvedValue([]) },
       server: { findMany: jest.fn().mockResolvedValue([]) },
-      alert: { findFirst: jest.fn(), create: jest.fn() },
+      alert: {
+        findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn(),
+        update: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
+      },
       metric: { findMany: jest.fn() },
       event: { findMany: jest.fn() },
-      incident: { create: jest.fn() },
+      incident: {
+        create: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -38,33 +68,150 @@ describe('RuleEngineService', () => {
     service = module.get<RuleEngineService>(RuleEngineService);
   });
 
-  it('does nothing when no active rules exist', async () => {
-    await service.evaluateRules();
-    expect(prisma.alert.create).not.toHaveBeenCalled();
-  });
-
-  it('does not create a duplicate alert if one is already OPEN for the same rule and server', async () => {
-    prisma.rule.findMany.mockResolvedValueOnce([
-      {
-        id: 'rule-1',
-        organizationId: 'org-1',
-        metricField: 'CPU_USAGE',
-        operator: 'GREATER_THAN',
-        threshold: 80,
-        durationSeconds: 60,
-        severity: 'HIGH',
-      },
-    ]);
+  function breachingCpu() {
+    prisma.rule.findMany.mockResolvedValueOnce([cpuRule]);
     prisma.server.findMany.mockResolvedValue([
       { id: 'server-1', name: 'Test Server', organizationId: 'org-1' },
     ]);
     prisma.metric.findMany.mockResolvedValue([
       { cpuUsage: 95, memUsage: 50, diskUsage: 50, timestamp: new Date() },
     ]);
-    prisma.alert.findFirst.mockResolvedValue({ id: 'existing-alert' }); // simulate an alert already OPEN
+  }
+
+  it('does nothing when no active rules exist', async () => {
+    await service.evaluateRules();
+    expect(prisma.alert.create).not.toHaveBeenCalled();
+  });
+
+  it('does not create a duplicate alert if one is already OPEN for the same rule and server', async () => {
+    breachingCpu();
+    prisma.alert.findFirst.mockResolvedValue({
+      id: 'existing-alert',
+      details: { value: 91 },
+    }); // simulate an alert already OPEN
 
     await service.evaluateRules();
 
     expect(prisma.alert.create).not.toHaveBeenCalled();
+    // ...but it records that the condition is still true, so the alert is not auto-resolved
+    expect(prisma.alert.update).toHaveBeenCalledWith({
+      where: { id: 'existing-alert' },
+      data: {
+        details: { value: 91, lastSeenAt: expect.any(String) as string },
+      },
+    });
+  });
+
+  it('records when the condition was seen on a new alert', async () => {
+    breachingCpu();
+    prisma.alert.findFirst.mockResolvedValue(null);
+
+    await service.evaluateRules();
+
+    const [[created]] = prisma.alert.create.mock.calls as [
+      [{ data: { details: { lastSeenAt: string } } }],
+    ];
+    expect(Number.isNaN(Date.parse(created.data.details.lastSeenAt))).toBe(
+      false,
+    );
+  });
+
+  describe('auto-resolve', () => {
+    const now = new Date('2026-12-11T12:00:00.000Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const minute = 60 * 1000;
+
+    function alert(id: string, seenMsAgo: number | null, incidentId?: string) {
+      return {
+        id,
+        incidentId: incidentId ?? null,
+        createdAt: ago(60 * minute),
+        details:
+          seenMsAgo === null
+            ? { value: 95 }
+            : { value: 95, lastSeenAt: ago(seenMsAgo).toISOString() },
+      };
+    }
+
+    it('only looks at OPEN alerts of rules whose condition is re-checked', async () => {
+      await service.autoResolveClearedAlerts(now);
+      expect(prisma.alert.findMany).toHaveBeenCalledWith({
+        where: {
+          status: 'OPEN',
+          rule: { ruleType: { in: [...AUTO_RESOLVE_RULE_TYPES] } },
+        },
+      });
+      expect(AUTO_RESOLVE_RULE_TYPES).not.toContain('CREDENTIAL_STUFFING');
+      expect(AUTO_RESOLVE_RULE_TYPES).not.toContain('EVENT_FREQUENCY');
+      expect(AUTO_RESOLVE_RULE_TYPES).not.toContain('UNUSUAL_ACCESS');
+    });
+
+    it('resolves an alert whose condition has been clear for 10 minutes, not before', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('clear-11-min', 11 * minute),
+        alert('clear-exactly-10-min', AUTO_RESOLVE_AFTER_MS),
+        alert('seen-5-min-ago', 5 * minute),
+        alert('never-touched-created-1h-ago', null),
+      ]);
+
+      await service.autoResolveClearedAlerts(now);
+
+      const resolved = prisma.alert.update.mock.calls.map(
+        (c: [{ where: { id: string } }]) => c[0].where.id,
+      );
+      expect(resolved).toEqual([
+        'clear-11-min',
+        'clear-exactly-10-min',
+        'never-touched-created-1h-ago',
+      ]);
+      expect(prisma.alert.update).toHaveBeenCalledWith({
+        where: { id: 'clear-11-min' },
+        data: {
+          status: 'RESOLVED',
+          details: {
+            value: 95,
+            lastSeenAt: ago(11 * minute).toISOString(),
+            autoResolvedAt: now.toISOString(),
+          },
+        },
+      });
+    });
+
+    it('resolves the incident only when it is OPEN and none of its alerts is left unresolved', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('a1', 11 * minute, 'inc-done'),
+        alert('a2', 11 * minute, 'inc-other-alert-open'),
+      ]);
+      prisma.alert.count.mockImplementation(
+        ({ where }: { where: { incidentId: string } }) =>
+          Promise.resolve(where.incidentId === 'inc-done' ? 0 : 1),
+      );
+
+      await service.autoResolveClearedAlerts(now);
+
+      expect(prisma.incident.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.incident.updateMany).toHaveBeenCalledWith({
+        where: { id: 'inc-done', status: 'OPEN' }, // INVESTIGATING is left to the person on it
+        data: { status: 'RESOLVED', resolvedAt: now },
+      });
+    });
+
+    it('does nothing when every open alert was seen recently', async () => {
+      prisma.alert.findMany.mockResolvedValue([alert('a', minute, 'inc')]);
+      await service.autoResolveClearedAlerts(now);
+      expect(prisma.alert.update).not.toHaveBeenCalled();
+      expect(prisma.incident.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the creation time when lastSeenAt is missing or invalid', () => {
+      const createdAt = ago(3 * minute);
+      expect(lastSeenAt({ details: {}, createdAt })).toBe(createdAt.getTime());
+      expect(
+        lastSeenAt({ details: { lastSeenAt: 'not a date' }, createdAt }),
+      ).toBe(createdAt.getTime());
+      expect(lastSeenAt({ details: null, createdAt })).toBe(
+        createdAt.getTime(),
+      );
+    });
   });
 });
