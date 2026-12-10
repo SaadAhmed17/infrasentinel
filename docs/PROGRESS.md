@@ -263,6 +263,23 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Check timing:** one alert was created 25 s after its check started, the other 3 s after. A live check runs its queries one after another and can read the data up to ~25 s late, so live and simulated alerts can differ by one check. This is now a known limitation in the report.
 - **Stale incidents resolved (done):** the owner resolved all open incidents and alerts in the UI on 2026-12-10 at about 17:15 UTC (22:15 PKT), including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`). That was after the dev snapshot and the alert file were saved. The dev evaluation reads only the saved snapshot, and the cross-check reuses the saved alert file, so neither result changes. Old alerts can no longer block new ones during the test period.
 
+### Dev evaluation results and diagnosis (2026-12-10/11)
+- **First dev report** (`eval/results/dev-dev-20261210T070000/`, reproduced byte for byte on a clean tree): no detector meets all lock criteria.
+  - LSTM at the live setting P95 × 1, k = 1: recall 80.6 %, 7.04 false alarms per server-day.
+  - LSTM candidate P99 × 1.5, k = 1: recall 47.2 %, 0.34 per server-day, median delay 60 s.
+  - z-score candidate P95 × 1, k = 3: recall 72.2 %, 0.67 per server-day.
+  - Static rules: recall 8.3 %, 0 false alarms.
+- **Read-only diagnosis** (`eval/analysis/DEV_DIAGNOSIS.md`, scripts and output saved):
+  - The LSTM's false alarms are disk-I/O bursts on idle VMs and benign tasks, not drift.
+  - The VMs are much quieter than in training but stay inside its range.
+  - Memory faults lift memory into ordinary training levels, so the LSTM misses them.
+  - The 50-epoch cap stopped training while validation loss was still falling.
+  - The z-score was already alarming before 14 of its 26 "detections".
+- **Report revision r2** (`eval/results/dev-dev-20261210T070000-r2/`): adds "alert already open at the fault start" for every detector, and recall counted both ways. It was added after the first run, with the reason, and is not a lock criterion.
+  - LSTM live: 80.6 % → 77.8 % without such faults.
+  - LSTM candidate: 47.2 % → 47.2 %.
+  - z-score candidate: 72.2 % → 33.3 %.
+
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
 - **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.
