@@ -153,7 +153,8 @@ The removed periods also cut the timeline, so no training or validation window s
 - **z-score (`eval/baseline_zscore.py`; owner decision 2).** Score = the largest |z| over the features of the newest reading of the LSTM's window.
   - Mean and std come from the model's own training rows. They are rebuilt exactly from `prepared/train_sequences.npy` (consecutive windows overlap by 19 rows), and the rebuild must match the row and segment counts in `prepared/meta.json`.
   - Those rows are already log-transformed and min-max scaled. That scaling is linear per feature, so the z-score equals the z-score after the log step.
-  - Thresholds are percentiles of the same validation windows' scores × margin, over the same grid as the LSTM. On the final test run the z-score is evaluated at the LSTM's locked setting.
+  - Thresholds are percentiles of the same validation windows' scores × margin, over the same grid as the LSTM.
+- **Every detector is locked on dev and run once on test (owner decision, 2026-12-10).** The LSTM and each z-score variant are locked at their own setting chosen on dev (each variant's own dev candidate, never the LSTM's setting), and nothing is tuned on test. `--final` needs `--setting` for the LSTM and `--zscore-setting floor=P,M,K` and `--zscore-setting min_std=P,M,K`. The static rules have no setting to tune.
 - **Two std variants, fixed before any result was seen (owner decision 3):**
   - (a) std floored at 1e-12 only, to avoid dividing by zero;
   - (b) a minimum std per feature, in its own units: 1 percentage point for CPU, memory and disk, 5 processes, 0.1 load, and 0.1 log1p units (about a 10 % change) for the byte rates. These are the smallest spreads still treated as real variation.

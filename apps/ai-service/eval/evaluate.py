@@ -40,7 +40,9 @@ M3a, this part:
 Usage (from apps/ai-service, venv active):
     python eval/evaluate.py snapshot --split dev --until 2026-12-10T07:00:00
     python eval/evaluate.py run --split dev --snapshot eval/snapshots/dev-20261210T070000.csv
-    python eval/evaluate.py run --split test --snapshot <file> --final --setting 95,1.0,2
+    python eval/evaluate.py run --split test --snapshot <file> --final --setting 95,1.0,2 \
+        --zscore-setting floor=99,1.5,2 --zscore-setting min_std=99,1.5,2
+    (every detector is locked on dev, each at its own setting, and run once on test)
 
 Nothing here writes to the database or to artifacts/, and nothing trains.
 """
@@ -482,7 +484,9 @@ def _comparison_rows(name: str, section: dict, setting, role: str) -> list[dict]
 
 def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, models: dict,
                  labels: list[dict], unlabelled: list[dict], input_info: dict, final: bool, setting=None,
-                 rules: list[dict] | None = None) -> dict:
+                 rules: list[dict] | None = None, zscore_settings: dict | None = None) -> dict:
+    """setting / zscore_settings: the LSTM's and each z-score variant's own setting, locked
+    on dev (final test run). Without them every detector is scored on the whole grid."""
     end = pd.Timestamp(snap_meta["end_inclusive"])
     t0_iso = {sid: m["t0"].isoformat() for sid, m in models.items()}
     problems = inject_faults.validate_rows(labels, t0_iso)
@@ -490,6 +494,9 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
         raise EvaluationError("labels do not validate: " + "; ".join(problems[:5]))
     if not rules:
         raise EvaluationError("no approved static rules")
+    if setting and set(zscore_settings or {}) != set(Z_COLUMNS):
+        raise EvaluationError("a locked run needs a locked setting for every z-score variant: "
+                              + ", ".join(Z_COLUMNS))
 
     checks, readings, rule_checks, rule_readings, row_times, ranges = {}, {}, {}, {}, {}, {}
     for sid, m in models.items():
@@ -515,9 +522,11 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
 
     zscore = {}
     for v, col in Z_COLUMNS.items():
+        # each variant at its own setting locked on dev, never the LSTM's
+        z_setting = tuple(zscore_settings[v]) if setting else None
         z_main, z_secondary, _ = _grid_eval(
-            cells, {sid: m["zscore"]["val_scores"][v] for sid, m in models.items()}, _view(checks, col),
-            _view(readings, col), ctx, setting)
+            [z_setting] if z_setting else cells, {sid: m["zscore"]["val_scores"][v] for sid, m in models.items()},
+            _view(checks, col), _view(readings, col), ctx, z_setting)
         zscore[v] = {"name": Z_NAMES[v], "main": z_main, "secondary": z_secondary}
 
     rule_thr = {sid: B.RULE_THRESHOLD for sid in models}
@@ -550,7 +559,8 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
                       "lock_criteria": {"min_high_recall": S.MIN_HIGH_RECALL,
                                         "max_false_alarms_per_server_day": S.MAX_FALSE_ALARMS_PER_DAY,
                                         "max_median_delay_s": S.MAX_MEDIAN_DELAY_S}},
-        "grid": ({"locked": list(setting)} if setting else
+        "grid": ({"locked": list(setting), "zscore_locked": {v: list(zscore_settings[v]) for v in Z_COLUMNS}}
+                 if setting else
                  {"percentiles": list(S.GRID_PERCENTILES), "margins": list(S.GRID_MARGINS), "k": list(S.GRID_K)}),
         "server_names": names,
         "main": {"view": "live rule-engine checks every 30 s", **lstm_main, "live_setting": setting_key(*LIVE_SETTING)},
@@ -584,7 +594,8 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
 
 def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ARTIFACTS_DIR,
                    labels_dir: str = C.LABELS_DIR, results_dir: str = RESULTS_DIR,
-                   final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE) -> tuple[str, str]:
+                   final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE,
+                   zscore_settings: dict | None = None) -> tuple[str, str]:
     """Write <results>/<split>-<snapshot>/report.json + report.md. Returns (dir, status):
     status "written", or "reproduced" when an identical report was already there."""
     if split == "test" and not final:
@@ -593,6 +604,11 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ART
         raise EvaluationError("--final is only for the test split")
     if final and not setting:
         raise EvaluationError("--final needs --setting P,M,K (the setting locked on dev)")
+    if final and set(zscore_settings or {}) != set(Z_COLUMNS):
+        raise EvaluationError("--final needs --zscore-setting VARIANT=P,M,K for each z-score variant ("
+                              + ", ".join(Z_COLUMNS) + "): each variant's own setting locked on dev")
+    if not final and zscore_settings:
+        raise EvaluationError("--zscore-setting is only for the final test run")
     lock = os.path.join(results_dir, f"{split}.final.lock")
     if final and os.path.exists(lock):
         raise EvaluationError(f"{lock} exists: the final {split} evaluation has already been run")
@@ -613,7 +629,7 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ART
     labels, unlabelled, info = _read_labels(labels_dir, split)
     info["static_rules"] = rules_info
     report = build_report(split, snapshot_path, df, snap_meta, models, labels, unlabelled, info, final, setting,
-                          rules=rules)
+                          rules=rules, zscore_settings=zscore_settings)
 
     text = json.dumps(report, sort_keys=True, indent=1, allow_nan=False) + "\n"
     stem = os.path.splitext(os.path.basename(snapshot_path))[0]
@@ -645,6 +661,15 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ART
     return out, status
 
 
+def parse_setting(text: str) -> tuple:
+    """'P,M,K' -> (percentile, margin, k)."""
+    try:
+        p_, m_, k_ = text.split(",")
+        return float(p_), float(m_), int(k_)
+    except ValueError as e:
+        raise EvaluationError(f"setting {text!r}: expected P,M,K, e.g. 95,1.0,2") from e
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Stage 2 offline evaluation of the frozen LSTM models")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -656,6 +681,9 @@ def main(argv=None) -> int:
     p.add_argument("--snapshot", required=True)
     p.add_argument("--final", action="store_true", help="test split only: the one final evaluation")
     p.add_argument("--setting", help="P,M,K, e.g. 95,1.0,2 (required with --final)")
+    p.add_argument("--zscore-setting", action="append", default=[],
+                   help="VARIANT=P,M,K, e.g. floor=99,1.5,2; with --final, once per variant: "
+                        + ", ".join(Z_COLUMNS) + " (each variant's own setting locked on dev)")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "snapshot":
@@ -663,11 +691,15 @@ def main(argv=None) -> int:
             print(f"snapshot {path}: {meta['rows']} rows, sha256 {meta['csv_sha256']}, "
                   f"{len(meta['metric_rules'])} approved METRIC_THRESHOLD rules")
             return 0
-        setting = None
-        if args.setting:
-            p_, m_, k_ = args.setting.split(",")
-            setting = (float(p_), float(m_), int(k_))
-        out, status = run_evaluation(args.split, args.snapshot, final=args.final, setting=setting)
+        setting = parse_setting(args.setting) if args.setting else None
+        zscore_settings = {}
+        for item in args.zscore_setting:
+            variant, _, value = item.partition("=")
+            if variant not in Z_COLUMNS or variant in zscore_settings:
+                raise EvaluationError(f"--zscore-setting {item!r}: expected one of {', '.join(Z_COLUMNS)}, once each")
+            zscore_settings[variant] = parse_setting(value)
+        out, status = run_evaluation(args.split, args.snapshot, final=args.final, setting=setting,
+                                     zscore_settings=zscore_settings or None)
         print(f"{status}: {out}")
         return 0
     except (EvaluationError, SnapshotError, B.RuleError) as e:

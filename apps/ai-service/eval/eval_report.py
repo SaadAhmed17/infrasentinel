@@ -37,8 +37,10 @@ ASSUMPTIONS = [
     "prepared/train_sequences.npy and checked against prepared/meta.json), and its thresholds are "
     "percentiles of the same validation windows' scores x margin, over the same grid. Two std variants "
     "were fixed before any result was seen: a floor that only prevents dividing by zero, and a minimum "
-    "std per feature in its own units. On the final test run the z-score is evaluated at the LSTM's "
-    "locked setting."),
+    "std per feature in its own units."),
+    ("Every detector is locked on dev and run once on the test split; nothing is tuned on test. The "
+    "LSTM and each z-score variant are locked at their own setting chosen on dev (each variant's own "
+    "dev candidate, never the LSTM's setting); the static rules have no setting to tune."),
     ("Static-rule baseline: the owner-approved METRIC_THRESHOLD rules (eval/static_rules.json, checked "
     "against the database when the snapshot is taken), each evaluated as the live engine does (every "
     "reading in the last durationSeconds breaches; a null or no reading skips). The rule set is one "
@@ -144,7 +146,7 @@ RESULTS_HEADER = ("Recall [95 % CI] | High-intensity recall | Median delay | Fal
                   "Normal h | False alarms / server-day [95 % CI] | Lock criteria |")
 
 
-def _baselines(b: dict, names: dict) -> list[str]:
+def _baselines(b: dict, names: dict, zscore_locked: dict | None = None) -> list[str]:
     out = ["## Baselines: same checks, same scoring code", "",
            ("Every detector is scored on the LSTM's own live checks with the same events, normal time and "
             "simulated alerts (assumptions below). Comparison on the main view:"), "",
@@ -177,8 +179,11 @@ def _baselines(b: dict, names: dict) -> list[str]:
                    + f" | {', '.join(s['min_std_used_for']) or 'none'} |")
     for v in z["variants"].values():
         main = v["main"]
-        out += ["", f"#### {v['name']}", "",
-                f"Candidate: **{main['candidate']}**" if main["candidate"] else "Candidate: none.", ""]
+        if zscore_locked:
+            line = f"Locked setting evaluated (this variant's own, chosen on dev): **{main['cells'][0]['key']}**"
+        else:
+            line = f"Candidate: **{main['candidate']}**" if main["candidate"] else "Candidate: none."
+        out += ["", f"#### {v['name']}", "", line, ""]
         out += _grid(main["cells"], names) + [""]
         for key, res in main["details"].items():
             out += _detail(f"{v['name']}, {key}", res, names)
@@ -225,7 +230,7 @@ def render_markdown(r: dict) -> str:
         out += _detail(key, res, names)
     out += [f"## Secondary result: {r['secondary']['view']}", ""] + _grid(r["secondary"]["cells"], names)
     if "baselines" in r:
-        out += [""] + _baselines(r["baselines"], names)
+        out += [""] + _baselines(r["baselines"], names, r["grid"].get("zscore_locked"))
     out += ["", "## Coverage (M3 rule 7)", "", "| Event | VM | Kind | Type | Intensity | Status | Reason |",
             "|---|---|---|---|---|---|---|"]
     for e in r["coverage"]:

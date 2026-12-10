@@ -259,7 +259,12 @@ class TestRun(RunTest):
             self.run_eval()
 
 
+Z_LOCKED = {"floor": (99, 1.5, 2), "min_std": (95, 1.25, 3)}  # each variant's own, unlike the LSTM's
+
+
 class TestFinalLock(RunTest):
+    Z_LOCKED = Z_LOCKED
+
     def setUp(self):
         super().setUp()
         self.write_labels("test", [dict(r, split="test") for r in labels()])
@@ -268,33 +273,58 @@ class TestFinalLock(RunTest):
         with self.assertRaisesRegex(E.EvaluationError, "needs --final"):
             self.run_eval("test")
         with self.assertRaisesRegex(E.EvaluationError, "needs --setting"):
-            self.run_eval("test", final=True)
+            self.run_eval("test", final=True, zscore_settings=self.Z_LOCKED)
+        with self.assertRaisesRegex(E.EvaluationError, "needs --zscore-setting"):
+            self.run_eval("test", final=True, setting=(95, 1.0, 2))
+        with self.assertRaisesRegex(E.EvaluationError, "needs --zscore-setting"):
+            self.run_eval("test", final=True, setting=(95, 1.0, 2), zscore_settings={"floor": (99, 1.5, 2)})
         with self.assertRaisesRegex(E.EvaluationError, "only for the test split"):
-            self.run_eval("dev", final=True, setting=(95, 1.0, 2))
+            self.run_eval("dev", final=True, setting=(95, 1.0, 2), zscore_settings=self.Z_LOCKED)
+        with self.assertRaisesRegex(E.EvaluationError, "only for the final test run"):
+            self.run_eval("dev", zscore_settings=self.Z_LOCKED)
         self.assertFalse(os.path.exists(self.results))  # nothing written by a refused run
 
-    def test_final_runs_once_with_the_locked_setting_only(self):
-        out, status = self.run_eval("test", final=True, setting=(95, 1.0, 2))
+    def test_final_runs_once_with_each_detectors_own_locked_setting(self):
+        out, status = self.run_eval("test", final=True, setting=(95, 1.0, 2), zscore_settings=self.Z_LOCKED)
         self.assertEqual(status, "written")
         self.assertTrue(out.endswith("-final"))
-        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
-            r = json.load(f)
-        self.assertEqual(([c["key"] for c in r["main"]["cells"]], r["grid"]), (["P95 x1 k=2"], {"locked": [95, 1.0, 2]}))
+        r = self.report(out)
+        self.assertEqual([c["key"] for c in r["main"]["cells"]], ["P95 x1 k=2"])
+        self.assertEqual(r["grid"], {"locked": [95, 1.0, 2],
+                                     "zscore_locked": {"floor": [99, 1.5, 2], "min_std": [95, 1.25, 3]}})
         self.assertTrue(r["final"])
-        # the baselines get no grid on the test split: the z-score is evaluated at the locked setting
+        # no grid on the test split: every detector at its own setting locked on dev
         self.assertEqual([(c["detector"], c["role"], c["key"]) for c in r["baselines"]["comparison"]], [
             ("LSTM", "locked setting", "P95 x1 k=2"),
-            ("z-score (std floor only)", "locked setting", "P95 x1 k=2"),
-            ("z-score (minimum std)", "locked setting", "P95 x1 k=2"),
+            ("z-score (std floor only)", "locked setting", "P99 x1.5 k=2"),
+            ("z-score (minimum std)", "locked setting", "P95 x1.25 k=3"),
             ("Static rules", "approved rules", "static rules")])
-        for v in r["baselines"]["zscore"]["variants"].values():
-            self.assertEqual([c["key"] for c in v["main"]["cells"]], ["P95 x1 k=2"])
+        variants = r["baselines"]["zscore"]["variants"]
+        self.assertEqual([c["key"] for c in variants["floor"]["main"]["cells"]], ["P99 x1.5 k=2"])
+        self.assertEqual([c["key"] for c in variants["min_std"]["secondary"]["cells"]], ["P95 x1.25 k=3"])
+        self.assertTrue(any(a.startswith("Every detector is locked on dev") for a in r["assumptions"]))
+        with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
+            self.assertIn("Locked setting evaluated (this variant's own, chosen on dev): **P99 x1.5 k=2**", f.read())
+        # the same cell as on dev (same calibration, same events): the locked thresholds are the variant's own
+        dev = self.report(self.run_eval("dev")[0])["baselines"]["zscore"]["variants"]
+        for v, key in (("floor", "P99 x1.5 k=2"), ("min_std", "P95 x1.25 k=3")):
+            on_dev = next(c for c in dev[v]["main"]["cells"] if c["key"] == key)
+            self.assertEqual(variants[v]["main"]["cells"][0], on_dev)
         self.assertTrue(os.path.isfile(os.path.join(self.results, "test.final.lock")))
         with self.assertRaisesRegex(E.EvaluationError, "already been run"):
-            self.run_eval("test", final=True, setting=(95, 1.0, 2))
+            self.run_eval("test", final=True, setting=(95, 1.0, 2), zscore_settings=self.Z_LOCKED)
 
     def test_cli_refuses_the_test_split_without_final(self):
         self.assertEqual(E.main(["run", "--split", "test", "--snapshot", self.snapshot]), 2)
+
+    def test_cli_parses_and_refuses_zscore_settings(self):
+        base = ["run", "--split", "test", "--snapshot", self.snapshot, "--final", "--setting", "95,1.0,2"]
+        self.assertEqual(E.parse_setting("99,1.5,2"), (99.0, 1.5, 2))
+        for bad in (["--zscore-setting", "median=95,1.0,1"], ["--zscore-setting", "floor=95,1.0"],
+                    ["--zscore-setting", "floor=95,1,1", "--zscore-setting", "floor=99,1,1"],
+                    ["--zscore-setting", "floor=95,1.0,1"]):  # the last one misses min_std
+            with self.subTest(bad=bad):
+                self.assertEqual(E.main(base + bad), 2)  # refused before any file is read
 
 
 class TestMakeSnapshot(RunTest):
