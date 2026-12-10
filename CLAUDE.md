@@ -82,7 +82,7 @@ During implementation:
 - Do not wait until an entire major feature or development stage is completed before committing.
 - If a task contains multiple independent fixes or improvements, commit them separately as they are completed.
 - Continue to the next approved milestone after the previous milestone has been committed.
-- **Confirm every commit first (standing rule, 2026-12-09).** Before each commit, show the owner (1) the proposed one-line commit message, which they can edit or approve, and (2) a 2–3 line plain explanation of what the commit changes. Commit only after the owner confirms. Work can continue on the next milestone while a commit waits for confirmation.
+- **Confirm every commit first (standing rule, 2026-12-09).** Before each commit, show the owner (1) the proposed one-line commit message, which they can edit or approve, (2) a 2–3 line plain explanation of what the commit changes, and (3) the list of files the commit will include. Commit only after the owner confirms. Work can continue on the next milestone while a commit waits for confirmation.
 - Run relevant tests or appropriate verification before creating each commit.
 - Review the staged diff before committing.
 - Stage only files relevant to the current milestone.
@@ -92,6 +92,7 @@ During implementation:
 Commit messages and authorship:
 
 - Follow the existing repository's commit-message conventions, wording, capitalization and level of detail.
+- **Plain-English one-line messages (standing rule, 2026-12-10).** The one-line message must not contain internal codes (decision or milestone IDs such as D25, D26, M3, M4a, or session tags such as b1). Write it so anyone can understand it from the history alone, e.g. `docs: record decision to keep old short benign tests but score only new ones`. Internal codes may go in the commit body or in docs/.
 - Write clear, concise, natural and task-specific commit messages.
 - Use the existing configured Git author and committer identity.
 - Never modify Git user.name or user.email without approval.
@@ -215,4 +216,4 @@ The docs/ files are newer than this file. If they conflict, follow docs/.
 - **Stage 1 (LSTM reliability) is done.** Its settings live in `apps/ai-service/lstm_config.py`; K3 and K7 are fixed.
 - **Anomaly threshold: P95 × 1.0** of validation reconstruction error (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0`). It is not P99 × 1.5. See D20 in docs/TECHNICAL_DECISIONS.md. Changing it needs Stage 2 dev evidence and approval.
 - **Stage 2 (LSTM evaluation) is in progress** as described in docs/DEVELOPMENT_PLAN.md: decisions 1–10, milestones M1–M9, and training-data exclusion list A (`apps/ai-service/eval/exclusions.json`). Each milestone needs owner approval before it starts.
-- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked. Never push. Show the proposed message and a 2–3 line explanation, and commit only after the owner confirms (section 4).
+- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked. Never push. No internal codes (D26, M4a, b1, ...) in the one-line message; write plain English. Show the proposed message, a 2–3 line explanation and the files to be committed, and commit only after the owner confirms (section 4).
