@@ -132,10 +132,10 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 
 ### Next steps
 1. **Done: the dev fault set is complete.** Parts 1–3 produced 42 labelled events (36 faults, 6 benign) in `eval/labels/dev.jsonl`, all with complete coverage (see PROGRESS.md).
-2. **Dev normal period running.** One 24 h `normal` run started on all 3 VMs at about 2026-12-08 22:42 UTC (`--workdir ~/infrasentinel-eval/normal`). Only covered time counts (M3 rule 5).
-3. **Benign redo part `dev-s42-b1`:** 6 benign events (2 per VM, 180–300 s) on 2026-12-10 05:00–06:30 UTC (10:00–11:30 PKT), re-timed so the owner is present. See D25. Copy the new script only after the normal run has written its labels.
+2. **Done: dev normal period.** One 24 h `normal` run per VM, 2026-12-08 22:42 → 2026-12-09 22:43 UTC. Covered time: 23.91 h (VM1), 23.91 h (VM2) and 23.87 h (VM3). With benign time (decision 1b), each VM reaches about 24.0 h (see PROGRESS.md).
+3. **Done: benign redo part `dev-s42-b1`.** 6 benign events (2 per VM, 198–287 s as run) ran on 2026-12-10 05:00–06:18 UTC, all complete. `dev.jsonl` now has 51 rows. See D25.
 4. **M2 implemented (2026-12-09):** `preprocess.load_training_exclusions` = list A + every label period + unlabelled load, with a 10 min buffer (D24). No retraining was run.
-5. **Still to do before M5:** M3 and M4. The M2 scope and D25 were approved on 2026-12-09.
+5. **Dev data collection is finished. Still to do before M5:** M3 and M4. The M2 scope and D25 were approved on 2026-12-09. M3 is next and needs approval of its plan.
 
 ## Stage 3: Remaining attack categories
 

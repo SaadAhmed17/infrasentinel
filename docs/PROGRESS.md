@@ -48,7 +48,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
-| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev fault labels complete (42); 24 h normal run in progress; M2 implemented 2026-12-09; M3–M9 pending |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev labels complete (51: 36 faults, 12 benign, 3 × 24 h normal); M2 implemented 2026-12-09; M3–M9 pending |
 | Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
@@ -200,6 +200,32 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - schedule `dev-s42-b1.json` covers 2026-12-10 05:00–06:30 UTC (10:00–11:30 PKT), sha256 `e8b591f3…`. It was first generated for 23:30 UTC Dec 9, then re-timed so the owner is present; the events are unchanged;
   - script sha256 `8d4da11b…`.
 - **Tests:** 78 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
+
+### Dev normal period and benign part b1 results (2026-12-10)
+- **Labels:** 3 normal rows (one 24.0 h period per VM, `completed`) and 6 benign rows (`dev-s42-b1-01`…`06`, all `completed`, exit 0, each with `supersedes`) were added to `dev.jsonl`, which now has 51 rows. `validate` reports 0 errors.
+  - The raw files are in `eval/labels/raw-2026-12-09-normal/` and `raw-2026-12-10-b1/`. Four clock checks were recorded: normal start and end, b1 start and end. All are "no correction needed".
+  - The normal rows carry script sha256 `c71fcd8f…`, which is the committed `68fe9ca` version (the part 3 script). Their `schedule_sha256` is empty by design: `normal` uses the schedule only for its overlap check.
+  - The b1 rows carry script `8d4da11b…` and schedule `e8b591f3…`, both matching the commits.
+- **Normal coverage** (gaps > 30 s don't count, M3 rule 5):
+
+  | VM | Normal period (UTC) | Covered | Gaps > 30 s |
+  |---|---|---|---|
+  | VM1 | 12-08 22:41:58 → 12-09 22:42:02 | 23.91 h | 6, max 94 s |
+  | VM2 | 12-08 22:42:43 → 12-09 22:42:47 | 23.91 h | 5, max 94 s |
+  | VM3 | 12-08 22:43:17 → 12-09 22:43:21 | 23.87 h | 9, max 92 s |
+
+  - The larger gaps happen on all 3 VMs at the same moments: 12-08 22:54–22:59, 12-09 15:31, 18:54 and 21:05. That points to the API, laptop or network side, not the agents. The cause was not found.
+  - The labelled normal time alone is 5–8 min short of 24 h. Benign-busy time also counts as normal (decision 1b). The 2 b1 events per VM add 0.13–0.14 h, which brings each VM to about 24.0 h.
+- **Background activity inside the normal period:** short CPU bursts (≤ about 80 s, up to 98 %) and disk writes appear on all VMs around 12-09 01:00 and 01:51–01:58 UTC, plus a few single readings later.
+  - **Likely cause: Ubuntu's daily automatic updates.** The VM1 journal (VM clocks are in PKT, UTC+5) shows `apt-daily-upgrade.service` (unattended-upgrades) finishing at 06:52:49 PKT, which is 01:52:49 UTC. It "consumed 1min 25.756s CPU time, 538.4M memory peak". That matches VM1's burst at 01:51:28–01:52:50 UTC.
+  - The same timer probably explains the bursts on VM2 and VM3 around 01:53–01:58 UTC, and `apt-daily.service` may explain the 01:00 UTC ones. Only VM1's 01:51 burst was checked against the journal.
+  - These readings stay labelled normal. They are real background activity on a production-like server and may show up as false alarms in M5.
+- **No NTP on the VMs:** the same journal shows `systemd-timesyncd` timing out on `ntp.ubuntu.com`. The VM clocks are therefore not synced, which likely explains the API − VM drift below. The labels are unaffected.
+- **Benign b1 coverage** ([start, end + 200 s]): all 6 windows are complete, with a max gap of 13–30 s. Each shows the expected load:
+  - compile and archive raise CPU from under 1 % to about 50 %;
+  - copy runs at about 18–20 % CPU, with disk read and write around 220–250 MB/s.
+- **Clock offsets:** API − VM moved from about −1.4 s at the normal start to about +2.9 s by its end (VM clocks drift). Each label measures the offset at both ends, so the labels stay in API time.
+- **Tests:** 78 passed. M2 label exclusions now cover 17 (VM1) and 18 (VM2, VM3) ranges, about 31 h per server.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
