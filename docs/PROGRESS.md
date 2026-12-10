@@ -48,7 +48,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
 | Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
-| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev labels complete (51: 36 faults, 12 benign, 3 × 24 h normal); M2 implemented 2026-12-09; M3–M9 pending |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev labels complete (51: 36 faults, 12 benign, 3 × 24 h normal); M2 implemented 2026-12-09; M3 done 2026-12-10 (not yet run on real data); M4–M9 pending |
 | Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
 | RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
 | Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
@@ -226,6 +226,19 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - copy runs at about 18–20 % CPU, with disk read and write around 220–250 MB/s.
 - **Clock offsets:** API − VM moved from about −1.4 s at the normal start to about +2.9 s by its end (VM clocks drift). Each label measures the offset at both ends, so the labels stay in API time.
 - **Tests:** 78 passed. M2 label exclusions now cover 17 (VM1) and 18 (VM2, VM3) ranges, about 31 h per server.
+
+### M3 evaluation harness (2026-12-10)
+- **Built and tested on synthetic data only.** It has not been run on the real dev data; that is M5.
+- **M3a** (`f8fda66`): `inference.model_input` and `inference.window_error` were moved out of `score_server` unchanged.
+  - The golden test and all old tests pass.
+  - The 3 frozen models give bit-identical errors before and after (200/200 random windows each, read-only).
+  - `eval/evaluate.py` takes a hashed metric snapshot (local, git-ignored) and replays every reading exactly as live scoring would.
+- **M3b** (`c3def14`): `eval/scoring.py` applies M3 rules 1–8 and produces recall, delay and false alarms, with Wilson and exact Poisson 95 % intervals. It also runs the decision-2 grid and lock criteria.
+- **Live checks** (`ca0b82f`): the main result simulates the 30 s rule-engine checks, with k = consecutive checks and open-alert suppression. Covered time is scorable time only (D26). It matches `score_server` check by check.
+- **M3c:** the `snapshot` and `run` commands, and the report (`report.json` and `report.md`) with input, model and code hashes, assumptions and known limitations.
+  - Validation errors reproduce each frozen model's stored P95 exactly, from `prepared/val_sequences.npy` (602–744 windows per server). The top-level `val_sequences.npy` files are older and do not match.
+  - A rerun gives a byte-identical report, and a changed one is refused. The `--final` lock allows one test run.
+- **Tests:** 124 pass (`python -m unittest discover -s tests`), and `ruff check .` passes. Mutation checks confirmed the replay and live-check tests catch a wrong gap rule, stale limit, fetch limit and tick time.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 

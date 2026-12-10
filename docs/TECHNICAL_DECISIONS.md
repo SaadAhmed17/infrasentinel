@@ -134,6 +134,20 @@ The removed periods also cut the timeline, so no training or validation window s
 **For M3 (approved):** only the new events are scored as benign-busy events. The windows of the superseded events still count as ordinary normal time, because benign work is normal (decision 1b). Training still leaves them out (D24).
 - **The benign copy stays unthrottled,** like a real backup job. It may write faster than the disk-high fault (40 MB/s), so it is a deliberately hard false-alarm test.
 
+**D26. The evaluation simulates the live rule engine (2026-12-10, Stage 2 M3).** `eval/evaluate.py` scores the frozen models the way the running system would have used them, so the numbers describe real alerts, not model output alone.
+- **Main result: one check every 30 s,** at :00 and :30 of the API clock, as the NestJS rule engine runs (`@Cron(EVERY_30_SECONDS)`). Each check gets exactly the score `inference.score_server` would have returned then: no score if the newest reading is over 60 s old, or if the newest 20 good readings are not gap-free inside the newest 60 rows. A test compares every check with `score_server`.
+- **k = consecutive 30 s checks** above the threshold (decision 3 was about rule-engine ticks). A check without a score breaks the run. The per-reading result (every ~12 s) is kept as a secondary table.
+- **Duplicate suppression:** no new alert while one is open for the server, as in `rule-engine.service.ts`.
+- **Stated assumption (owner-approved): a simulated alert closes after more than 5 minutes with no alarm.** Live alerts close only when someone resolves the incident, which cannot be replayed from data. The 5 minutes match the false-alarm definition. A false alarm is an alert raised in normal time; the raw number of alarms is reported next to it.
+- **Covered time is scorable time only** (owner decision): time where a score exists. The warm-up after a data gap does not count, and an event with no score in its window is unscorable. This tightens D23.
+- **Detection:** at least one alarm in [fault start, end + 200 s]. Delay is measured from the fault start.
+- **Thresholds for the grid** are recomputed from each model's `prepared/val_sequences.npy`. The run refuses unless they reproduce the stored P95 threshold and window count exactly. The older top-level `val_sequences.npy` files are leftovers from an earlier training run and give different values, so they are not used.
+- **Reproducible:** the metric snapshot, labels, model files and code are hashed into the report. A rerun must produce a byte-identical `report.json`, and a different one is refused. `--split test` needs `--final` with the locked setting, and a lock file allows only one final run.
+
+*Why:* a model score that never becomes an alert, or an alert that the open-alert rule would have swallowed, would make the measured recall and false-alarm rate differ from what an operator sees.
+
+*Known limitation (accepted):* live also needs a heartbeat within 120 s (server `ONLINE`). The simulation treats a server as online whenever its data is fresh (60 s), so it misses only heartbeats arriving while metrics stop.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**

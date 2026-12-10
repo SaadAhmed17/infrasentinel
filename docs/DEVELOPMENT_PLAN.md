@@ -129,13 +129,17 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 6. **Decide event validity from labels and run logs, never from whether the load shows in the metrics.** Filtering on metric effect would quietly drop hard-to-detect events and inflate recall.
 7. **Include in every report** a coverage table: event, VM, type, intensity, and status (complete / unscorable / skipped).
 8. **(Approved 2026-12-09)** A benign event that a later row names in `supersedes` is not scored as a benign-busy event. Its time counts as normal (D25).
+9. **(Decided 2026-12-10, D26)** The main result simulates the live rule engine: a check every 30 s, k = consecutive checks, open-alert suppression, and a simulated alert that closes after more than 5 min without an alarm. The per-reading result is a secondary table.
+10. **(Decided 2026-12-10)** Covered time is scorable time only (time where a score exists). An event with no score in [start, end + 200 s] is unscorable.
+11. **(Decided 2026-12-10)** A fault is detected if at least one alarm falls in [start, end + 200 s]. A false alarm is an alert raised in normal time, with the raw alarm count next to it.
 
 ### Next steps
 1. **Done: the dev fault set is complete.** Parts 1–3 produced 42 labelled events (36 faults, 6 benign) in `eval/labels/dev.jsonl`, all with complete coverage (see PROGRESS.md).
 2. **Done: dev normal period.** One 24 h `normal` run per VM, 2026-12-08 22:42 → 2026-12-09 22:43 UTC. Covered time: 23.91 h (VM1), 23.91 h (VM2) and 23.87 h (VM3). With benign time (decision 1b), each VM reaches about 24.0 h (see PROGRESS.md).
 3. **Done: benign redo part `dev-s42-b1`.** 6 benign events (2 per VM, 198–287 s as run) ran on 2026-12-10 05:00–06:18 UTC, all complete. `dev.jsonl` now has 51 rows. See D25.
 4. **M2 implemented (2026-12-09):** `preprocess.load_training_exclusions` = list A + every label period + unlabelled load, with a 10 min buffer (D24). No retraining was run.
-5. **Dev data collection is finished. Still to do before M5:** M3 and M4. The M2 scope and D25 were approved on 2026-12-09. M3 is next and needs approval of its plan.
+5. **Dev data collection is finished. M3 is done (2026-12-10):** `eval/evaluate.py` (snapshot, replay, live checks, run, report, `--final` lock), `eval/scoring.py` and `eval/eval_report.py`, tested on synthetic data only (D26).
+6. **Still to do before M5:** M4 (z-score and static-rule baselines in the same harness). M5 starts with `evaluate.py snapshot` on the real dev period, then `evaluate.py run --split dev`. It needs owner approval.
 
 ## Stage 3: Remaining attack categories
 
