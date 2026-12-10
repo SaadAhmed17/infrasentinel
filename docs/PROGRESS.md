@@ -92,6 +92,7 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. `apps/api/.env.example` contains real-looking JWT secrets and `apps/agent/.env.example` a real-looking API key. README's "9 remaining" attack types lists only 8 names. | docs |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
 | K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
+| K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Do not change it before the Stage 2 evaluation ends.** Fix afterwards, e.g. auto-resolve an alert once its condition has been clear for 10 minutes. | `rule-engine.service.ts`, `incidents.service.ts` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -252,6 +253,15 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - The snapshot step refuses unless the live rules equal the approved file, and the run refuses a snapshot with other rules.
   - Known answers on synthetic data: an injected CPU fault is caught by the rule set 60 s after it starts (memory > 90 % for 60 s), and by the CPU rule alone after 120 s (100 s, then the next 30 s check). An event with no load is not caught.
 - **Tests:** 173 pass, and `ruff check .` passes.
+
+### Dev snapshot and real-alert cross-check (2026-12-10)
+- **Snapshot:** `eval/snapshots/dev-20261210T070000.csv`, 56312 rows, 2026-12-05 18:56 → 2026-12-10 07:00 UTC, sha256 `5e38c397…69e74fe`, taken with the 5 approved rules. The owner backed it up to `C:\InfraSentinel-backup` and Google Drive (hash verified), along with the alert file `dev-20261210T070000-alerts.json` (sha256 `4367ecbb…faab60d`).
+- **Cross-check verdict: match** (`eval/results/dev-20261210T070000-alert-check/`; CPU, memory, disk and process > 360 rules).
+  - Both real alerts of the period (VM2 CPU, VM3 process count) are explained by the simulation: same rule, server, threshold and check.
+  - The simulation started firing 8 times: 2 raised those alerts, and 6 were blocked by alerts still OPEN, as the live code does (K13). Memory and disk fired neither live nor in the simulation.
+  - The evidence is thin, because stale open alerts blocked most new ones.
+- **Check timing:** one alert was created 25 s after its check started, the other 3 s after. A live check runs its queries one after another and can read the data up to ~25 s late, so live and simulated alerts can differ by one check. This is now a known limitation in the report.
+- **Stale incidents resolved (done):** the owner resolved all open incidents and alerts in the UI on 2026-12-10 at about 17:15 UTC (22:15 PKT), including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`). That was after the dev snapshot and the alert file were saved. The dev evaluation reads only the saved snapshot, and the cross-check reuses the saved alert file, so neither result changes. Old alerts can no longer block new ones during the test period.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 

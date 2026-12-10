@@ -146,6 +146,8 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Why:* a model score that never becomes an alert, or an alert that the open-alert rule would have swallowed, would make the measured recall and false-alarm rate differ from what an operator sees.
 
+*Check timing (seen 2026-12-10 in the real-alert cross-check):* each check is simulated exactly at its tick, but a live check runs its queries one after another and can read the data up to ~25 s later. Live and simulated alerts can therefore differ by one check (30 s). This is stated in the report's limitations.
+
 *Known limitation (accepted):* live also needs a heartbeat within 120 s (server `ONLINE`). The simulation treats a server as online whenever its data is fresh (60 s), so it misses only heartbeats arriving while metrics stop.
 
 **D27. Baselines: a z-score and the static rules, scored like the LSTM (2026-12-10, Stage 2 M4).** The LSTM has to beat two simple detectors, measured with the same harness (decision 9).

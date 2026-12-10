@@ -141,7 +141,8 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
 5. **Dev data collection is finished. M3 is done (2026-12-10):** `eval/evaluate.py` (snapshot, replay, live checks, run, report, `--final` lock), `eval/scoring.py` and `eval/eval_report.py`, tested on synthetic data only (D26).
 6. **M4 is done (2026-12-10):** the z-score baseline (two std variants) and the owner-approved static rules (`eval/static_rules.json`) run in the same harness, on the LSTM's own checks, tested on synthetic data only (D27).
 7. **Next: M5, after owner approval.** `evaluate.py snapshot --split dev` (it first checks the live rules against `eval/static_rules.json`), then `evaluate.py run --split dev`, then the approved real-alert cross-check for the CPU, memory, disk and process > 360 rules.
-8. **After the evaluation:** fix K12 (a "for N s" rule can fire on a single reading) in `rule-engine.service.ts`.
+8. **After the evaluation:** fix K12 (a "for N s" rule can fire on a single reading) and K13 (alerts never resolve by themselves, so one stale alert blocks all new ones; e.g. auto-resolve after the condition is clear for 10 minutes) in `rule-engine.service.ts`.
+9. **Done (2026-12-10, about 17:15 UTC):** the owner resolved all open incidents and alerts in the UI, including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`), after the dev snapshot and the alert file were saved. Test-data collection starts with no open alerts.
 
 ## Stage 3: Remaining attack categories
 
