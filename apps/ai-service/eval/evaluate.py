@@ -14,9 +14,13 @@ M3a, this part:
    functions live scoring uses (inference.model_input and inference.window_error),
    one window at a time, so each replay score equals the live score exactly.
 
-Live NestJS asks for a score every 30 s (rule engine tick); the agent sends a
-reading about every 12 s. Replay scores every reading, so "k in a row" in the
-evaluation means k readings, not k rule-engine ticks.
+3. Live checks (the main result). The NestJS rule engine asks for a score every 30 s
+   (@Cron EVERY_30_SECONDS, at :00 and :30 of the API clock). live_checks() gives the
+   score each of those checks would have received: the newest reading must be at most
+   STALE_AFTER_SECONDS old, and the window must lie inside the newest
+   INFERENCE_FETCH_ROWS rows at that moment. "k in a row" in the main result means
+   k consecutive 30 s checks. reading_scores() keeps the per-reading view (agent
+   reading about every 12 s) for the secondary table.
 
 Nothing here writes to the database or to artifacts/, and nothing trains.
 """
@@ -149,17 +153,75 @@ def replay_server(artifacts: dict, df: pd.DataFrame, score_after: datetime | Non
     score_after only give context to the first windows; they are not scored.
     A reading with a missing feature gets no score of its own (live scoring would
     only repeat the score of the window before it).
-    Returns columns timestamp, error (one row per scored reading)."""
+    Returns columns timestamp, error, first_row, end_row (one row per scored reading;
+    first_row and end_row are the window's first and last row positions in df sorted
+    by timestamp, as live_checks() needs them)."""
     features, window = artifacts["features"], artifacts["config"]["window_size"]
-    df = df.sort_values("timestamp", kind="stable").reset_index(drop=True)
+    df = _sorted(df)
     valid = df[features].notna().all(axis=1).to_numpy()
+    pos = np.flatnonzero(valid)
     ends = scorable_ends(df["timestamp"], valid, window)
     rows = df.loc[valid].reset_index(drop=True)
     stamps = inference._to_naive_utc(rows["timestamp"])
     if score_after is not None and len(ends):
         ends = ends[(stamps.iloc[ends] > pd.Timestamp(score_after)).to_numpy()]
     if not len(ends):
-        return pd.DataFrame({"timestamp": pd.Series(dtype="datetime64[ns]"), "error": pd.Series(dtype=float)})
+        return pd.DataFrame({"timestamp": pd.Series(dtype="datetime64[ns]"), "error": pd.Series(dtype=float),
+                             "first_row": pd.Series(dtype=int), "end_row": pd.Series(dtype=int)})
     values = inference.model_input(artifacts, rows)
     errors = [inference.window_error(artifacts, values[j - window + 1:j + 1]) for j in ends]
-    return pd.DataFrame({"timestamp": stamps.iloc[ends].to_numpy(), "error": errors})
+    return pd.DataFrame({"timestamp": stamps.iloc[ends].to_numpy(), "error": errors,
+                         "first_row": pos[ends - window + 1], "end_row": pos[ends]})
+
+
+def _sorted(df: pd.DataFrame) -> pd.DataFrame:
+    return df.sort_values("timestamp", kind="stable").reset_index(drop=True)
+
+
+RULE_ENGINE_EVERY_S = 30  # apps/api rule-engine.service.ts: @Cron(CronExpression.EVERY_30_SECONDS)
+
+
+def live_checks(artifacts: dict, df: pd.DataFrame, replay: pd.DataFrame, start, end,
+                every_s: int = RULE_ENGINE_EVERY_S) -> pd.DataFrame:
+    """The score each rule-engine check in [start, end] would have received.
+
+    A check at time t sees the rows with timestamp <= t. Like inference.score_server it
+    gets no score when the newest row is older than STALE_AFTER_SECONDS, or when the
+    window ending at the newest valid row is not gap-free or does not lie inside the
+    newest INFERENCE_FETCH_ROWS rows. Otherwise its score is the replay score of that
+    window. A test checks this against score_server check by check.
+    Sub-second effects (the order of rules inside one tick, insert latency) are ignored.
+    Returns columns timestamp (check time), error, valid_until (= the next check)."""
+    df = _sorted(df)
+    times = inference._to_naive_utc(df["timestamp"]).to_numpy()
+    valid_pos = np.flatnonzero(df[artifacts["features"]].notna().all(axis=1).to_numpy())
+    by_end = {int(e): (err, int(f)) for e, err, f in zip(replay["end_row"], replay["error"], replay["first_row"])}
+    step = pd.Timedelta(seconds=every_s)
+    ticks = pd.date_range(pd.Timestamp(start).ceil(step), pd.Timestamp(end), freq=step)
+    newest = np.searchsorted(times, ticks.to_numpy(), side="right") - 1
+    out = []
+    for tick, n in zip(ticks, newest):
+        if n < 0 or (tick - pd.Timestamp(times[n])).total_seconds() > C.STALE_AFTER_SECONDS:
+            continue  # no data yet, or "stale"
+        k = np.searchsorted(valid_pos, n, side="right") - 1
+        hit = by_end.get(int(valid_pos[k])) if k >= 0 else None
+        if hit is None or hit[1] < n - (C.INFERENCE_FETCH_ROWS - 1):
+            continue  # "insufficient_data"
+        out.append((tick, hit[0]))
+    res = pd.DataFrame(out, columns=["timestamp", "error"])
+    res["timestamp"] = pd.to_datetime(res["timestamp"])
+    res["valid_until"] = res["timestamp"] + step
+    return res
+
+
+def reading_scores(df: pd.DataFrame, replay: pd.DataFrame) -> pd.DataFrame:
+    """Per-reading view (secondary table): each reading's score counts until the next
+    reading arrives, and for at most MAX_GAP_SECONDS.
+    Returns columns timestamp, error, valid_until."""
+    times = inference._to_naive_utc(_sorted(df)["timestamp"]).reset_index(drop=True)
+    ends = replay["end_row"].to_numpy()
+    nxt = pd.Series([times.iloc[e + 1] if e + 1 < len(times) else pd.NaT for e in ends], dtype="datetime64[ns]")
+    cap = pd.to_datetime(replay["timestamp"]).reset_index(drop=True) + pd.Timedelta(seconds=C.MAX_GAP_SECONDS)
+    return pd.DataFrame({"timestamp": pd.to_datetime(replay["timestamp"]).to_numpy(),
+                         "error": replay["error"].to_numpy(),
+                         "valid_until": nxt.where(nxt < cap, cap).to_numpy()})

@@ -11,24 +11,36 @@ Rules (DEVELOPMENT_PLAN.md "M3 requirements", decided 2026-12-08/09/10):
   fault; never counted as covered time (rules 1, 2).
 - Unlabelled load (eval/labels/*unlabelled_load*.json) is treated like no-data, plus
   the same 10 min cooldown a labelled fault gets (rule 4).
-- Alarm reading: a scored reading whose error is above the threshold for k scored
-  readings in a row (no gap > MAX_GAP_SECONDS between them). Live alerts use
-  error > threshold, so this does too.
-- Fault event: detected if at least one alarm reading falls in [start, end + 200 s].
+- Scores: a list of score points (timestamp, error, valid_until). The main result uses
+  the live rule engine's 30 s checks (a check's score holds until the next check); the
+  secondary table uses every reading (held until the next reading, at most 30 s).
+  Both come from eval/evaluate.py (live_checks, reading_scores).
+- Scorable time = the union of [timestamp, valid_until) over the score points. Only
+  scorable time is covered time, so the warm-up after a gap (before 20 readings
+  exist) never counts (owner decision 2026-12-10).
+- Alarm: a score point above the threshold that ends k score points in a row above it.
+  "In a row" means each point arrives while the previous one still holds (no missed
+  check or reading in between). Live alerts use error > threshold, so this does too.
+- Fault event: detected if at least one alarm falls in [start, end + 200 s].
   Unscorable (left out of recall, listed with the reason) if any part of that window is
-  no-data or unlabelled load (rule 3). Only label status "completed" is scored; any
-  other status is listed as skipped. Validity never depends on the metrics (rule 6).
+  no-data or unlabelled load (rule 3), or if the window holds no score point at all.
+  Only label status "completed" is scored; any other status is listed as skipped.
+  Validity never depends on the metrics (rule 6).
 - Normal time = labelled normal periods + benign windows [start, end + 200 s]
   (decision 1b; superseded benign events too, rule 8), minus fault windows and their
-  10 min cooldown, minus no-data and unlabelled load.
-- False alarm = one run of alarm readings in normal time; a new one starts after more
-  than 5 min without an alarm reading. The raw count of alarm readings is reported too.
+  10 min cooldown, minus no-data and unlabelled load, intersected with scorable time.
+- Alerts simulate the live duplicate suppression: the rule engine raises no new alert
+  while one is OPEN for the server. Live alerts stay OPEN until someone resolves the
+  incident, which data cannot replay, so an alert is assumed resolved after more than
+  5 min without an alarm. False alarm = an alert raised in normal time. The raw count
+  of alarms in normal time is reported next to it.
 - Benign events not superseded are also reported one by one (did they alarm?).
 - Intervals: Wilson 95 % for recall; exact Poisson (Garwood) 95 % for false alarms
   per server-day of covered normal time.
 """
 
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from itertools import pairwise
 
@@ -39,7 +51,7 @@ from scipy.stats import chi2
 MAX_GAP_SECONDS = 30          # same as lstm_config.MAX_GAP_SECONDS (checked by a test)
 AFTER_S = 200                 # detection window tail after a fault ends (rule 3)
 COOLDOWN_S = 600              # protocol cooldown after a fault (and unlabelled load)
-EPISODE_GAP_S = 300           # a new false alarm starts after more than 5 min without alarms
+EPISODE_GAP_S = 300           # an alert is resolved after more than 5 min without an alarm
 Z95 = 1.959963984540054
 
 # Decision 2 (DEVELOPMENT_PLAN.md): grid and lock criteria
@@ -93,6 +105,20 @@ def subtract(base: list[Interval], cut: list[Interval]) -> list[Interval]:
     return out
 
 
+def intersect(a: list[Interval], b: list[Interval]) -> list[Interval]:
+    a, b = merge(a), merge(b)
+    out, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        s, e = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if s < e:
+            out.append((s, e))
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
 def overlaps(a: Interval, intervals: list[Interval]) -> bool:
     return any(s < a[1] and a[0] < e for s, e in intervals)
 
@@ -103,6 +129,11 @@ def seconds(intervals: list[Interval]) -> float:
 
 def inside(t: pd.Timestamp, intervals: list[Interval]) -> bool:
     return any(s <= t <= e for s, e in intervals)
+
+
+def within(sorted_times: list, start: pd.Timestamp, end: pd.Timestamp) -> list:
+    """The times in [start, end] from an already sorted list."""
+    return sorted_times[bisect_left(sorted_times, start):bisect_right(sorted_times, end)]
 
 
 # ---------------------------------------------------------------------------
@@ -124,22 +155,29 @@ def no_data_periods(row_times, range_start, range_end, max_gap: float = MAX_GAP_
     return out
 
 
-def alarm_times(scores: pd.DataFrame, threshold: float, k: int, max_gap: float = MAX_GAP_SECONDS) -> list:
-    """Timestamps of alarm readings: error > threshold for k scored readings in a row."""
-    out, run, prev = [], 0, None
-    for t, err in zip(scores["timestamp"], scores["error"]):
+def scorable_time(scores: pd.DataFrame) -> list[Interval]:
+    """Union of [timestamp, valid_until) over the score points."""
+    return merge([(ts(t), ts(u)) for t, u in zip(scores["timestamp"], scores["valid_until"])])
+
+
+def alarm_times(scores: pd.DataFrame, threshold: float, k: int) -> list:
+    """Timestamps of alarms: error > threshold on k score points in a row. A point is
+    "in a row" with the one before if it arrives while that one still holds."""
+    out, run, prev_until = [], 0, None
+    for t, err, until in zip(scores["timestamp"], scores["error"], scores["valid_until"]):
         t = ts(t)
-        if prev is not None and (t - prev).total_seconds() > max_gap:
+        if prev_until is not None and t > prev_until:
             run = 0
         run = run + 1 if err > threshold else 0
         if run >= k:
             out.append(t)
-        prev = t
+        prev_until = ts(until)
     return out
 
 
 def episodes(times: list, gap_s: float = EPISODE_GAP_S) -> list[tuple]:
-    """Group alarm readings into runs: (first, last, readings)."""
+    """Simulated alerts: (raised at, last alarm, alarms). An alert stays open while alarms
+    keep coming and is resolved after more than gap_s without one."""
     out = []
     for t in sorted(times):
         if out and (t - out[-1][1]).total_seconds() <= gap_s:
@@ -192,14 +230,16 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
     """Score one setting.
 
     row_times: server_id -> all Metric row timestamps (for no-data periods)
-    scores:    server_id -> DataFrame[timestamp, error] from replay
+    scores:    server_id -> DataFrame[timestamp, error, valid_until] (live checks or readings)
     thresholds: server_id -> threshold; ranges: server_id -> (start, end) evaluated
     """
     events = label_events(labels)
     after, cool = pd.Timedelta(seconds=AFTER_S), pd.Timedelta(seconds=COOLDOWN_S)
+    empty = pd.DataFrame(columns=["timestamp", "error", "valid_until"])
     per_server: dict = defaultdict(dict)
     for sid, (rs, re_) in ranges.items():
         rs, re_ = ts(rs), ts(re_)
+        sc = scores.get(sid, empty).sort_values("timestamp", kind="stable")
         nodata = no_data_periods(row_times.get(sid, []), rs, re_)
         unl = [(ts(p["start_api_utc"]), ts(p["end_api_utc"])) for p in unlabelled if p["server_id"] == sid]
         mine = [e for e in events if e["server_id"] == sid]
@@ -208,9 +248,10 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         normal = [(e["start"], e["end"]) for e in mine if e["kind"] == "normal"]
         normal += [(e["start"], e["end"] + after) for e in mine if e["kind"] == "benign_busy"]
         normal = [(max(s, rs), min(e, re_)) for s, e in normal]
-        per_server[sid] = {"nodata": nodata, "unlabelled": unl, "normal": merge(subtract(normal, excluded)),
-                           "alarms": alarm_times(scores.get(sid, pd.DataFrame(columns=["timestamp", "error"])),
-                                                 thresholds[sid], k),
+        per_server[sid] = {"nodata": nodata, "unlabelled": unl,
+                           "normal": intersect(subtract(normal, excluded), scorable_time(sc)),
+                           "points": sorted(ts(t) for t in sc["timestamp"]),
+                           "alarms": alarm_times(sc, thresholds[sid], k),
                            "range": (rs, re_)}
 
     rows = []
@@ -221,7 +262,7 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         win = (e["start"], e["end"] + after)
         row = {k_: e[k_] for k_ in ("id", "server_name", "kind", "fault_type", "intensity")}
         row.update(start=e["start"].isoformat(), end=e["end"].isoformat(), detected=None, delay_s=None,
-                   alarm_readings=0)
+                   alarms=0)
         if e["superseded"]:
             row.update(status="superseded", reason="replaced by a later benign event; its time counts as normal")
         elif e["status"] != "completed":
@@ -232,9 +273,11 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
             row.update(status="unscorable", reason="no data in [start, end + 200 s]")
         elif overlaps(win, srv["unlabelled"]):
             row.update(status="unscorable", reason="unlabelled load in [start, end + 200 s]")
+        elif not within(srv["points"], *win):
+            row.update(status="unscorable", reason="no score in [start, end + 200 s]")
         else:
-            hits = [t for t in srv["alarms"] if win[0] <= t <= win[1]]
-            row.update(status="complete", reason="", detected=bool(hits), alarm_readings=len(hits),
+            hits = within(srv["alarms"], *win)
+            row.update(status="complete", reason="", detected=bool(hits), alarms=len(hits),
                        delay_s=(hits[0] - e["start"]).total_seconds() if hits else None)
         rows.append(row)
 
@@ -251,15 +294,16 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         return {g: recall(v) for g, v in sorted(groups.items())}
 
     delays = [r["delay_s"] for r in faults if r["detected"]]
-    false_alarms, total_eps, total_readings, total_days = {}, 0, 0, 0.0
+    false_alarms, total_alerts, total_alarms, total_days = {}, 0, 0, 0.0
     for sid, srv in sorted(per_server.items()):
+        # alerts over the whole timeline, so an alert already open (e.g. from a fault) is not raised again
+        alerts = [a for a in episodes(srv["alarms"]) if inside(a[0], srv["normal"])]
         in_normal = [t for t in srv["alarms"] if inside(t, srv["normal"])]
-        eps = episodes(in_normal)
         days = seconds(srv["normal"]) / 86400
-        false_alarms[sid] = {"episodes": len(eps), "alarm_readings": len(in_normal),
-                             "normal_hours": days * 24, "per_day": poisson_rate(len(eps), days),
-                             "first_readings": [ep[0].isoformat() for ep in eps]}
-        total_eps, total_readings, total_days = total_eps + len(eps), total_readings + len(in_normal), total_days + days
+        false_alarms[sid] = {"alerts": len(alerts), "alarms": len(in_normal),
+                             "normal_hours": days * 24, "per_day": poisson_rate(len(alerts), days),
+                             "raised_at": [a[0].isoformat() for a in alerts]}
+        total_alerts, total_alarms, total_days = total_alerts + len(alerts), total_alarms + len(in_normal), total_days + days
 
     return {
         "k": k, "thresholds": dict(thresholds),
@@ -268,8 +312,8 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         "recall_by_type": by("fault_type"), "recall_by_intensity": by("intensity"), "recall_by_server": by("server_name"),
         "median_delay_s": float(np.median(delays)) if delays else None,
         "benign": {"events": len(benign), "alarmed": sum(r["detected"] for r in benign)},
-        "false_alarms": {"servers": false_alarms, "episodes": total_eps, "alarm_readings": total_readings,
-                         "normal_hours": total_days * 24, "per_server_day": poisson_rate(total_eps, total_days)},
+        "false_alarms": {"servers": false_alarms, "alerts": total_alerts, "alarms": total_alarms,
+                         "normal_hours": total_days * 24, "per_server_day": poisson_rate(total_alerts, total_days)},
         "counts": {s: sum(r["status"] == s for r in rows)
                    for s in ("complete", "unscorable", "skipped", "superseded")},
     }

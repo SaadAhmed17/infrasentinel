@@ -157,12 +157,72 @@ class TestReplayMatchesLive(EvalTest):
         pd.testing.assert_frame_equal(part.reset_index(drop=True),
                                       full[full["timestamp"] > cut].reset_index(drop=True))
 
+    def _check_live_checks(self, df, start, end, min_ok):
+        write_model(self.tmp, "srv", list(C.FEATURE_COLUMNS))
+        art = inference.load_server_artifacts("srv", self.tmp)
+        checks = E.live_checks(art, df, E.replay_server(art, df), start, end)
+        got = dict(zip(checks["timestamp"], checks["error"]))
+        ticks = pd.date_range(start, end, freq="30s")
+        statuses = []
+        for tick in ticks:
+            seen = df[df["timestamp"] <= tick].tail(C.INFERENCE_FETCH_ROWS).reset_index(drop=True)
+            result = inference.score_server("srv", loader=lambda s, n, f=seen: f, now=tick.to_pydatetime(),
+                                            artifacts_dir=self.tmp)
+            statuses.append(result["status"])
+            if result["status"] == "ok":
+                self.assertIn(tick, got, f"live scored the {tick} check, live_checks did not")
+                self.assertEqual(result["reconstructionError"], round(got[tick], 6))
+            else:
+                self.assertNotIn(tick, got, f"live gave {result['status']} at {tick}")
+        self.assertEqual(len(got), statuses.count("ok"))
+        self.assertGreaterEqual(statuses.count("ok"), min_ok)
+        self.assertTrue((checks["valid_until"] - checks["timestamp"] == pd.Timedelta(seconds=30)).all())
+        return statuses
+
+    def test_live_checks_match_score_server_check_by_check(self):
+        df = series_with_holes()
+        last = df["timestamp"].iloc[-1]
+        statuses = self._check_live_checks(df, df["timestamp"].iloc[0], last + timedelta(minutes=3), 50)
+        # the series covers every case: scored, too few readings yet, and stale at the end
+        self.assertEqual(set(statuses), {"ok", "insufficient_data", "stale"})
+
+    def test_live_checks_respect_the_fetch_limit(self):
+        df = make_metrics(200, step=2, seed=4)
+        df.loc[df.index % 4 != 0, "cpuUsage"] = np.nan  # see test_live_fetch_limit_is_respected
+        self._check_live_checks(df, df["timestamp"].iloc[0], df["timestamp"].iloc[-1], 0)
+
+    def test_live_check_after_bad_rows_respects_the_fetch_limit(self):
+        """40 good readings 10 s apart, then 45 rows 1 s apart that miss a feature. At the
+        7:00 check the newest 60 rows still hold the last good window; at 7:30 they no
+        longer do (only 15 good rows left), so live has no score although the data is fresh."""
+        good = make_metrics(40, seed=6)
+        bad = make_metrics(45, start=good["timestamp"].iloc[-1] + timedelta(seconds=1), step=1, seed=7)
+        bad["memUsage"] = np.nan
+        df = pd.concat([good, bad], ignore_index=True)
+        statuses = self._check_live_checks(df, df["timestamp"].iloc[0], pd.Timestamp(df["timestamp"].iloc[0])
+                                           + timedelta(minutes=7, seconds=30), 1)
+        self.assertEqual(statuses[-2:], ["ok", "insufficient_data"])
+
+    def test_reading_scores_hold_until_the_next_reading(self):
+        write_model(self.tmp, "srv", list(C.FEATURE_COLUMNS))
+        art = inference.load_server_artifacts("srv", self.tmp)
+        df = series_with_holes()
+        rs = E.reading_scores(df, E.replay_server(art, df))
+        times = df["timestamp"].sort_values().reset_index(drop=True)
+        for t, until in zip(rs["timestamp"], rs["valid_until"]):
+            i = int(times.searchsorted(t, side="right"))
+            nxt = times.iloc[i] if i < len(times) else None
+            cap = t + pd.Timedelta(seconds=30)
+            self.assertEqual(until, min(nxt, cap) if nxt is not None else cap)
+        self.assertTrue((rs["valid_until"] - rs["timestamp"] == pd.Timedelta(seconds=30)).any())  # before a gap
+        self.assertTrue((rs["valid_until"] - rs["timestamp"] == pd.Timedelta(seconds=10)).any())
+
     def test_too_little_data_gives_no_scores(self):
         write_model(self.tmp, "srv", list(C.FEATURE_COLUMNS))
         art = inference.load_server_artifacts("srv", self.tmp)
         out = E.replay_server(art, make_metrics(C.WINDOW_SIZE - 1))
         self.assertEqual(len(out), 0)
-        self.assertEqual(list(out.columns), ["timestamp", "error"])
+        self.assertEqual(list(out.columns), ["timestamp", "error", "first_row", "end_row"])
 
 
 class TestSnapshot(EvalTest):

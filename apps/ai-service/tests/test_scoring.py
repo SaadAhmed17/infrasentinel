@@ -29,6 +29,20 @@ def at(h=0, m=0, s=0) -> pd.Timestamp:
     return T0 + pd.Timedelta(hours=h, minutes=m, seconds=s)
 
 
+def reading_points(times, errors) -> pd.DataFrame:
+    """Score points like evaluate.reading_scores: each holds until the next reading, at most 30 s."""
+    t = pd.Series(pd.to_datetime(list(times)))
+    nxt = t.shift(-1)
+    cap = t + pd.Timedelta(seconds=30)
+    return pd.DataFrame({"timestamp": t, "error": list(errors), "valid_until": nxt.where(nxt < cap, cap)})
+
+
+def check_points(times, errors) -> pd.DataFrame:
+    """Score points like evaluate.live_checks: each holds until the next 30 s check."""
+    t = pd.Series(pd.to_datetime(list(times)))
+    return pd.DataFrame({"timestamp": t, "error": list(errors), "valid_until": t + pd.Timedelta(seconds=30)})
+
+
 def label(id_, kind, start, end, fault_type=None, intensity=None, status="completed", **extra):
     row = {"id": id_, "server_id": SID, "server_name": "InfraServer01", "kind": kind, "fault_type": fault_type,
            "intensity": intensity, "status": status, "dry_run": False,
@@ -50,13 +64,21 @@ class TestBuildingBlocks(unittest.TestCase):
         self.assertEqual(S.no_data_periods([], at(0), at(1)), [(at(0), at(1))])
 
     def test_alarm_needs_k_in_a_row_without_a_gap(self):
-        t = [at(0, 0, 10 * i) for i in range(6)] + [at(0, 1, 40), at(0, 1, 50)]  # 40 s gap before 01:40
+        t = [at(0, 0, 10 * i) for i in range(6)] + [at(0, 1, 40), at(0, 1, 50)]  # 50 s gap before 01:40
         err = [1, 1, 1, 0, 1, 1, 1, 1]
-        df = pd.DataFrame({"timestamp": t, "error": err})
+        df = reading_points(t, err)
         self.assertEqual(S.alarm_times(df, 0.5, 1), [x for x, e in zip(t, err) if e])
         self.assertEqual(S.alarm_times(df, 0.5, 3), [at(0, 0, 20)])  # run 4-5 is broken by the gap
         self.assertEqual(S.alarm_times(df, 0.5, 2), [at(0, 0, 10), at(0, 0, 20), at(0, 0, 50), at(0, 1, 50)])
-        self.assertEqual(S.alarm_times(pd.DataFrame({"timestamp": [at()], "error": [0.5]}), 0.5, 1), [])  # > only
+        self.assertEqual(S.alarm_times(reading_points([at()], [0.5]), 0.5, 1), [])  # above, not equal
+
+    def test_k_counts_consecutive_30s_checks(self):
+        # checks at :00 :30 1:00 1:30, then 2:30 (the 2:00 check got no score), 3:00
+        t = [at(0, 0, 0), at(0, 0, 30), at(0, 1, 0), at(0, 1, 30), at(0, 2, 30), at(0, 3, 0)]
+        df = check_points(t, [0, 1, 1, 1, 1, 1])
+        self.assertEqual(S.alarm_times(df, 0.5, 2), [at(0, 1, 0), at(0, 1, 30), at(0, 3, 0)])
+        self.assertEqual(S.alarm_times(df, 0.5, 3), [at(0, 1, 30)])
+        self.assertEqual(S.scorable_time(df), [(at(0), at(0, 2)), (at(0, 2, 30), at(0, 3, 30))])
 
     def test_episodes_split_after_more_than_5_minutes(self):
         eps = S.episodes([at(0, 0), at(0, 5), at(0, 10, 1), at(0, 10, 11)])
@@ -105,14 +127,15 @@ class TestEvaluateSetting(unittest.TestCase):
     b-new benign   1:40-1:44  one high reading at 1:41 -> benign alarm (also a false alarm)
     normal         6:50-10:00, minus unlabelled load 7:00-7:03 + 10 min cooldown
     other alarms:  1:10 (F1 cooldown, ignored), 7:01 (unlabelled load, ignored),
-                   8:10 + 8:14 (one false alarm), 8:25 (another)
+                   8:10 + 8:14 (one alert = one false alarm), 8:25 (another)
+    Every reading is scored (score points = readings), so scorable time = data time.
     """
 
     def setUp(self):
-        times = [t for t in pd.date_range(at(0), at(10), freq="10s") if not (at(5) < t < at(5, 5))]
+        self.times = [t for t in pd.date_range(at(0), at(10), freq="10s") if not (at(5) < t < at(5, 5))]
         high = set(pd.date_range(at(1, 2), at(1, 3), freq="10s"))
         high |= {at(1, 10), at(1, 41), at(7, 1), at(8, 10), at(8, 14), at(8, 25)}
-        self.scores = pd.DataFrame({"timestamp": times, "error": [1.0 if t in high else 0.001 for t in times]})
+        self.scores = reading_points(self.times, [1.0 if t in high else 0.001 for t in self.times])
         self.labels = [
             label("F1", "fault", at(1), at(1, 5), "cpu", "high"),
             label("F2", "fault", at(2), at(2, 5), "memory", "low"),
@@ -126,9 +149,15 @@ class TestEvaluateSetting(unittest.TestCase):
         self.unlabelled = [{"server_id": SID, "start_api_utc": at(6, 4).isoformat(), "end_api_utc": at(6, 6).isoformat()},
                            {"server_id": SID, "start_api_utc": at(7).isoformat(), "end_api_utc": at(7, 3).isoformat()}]
 
+    def drop_scores(self, start, end):
+        """Readings still arrive (so no no-data period) but get no score, like a warm-up."""
+        self.scores = self.scores[(self.scores["timestamp"] < start) | (self.scores["timestamp"] >= end)]
+
     def run_k(self, k):
-        return S.evaluate_setting(self.labels, self.unlabelled, {SID: list(self.scores["timestamp"])},
+        return S.evaluate_setting(self.labels, self.unlabelled, {SID: self.times},
                                   {SID: self.scores}, {SID: 0.5}, k, {SID: (at(0), at(10))})
+
+    NORMAL_S = (3 * 3600 + 10 * 60) - 13 * 60 + 260 + 440
 
     def test_k1_known_answers(self):
         r = self.run_k(1)
@@ -138,7 +167,7 @@ class TestEvaluateSetting(unittest.TestCase):
                           "F5": "unscorable", "b-old": "superseded", "b-new": "complete"})
         self.assertIn("no data", ev["F3"]["reason"])
         self.assertIn("unlabelled", ev["F5"]["reason"])
-        self.assertEqual((ev["F1"]["detected"], ev["F1"]["delay_s"], ev["F1"]["alarm_readings"]), (True, 120.0, 7))
+        self.assertEqual((ev["F1"]["detected"], ev["F1"]["delay_s"], ev["F1"]["alarms"]), (True, 120.0, 7))
         self.assertEqual((ev["F2"]["detected"], ev["F2"]["delay_s"]), (False, None))
         self.assertEqual((r["recall"]["value"], r["recall"]["n"]), (0.5, 2))
         self.assertEqual(r["recall_by_type"]["cpu"]["value"], 1.0)
@@ -148,21 +177,47 @@ class TestEvaluateSetting(unittest.TestCase):
         self.assertEqual(r["benign"], {"events": 1, "alarmed": 1})
         self.assertEqual(r["counts"], {"complete": 3, "unscorable": 2, "skipped": 1, "superseded": 1})
         fa = r["false_alarms"]
-        # 1:41 (benign) + 8:10/8:14 + 8:25 -> 3 false alarms from 4 alarm readings
-        self.assertEqual((fa["episodes"], fa["alarm_readings"]), (3, 4))
+        # 1:41 (benign) + 8:10/8:14 + 8:25 -> 3 alerts (false alarms) from 4 alarms
+        self.assertEqual((fa["alerts"], fa["alarms"]), (3, 4))
         # normal time: 6:50-10:00 minus 7:00-7:13, plus b-old 1:30-1:34:20 and b-new 1:40-1:47:20
-        expected_s = (3 * 3600 + 10 * 60) - 13 * 60 + 260 + 440
-        self.assertAlmostEqual(fa["normal_hours"], expected_s / 3600)
-        self.assertAlmostEqual(fa["per_server_day"]["value"], 3 / (expected_s / 86400))
-        self.assertEqual(fa["servers"][SID]["first_readings"],
+        self.assertAlmostEqual(fa["normal_hours"], self.NORMAL_S / 3600)
+        self.assertAlmostEqual(fa["per_server_day"]["value"], 3 / (self.NORMAL_S / 86400))
+        self.assertEqual(fa["servers"][SID]["raised_at"],
                          [at(1, 41).isoformat(), at(8, 10).isoformat(), at(8, 25).isoformat()])
 
     def test_k3_needs_three_readings_in_a_row(self):
         r = self.run_k(3)
         ev = {e["id"]: e for e in r["events"]}
-        self.assertEqual((ev["F1"]["delay_s"], ev["F1"]["alarm_readings"]), (140.0, 5))
-        self.assertEqual(r["false_alarms"]["episodes"], 0)  # every other alarm is a single reading
+        self.assertEqual((ev["F1"]["delay_s"], ev["F1"]["alarms"]), (140.0, 5))
+        self.assertEqual(r["false_alarms"]["alerts"], 0)  # every other alarm is a single reading
         self.assertEqual(r["benign"], {"events": 1, "alarmed": 0})
+
+    def test_warm_up_without_scores_is_not_covered_time(self):
+        self.drop_scores(at(9), at(9, 4))  # readings 9:00:00-9:03:50 have no score
+        fa = self.run_k(1)["false_alarms"]
+        self.assertAlmostEqual(fa["normal_hours"], (self.NORMAL_S - 240) / 3600)
+
+    def test_event_without_any_score_is_unscorable(self):
+        self.drop_scores(at(1, 59), at(2, 9))  # all of F2's window [2:00, 2:08:20]
+        ev = {e["id"]: e for e in self.run_k(1)["events"]}
+        self.assertEqual((ev["F2"]["status"], ev["F2"]["reason"]), ("unscorable", "no score in [start, end + 200 s]"))
+        self.setUp()
+        self.drop_scores(at(2), at(2, 8))  # scores left at 2:08:00-2:08:20 are enough
+        self.assertEqual({e["id"]: e for e in self.run_k(1)["events"]}["F2"]["status"], "complete")
+
+    def test_alert_open_from_a_fault_is_not_raised_again_in_normal_time(self):
+        """Fault 0:10-0:15 (cooldown to 0:25), normal 0:25-1:00. Alarms every 4 min from
+        0:12 to 0:28 are one alert raised during the fault: no false alarm, but the 0:28
+        alarm is still counted as a raw alarm in normal time. 0:40 raises a new alert."""
+        times = list(pd.date_range(at(0), at(1), freq="30s"))
+        high = {at(0, 12), at(0, 16), at(0, 20), at(0, 24), at(0, 28), at(0, 40)}
+        scores = check_points(times, [1.0 if t in high else 0.0 for t in times])
+        labels = [label("F", "fault", at(0, 10), at(0, 15), "cpu", "high"), label("N", "normal", at(0, 25), at(1))]
+        r = S.evaluate_setting(labels, [], {SID: times}, {SID: scores}, {SID: 0.5}, 1, {SID: (at(0), at(1))})
+        fa = r["false_alarms"]
+        self.assertEqual((fa["alerts"], fa["alarms"]), (1, 2))
+        self.assertEqual(fa["servers"][SID]["raised_at"], [at(0, 40).isoformat()])
+        self.assertAlmostEqual(fa["normal_hours"], 35 / 60)
 
     def test_window_end_is_inclusive_and_bounded(self):
         # a high reading exactly at end + 200 s still detects F2; one at + 210 s would not
