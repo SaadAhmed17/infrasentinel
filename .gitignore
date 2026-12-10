@@ -17,3 +17,4 @@ apps/agent/.env.server3
 apps/ai-service/artifacts/
 .claude/settings.local.json
 apps/ai-service/artifacts_backup*/
+apps/ai-service/eval/snapshots/

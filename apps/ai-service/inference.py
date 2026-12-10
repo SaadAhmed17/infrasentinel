@@ -84,6 +84,27 @@ def latest_contiguous_window(df: pd.DataFrame, features: list[str], window: int)
     return run.tail(window).reset_index(drop=True) if len(run) >= window else None
 
 
+def model_input(artifacts: dict, rows: pd.DataFrame) -> np.ndarray:
+    """Raw readings -> model input: log1p on the skewed byte rates, then the training scaler.
+    Every step works row by row, so transforming a long series once gives each row exactly
+    the values it gets inside a 20-row window. The offline evaluation (eval/evaluate.py)
+    relies on this and uses the same function as live scoring."""
+    rows = rows.copy()
+    for col in artifacts["skewed"]:
+        rows[col] = np.log1p(rows[col].clip(lower=0))
+    features, scaler = artifacts["features"], artifacts["scaler"]
+    # Old scalers were fitted on a DataFrame (with column names), new ones on arrays.
+    values = rows[features] if hasattr(scaler, "feature_names_in_") else rows[features].to_numpy()
+    return scaler.transform(values)
+
+
+def window_error(artifacts: dict, values: np.ndarray) -> float:
+    """Reconstruction error (mean squared error) of one window of model input."""
+    sequence = torch.tensor(values, dtype=torch.float32).unsqueeze(0)
+    with torch.no_grad():
+        return torch.mean((artifacts["model"](sequence) - sequence) ** 2).item()
+
+
 def score_server(server_id: str, loader=None, now: datetime | None = None,
                  artifacts_dir: str | None = None) -> dict:
     artifacts = load_server_artifacts(server_id, artifacts_dir)
@@ -113,16 +134,7 @@ def score_server(server_id: str, loader=None, now: datetime | None = None,
         return {"serverId": server_id, "status": "insufficient_data", "lastSeenSecondsAgo": round(age),
                 "error": f"Need {window} consecutive readings without gaps; collecting"}
 
-    for col in artifacts["skewed"]:
-        recent[col] = np.log1p(recent[col].clip(lower=0))
-
-    scaler = artifacts["scaler"]
-    # Old scalers were fitted on a DataFrame (with column names), new ones on arrays.
-    values = recent[features] if hasattr(scaler, "feature_names_in_") else recent[features].to_numpy()
-    sequence = torch.tensor(scaler.transform(values), dtype=torch.float32).unsqueeze(0)
-
-    with torch.no_grad():
-        error = torch.mean((artifacts["model"](sequence) - sequence) ** 2).item()
+    error = window_error(artifacts, model_input(artifacts, recent))
 
     threshold = artifacts["config"]["anomaly_threshold"]
     return {
