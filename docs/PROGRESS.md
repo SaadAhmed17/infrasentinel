@@ -280,6 +280,12 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - LSTM candidate: 47.2 % → 47.2 %.
   - z-score candidate: 72.2 % → 33.3 %.
 
+### Settings locked on dev (2026-12-11)
+- **Locked (D29, `eval/locked_settings.json`):** LSTM P99 × 1.5, k = 1; z-score (both variants) P95 × 1, k = 3; static rules as approved. These are the decision-2 candidates; nothing was re-tuned.
+- **On dev, no detector met all three lock criteria.**
+- **Enforced in code:** the final test run refuses any other setting.
+- **Evaluation status:** no test result yet. The sealed test (a new fault round on fresh data, the frozen models, these settings) is planned after the presentation on 2026-12-14.
+
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
 - **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.

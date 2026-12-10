@@ -299,6 +299,36 @@ class TestFinalLock(RunTest):
     def setUp(self):
         super().setUp()
         self.write_labels("test", [dict(r, split="test") for r in labels()])
+        self.locked_path = os.path.join(self.tmp, "locked_settings.json")
+        with open(self.locked_path, "w", encoding="utf-8") as f:
+            json.dump({"lstm": [95, 1.0, 2], "zscore": {v: list(s) for v, s in self.Z_LOCKED.items()}}, f)
+
+    def run_eval(self, split="dev", **kw):
+        kw.setdefault("locked_path", self.locked_path)
+        return super().run_eval(split, **kw)
+
+    def test_final_refuses_any_setting_other_than_the_locked_one(self):
+        cases = {"LSTM": {"setting": (99, 1.5, 1), "zscore_settings": self.Z_LOCKED},
+                 "z-score floor": {"setting": (95, 1.0, 2),
+                                   "zscore_settings": {**self.Z_LOCKED, "floor": (95, 1.0, 3)}},
+                 "z-score min_std": {"setting": (95, 1.0, 2),
+                                     "zscore_settings": {**self.Z_LOCKED, "min_std": (99, 1.5, 2)}}}
+        for name, kw in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(E.EvaluationError, f"locked on dev.*{name}"):
+                self.run_eval("test", final=True, **kw)
+        with self.assertRaisesRegex(E.EvaluationError, "missing"):
+            self.run_eval("test", final=True, setting=(95, 1.0, 2), zscore_settings=self.Z_LOCKED,
+                          locked_path=os.path.join(self.tmp, "nope.json"))
+        self.assertFalse(os.path.exists(self.results))  # nothing written, no lock file
+        # 95,1,2 and 95.0,1.0,2 are the same setting
+        E.check_locked_settings((95.0, 1, 2), {v: tuple(map(float, s)) for v, s in self.Z_LOCKED.items()},
+                                self.locked_path)
+
+    def test_the_committed_lock_file_holds_the_approved_settings(self):
+        with open(E.LOCKED_SETTINGS_FILE, encoding="utf-8") as f:
+            locked = json.load(f)
+        self.assertEqual(locked["lstm"], [99, 1.5, 1])
+        self.assertEqual(locked["zscore"], {"floor": [95, 1.0, 3], "min_std": [95, 1.0, 3]})
 
     def test_test_split_needs_final_and_a_setting(self):
         with self.assertRaisesRegex(E.EvaluationError, "needs --final"):

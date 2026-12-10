@@ -182,7 +182,19 @@ The removed periods also cut the timeline, so no training or validation window s
 - `evaluate.py` and `cross_check.py` refuse to read it if any file is missing, changed or extra.
 - Proof: before the code change, a dev rerun from the copy gave a byte-identical `report.json` and `report.md` (sha256 `267d61e6…`). After it, the reports differ only in the code hashes of the edited files.
 
-*Why:* the live models in `artifacts/` will be replaced by a retrained candidate for the presentation. The evaluation, and the sealed test run after it, must keep using exactly the models that were evaluated on dev.
+*Why:* the live models in `artifacts/` may be replaced by a retrained candidate for the presentation. The evaluation, and the sealed test run after it, must keep using exactly the models that were evaluated on dev.
+
+**D29. Settings locked on dev (2026-12-11, owner-approved).**
+- **The settings:**
+  - LSTM: P99 × 1.5, k = 1.
+  - z-score, both variants: P95 × 1, k = 3.
+  - Static rules: as approved.
+- **How they were chosen:** each is its detector's candidate under the decision-2 rule written before any result, applied to the r2 dev report (`0d6d5b9c…`). Nothing was re-tuned.
+- **On dev, no detector met all three lock criteria.** The LSTM candidate recalled 47.2 % (61.1 % of high-intensity faults), with 0.34 false alarms per server-day and a 60 s median delay.
+- **Recorded in `eval/locked_settings.json`.** The final test run refuses any other setting for any detector, and refuses to run without that file.
+- **Sealed test:** planned after the presentation on 2026-12-14, on a new fault round with fresh data, using the protected frozen models (D28). Until then every number is a dev number, used to choose settings, so it is optimistic.
+
+*Why:* writing the settings down and enforcing them in code means the test split cannot be tuned, even by accident.
 
 ## RAG assistant
 

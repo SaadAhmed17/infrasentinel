@@ -40,9 +40,10 @@ M3a, this part:
 Usage (from apps/ai-service, venv active):
     python eval/evaluate.py snapshot --split dev --until 2026-12-10T07:00:00
     python eval/evaluate.py run --split dev --snapshot eval/snapshots/dev-20261210T070000.csv
-    python eval/evaluate.py run --split test --snapshot <file> --final --setting 95,1.0,2 \
-        --zscore-setting floor=99,1.5,2 --zscore-setting min_std=99,1.5,2
-    (every detector is locked on dev, each at its own setting, and run once on test)
+    python eval/evaluate.py run --split test --snapshot <file> --final --setting 99,1.5,1 \
+        --zscore-setting floor=95,1.0,3 --zscore-setting min_std=95,1.0,3
+    (every detector is locked on dev, each at its own setting, and run once on test; the
+    run refuses any setting other than those in eval/locked_settings.json, D29)
 
 The models are read from eval/frozen_models/, a protected read-only copy of the
 evaluated models checked against eval/frozen_models.json, never from artifacts/ (the
@@ -366,6 +367,7 @@ def reading_scores(df: pd.DataFrame, replay: pd.DataFrame) -> pd.DataFrame:
 # Run (M3c)
 # ---------------------------------------------------------------------------
 RESULTS_DIR = os.path.join(EVAL_DIR, "results")
+LOCKED_SETTINGS_FILE = os.path.join(EVAL_DIR, "locked_settings.json")  # D29: the final run uses only these
 SNAPSHOT_CONTEXT = timedelta(minutes=20)  # rows before T0 that only give the first windows context
 CODE_FILES = ("eval/evaluate.py", "eval/scoring.py", "eval/eval_report.py", "eval/inject_faults.py",
               "eval/baseline_zscore.py", "eval/baseline_rules.py", "inference.py", "lstm_config.py", "model.py")
@@ -635,7 +637,8 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
 def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZEN_MODELS_DIR,
                    labels_dir: str = C.LABELS_DIR, results_dir: str = RESULTS_DIR,
                    final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE,
-                   zscore_settings: dict | None = None, revision: str | None = None) -> tuple[str, str]:
+                   zscore_settings: dict | None = None, revision: str | None = None,
+                   locked_path: str = LOCKED_SETTINGS_FILE) -> tuple[str, str]:
     """Write <results>/<split>-<snapshot>[-final][-<revision>]/report.json + report.md.
     Returns (dir, status): status "written", or "reproduced" when an identical report was
     already there. revision: a new report version next to an older one that must be kept
@@ -653,6 +656,8 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZE
                               + ", ".join(Z_COLUMNS) + "): each variant's own setting locked on dev")
     if not final and zscore_settings:
         raise EvaluationError("--zscore-setting is only for the final test run")
+    if final:
+        check_locked_settings(setting, zscore_settings, locked_path)
     lock = os.path.join(results_dir, f"{split}.final.lock")
     if final and os.path.exists(lock):
         raise EvaluationError(f"{lock} exists: the final {split} evaluation has already been run")
@@ -705,6 +710,25 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZE
             json.dump(record, f, sort_keys=True, indent=1)
             f.write("\n")
     return out, status
+
+
+def _same_setting(a, b) -> bool:
+    return (float(a[0]), float(a[1]), int(a[2])) == (float(b[0]), float(b[1]), int(b[2]))
+
+
+def check_locked_settings(setting, zscore_settings: dict, locked_path: str = LOCKED_SETTINGS_FILE) -> None:
+    """The final run must use exactly the settings locked on dev (D29), for every detector."""
+    try:
+        with open(locked_path, encoding="utf-8") as f:
+            locked = json.load(f)
+    except FileNotFoundError:
+        raise EvaluationError(f"{locked_path} is missing: lock the settings on dev first") from None
+    wrong = [] if _same_setting(setting, locked["lstm"]) else [f"LSTM {setting} (locked {locked['lstm']})"]
+    wrong += [f"z-score {v} {zscore_settings[v]} (locked {locked['zscore'][v]})" for v in Z_COLUMNS
+              if not _same_setting(zscore_settings[v], locked["zscore"][v])]
+    if wrong:
+        raise EvaluationError("the final run must use the settings locked on dev in "
+                              f"{os.path.basename(locked_path)}: " + "; ".join(wrong))
 
 
 def parse_setting(text: str) -> tuple:
