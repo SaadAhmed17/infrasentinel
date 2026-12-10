@@ -34,6 +34,12 @@ Rules (DEVELOPMENT_PLAN.md "M3 requirements", decided 2026-12-08/09/10):
   incident, which data cannot replay, so an alert is assumed resolved after more than
   5 min without an alarm. False alarm = an alert raised in normal time. The raw count
   of alarms in normal time is reported next to it.
+- Alert already open at the fault start (added after the first dev run, owner decision
+  2026-12-10): a fault whose detector had an alarm in the EPISODE_GAP_S before its start
+  begins while the simulated alert is still open. It raises no new alert (duplicate
+  suppression), and a "detection" of it is not caused by the fault. Recall is also
+  reported counting only detections of faults without such an open alert. This is
+  reported for every detector; it is not a lock criterion.
 - Benign events not superseded are also reported one by one (did they alarm?).
 - Intervals: Wilson 95 % for recall; exact Poisson (Garwood) 95 % for false alarms
   per server-day of covered normal time.
@@ -235,6 +241,7 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
     """
     events = label_events(labels)
     after, cool = pd.Timedelta(seconds=AFTER_S), pd.Timedelta(seconds=COOLDOWN_S)
+    gap = pd.Timedelta(seconds=EPISODE_GAP_S)
     empty = pd.DataFrame(columns=["timestamp", "error", "valid_until"])
     per_server: dict = defaultdict(dict)
     for sid, (rs, re_) in ranges.items():
@@ -262,7 +269,7 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         win = (e["start"], e["end"] + after)
         row = {k_: e[k_] for k_ in ("id", "server_name", "kind", "fault_type", "intensity")}
         row.update(start=e["start"].isoformat(), end=e["end"].isoformat(), detected=None, delay_s=None,
-                   alarms=0)
+                   alarms=0, alert_open_at_start=None)
         if e["superseded"]:
             row.update(status="superseded", reason="replaced by a later benign event; its time counts as normal")
         elif e["status"] != "completed":
@@ -277,8 +284,10 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
             row.update(status="unscorable", reason="no score in [start, end + 200 s]")
         else:
             hits = within(srv["alarms"], *win)
+            before = [t for t in within(srv["alarms"], e["start"] - gap, e["start"]) if t < e["start"]]
             row.update(status="complete", reason="", detected=bool(hits), alarms=len(hits),
-                       delay_s=(hits[0] - e["start"]).total_seconds() if hits else None)
+                       delay_s=(hits[0] - e["start"]).total_seconds() if hits else None,
+                       alert_open_at_start=bool(before))
         rows.append(row)
 
     faults = [r for r in rows if r["kind"] == "fault" and r["status"] == "complete"]
@@ -286,6 +295,9 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
 
     def recall(group):
         return wilson(sum(r["detected"] for r in group), len(group))
+
+    def recall_not_open(group):
+        return wilson(sum(r["detected"] and not r["alert_open_at_start"] for r in group), len(group))
 
     def by(key):
         groups = defaultdict(list)
@@ -310,6 +322,10 @@ def evaluate_setting(labels: list[dict], unlabelled: list[dict], row_times: dict
         "events": rows,
         "recall": recall(faults),
         "recall_by_type": by("fault_type"), "recall_by_intensity": by("intensity"), "recall_by_server": by("server_name"),
+        "recall_alert_not_open": recall_not_open(faults),
+        "high_recall_alert_not_open": recall_not_open([r for r in faults if r["intensity"] == "high"]),
+        "alert_open_at_start": {"faults": sum(r["alert_open_at_start"] for r in faults),
+                                "detected": sum(r["detected"] and r["alert_open_at_start"] for r in faults)},
         "median_delay_s": float(np.median(delays)) if delays else None,
         "benign": {"events": len(benign), "alarmed": sum(r["detected"] for r in benign)},
         "false_alarms": {"servers": false_alarms, "alerts": total_alerts, "alarms": total_alarms,

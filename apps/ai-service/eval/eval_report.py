@@ -38,6 +38,15 @@ ASSUMPTIONS = [
     "percentiles of the same validation windows' scores x margin, over the same grid. Two std variants "
     "were fixed before any result was seen: a floor that only prevents dividing by zero, and a minimum "
     "std per feature in its own units."),
+    ("Alert already open at the fault start (added after the first dev run, report of 2026-12-10 in "
+    "results/dev-dev-20261210T070000, by owner decision): a fault is marked when its detector had an alarm "
+    "in the 5 minutes before the fault started, so the simulated alert was still open when the fault began. "
+    "Such a fault raises no new alert (duplicate suppression), and an alarm during it is not caused by the "
+    "fault. Recall is therefore shown both ways: all detections, and only detections of faults without an "
+    "alert already open. Reason: a read-only diagnosis of the first dev run found the z-score already "
+    "alarming before many of the faults it 'detected', because memory on the VMs sat far below its "
+    "training mean. This is reported for every detector; it is not a lock criterion and does not change "
+    "how the candidate is chosen."),
     ("Every detector is locked on dev and run once on the test split; nothing is tuned on test. The "
     "LSTM and each z-score variant are locked at their own setting chosen on dev (each variant's own "
     "dev candidate, never the LSTM's setting); the static rules have no setting to tune."),
@@ -111,14 +120,24 @@ def _criteria(c) -> str:
                                    if not c[k])
 
 
+def _open(c) -> str:
+    o = c["alert_open_at_start"]
+    return f"{o['faults']} ({o['detected']} detected)"
+
+
+def _sep(columns: int) -> str:
+    return "|---" * columns + "|"
+
+
 def _grid(cells, names) -> list[str]:
-    out = [("| Setting | Thresholds | Recall [95 % CI] | High-intensity recall | Median delay | False alarms "
-           "(alerts) | Raw alarms | Normal h | False alarms / server-day [95 % CI] | Lock criteria |"),
-           "|---|---|---|---|---|---|---|---|---|---|"]
+    out = [("| Setting | Thresholds | Recall [95 % CI] | High-intensity recall | Recall, no alert open at start | "
+            "High-intensity, no alert open | Faults with an alert already open | Median delay | False alarms "
+            "(alerts) | Raw alarms | Normal h | False alarms / server-day [95 % CI] | Lock criteria |"), _sep(13)]
     for c in cells:
         thr = ", ".join(f"{name[-2:]} {v:.6f}" for name, v in
                         sorted((names.get(s, s[:8]), v) for s, v in c["thresholds"].items()))
         out.append(f"| {c['key']} | {thr} | {_pct(c['recall'])} | {_pct(c['high_recall'])} | "
+                   f"{_pct(c['recall_alert_not_open'])} | {_pct(c['high_recall_alert_not_open'])} | {_open(c)} | "
                    f"{_delay(c['median_delay_s'])} | {c['alerts']} | {c['alarms']} | {c['normal_hours']:.2f} | "
                    f"{_rate(c['false_alarms_per_server_day'])} | {_criteria(c['criteria'])} |")
     return out
@@ -137,30 +156,35 @@ def _detail(key, res, names) -> list[str]:
     for sid, f in sorted(res["false_alarms"]["servers"].items()):
         out.append(f"| {names.get(sid, sid[:8])} | {f['alerts']} | {f['alarms']} | {f['normal_hours']:.2f} | "
                    f"{_rate(f['per_day'])} | {', '.join(f['raised_at']) or '–'} |")
-    out += ["", "| Event | VM | Kind | Type | Intensity | Status | Detected | Delay | Alarms |",
-            "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| Event | VM | Kind | Type | Intensity | Status | Detected | Alert open at start | Delay | Alarms |",
+            _sep(10)]
     for e in res["events"]:
         det = "–" if e["detected"] is None else ("yes" if e["detected"] else "no")
+        opened = "–" if e["alert_open_at_start"] is None else ("yes" if e["alert_open_at_start"] else "no")
         out.append(f"| {e['id']} | {e['server_name']} | {e['kind']} | {e['fault_type'] or '–'} | "
-                   f"{e['intensity'] or '–'} | {e['status']} | {det} | {_delay(e['delay_s'])} | {e['alarms']} |")
+                   f"{e['intensity'] or '–'} | {e['status']} | {det} | {opened} | {_delay(e['delay_s'])} | "
+                   f"{e['alarms']} |")
     return out + [""]
 
 
 def _results_row(label: str, c: dict) -> str:
-    return (f"| {label} | {_pct(c['recall'])} | {_pct(c['high_recall'])} | {_delay(c['median_delay_s'])} | "
+    return (f"| {label} | {_pct(c['recall'])} | {_pct(c['high_recall'])} | {_pct(c['recall_alert_not_open'])} | "
+            f"{_pct(c['high_recall_alert_not_open'])} | {_open(c)} | {_delay(c['median_delay_s'])} | "
             f"{c['alerts']} | {c['alarms']} | {c['normal_hours']:.2f} | {_rate(c['false_alarms_per_server_day'])} | "
             f"{_criteria(c['criteria'])} |")
 
 
-RESULTS_HEADER = ("Recall [95 % CI] | High-intensity recall | Median delay | False alarms (alerts) | Raw alarms | "
+RESULTS_HEADER = ("Recall [95 % CI] | High-intensity recall | Recall, no alert open at start | High-intensity, no "
+                  "alert open | Faults with an alert already open | Median delay | False alarms (alerts) | Raw alarms | "
                   "Normal h | False alarms / server-day [95 % CI] | Lock criteria |")
+RESULTS_COLUMNS = 11
 
 
 def _baselines(b: dict, names: dict, zscore_locked: dict | None = None) -> list[str]:
     out = ["## Baselines: same checks, same scoring code", "",
            ("Every detector is scored on the LSTM's own live checks with the same events, normal time and "
             "simulated alerts (assumptions below). Comparison on the main view:"), "",
-           "| Detector | Role | Setting | " + RESULTS_HEADER, "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| Detector | Role | Setting | " + RESULTS_HEADER, _sep(RESULTS_COLUMNS + 3)]
     for c in b["comparison"]:
         out.append(_results_row(f"{c['detector']} | {c['role']} | {c['key']}", c))
 
@@ -171,10 +195,10 @@ def _baselines(b: dict, names: dict, zscore_locked: dict | None = None) -> list[
         cross = {True: "yes", False: "no"}.get(rule.get("cross_check"), "–")
         out.append(f"| {rule['name']} | {rule['metricField']} | {rule['operator']} | {rule['threshold']:g} | "
                    f"{rule['durationSeconds']} s | {cross} |")
-    out += ["", "Each rule alone (main view):", "", "| Rule | " + RESULTS_HEADER, "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "Each rule alone (main view):", "", "| Rule | " + RESULTS_HEADER, _sep(RESULTS_COLUMNS + 1)]
     out += [_results_row(c["key"], c) for c in sr["main"]["per_rule"]]
     out += ["", "Secondary view (every reading):", "", "| Detector | " + RESULTS_HEADER,
-            "|---|---|---|---|---|---|---|---|---|", _results_row("Static rules", sr["secondary"]["cell"]), ""]
+            _sep(RESULTS_COLUMNS + 1), _results_row("Static rules", sr["secondary"]["cell"]), ""]
     out += _detail("static rules (any approved rule)", sr["main"]["details"], names)
 
     z = b["zscore"]
@@ -204,7 +228,8 @@ def _baselines(b: dict, names: dict, zscore_locked: dict | None = None) -> list[
 def render_markdown(r: dict) -> str:
     names = r["server_names"]
     inp = r["inputs"]
-    out = [f"# Stage 2 LSTM evaluation: {r['split']} split" + (" (final)" if r["final"] else ""), "",
+    out = [f"# Stage 2 LSTM evaluation: {r['split']} split" + (" (final)" if r["final"] else "")
+           + (f", report revision {r['revision']}" if r.get("revision") else ""), "",
            "Generated by `eval/evaluate.py` from `report.json` in this folder; every number below is in it.", "",
            "## Inputs", "", "| Input | File | sha256 |", "|---|---|---|",
            f"| Metric snapshot | {inp['snapshot']['file']} | `{inp['snapshot']['sha256']}` |",

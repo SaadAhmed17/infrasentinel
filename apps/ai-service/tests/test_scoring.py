@@ -219,6 +219,34 @@ class TestEvaluateSetting(unittest.TestCase):
         self.assertEqual(fa["servers"][SID]["raised_at"], [at(0, 40).isoformat()])
         self.assertAlmostEqual(fa["normal_hours"], 35 / 60)
 
+    def test_alert_already_open_at_the_fault_start(self):
+        """An alarm in the 5 min before a fault keeps the simulated alert open when it starts:
+        recall is also counted without such faults. 300 s before counts, 310 s does not; an
+        alarm exactly at the start is a detection, not 'before'."""
+        r = self.run_k(1)
+        ev = {e["id"]: e for e in r["events"]}
+        self.assertEqual((ev["F1"]["alert_open_at_start"], ev["F2"]["alert_open_at_start"]), (False, False))
+        self.assertIsNone(ev["F3"]["alert_open_at_start"])  # unscorable
+        self.assertEqual(r["recall_alert_not_open"]["value"], r["recall"]["value"])
+        self.assertEqual(r["alert_open_at_start"], {"faults": 0, "detected": 0})
+
+        self.scores.loc[self.scores["timestamp"] == at(0, 55), "error"] = 1.0  # 300 s before F1
+        self.scores.loc[self.scores["timestamp"] == at(1, 59, 50), "error"] = 1.0  # 10 s before F2
+        r = self.run_k(1)
+        ev = {e["id"]: e for e in r["events"]}
+        self.assertEqual((ev["F1"]["alert_open_at_start"], ev["F1"]["detected"]), (True, True))
+        self.assertEqual((ev["F2"]["alert_open_at_start"], ev["F2"]["detected"]), (True, False))
+        self.assertEqual((r["recall"]["value"], r["recall_alert_not_open"]["value"]), (0.5, 0.0))
+        self.assertEqual((r["high_recall_alert_not_open"]["value"], r["high_recall_alert_not_open"]["n"]), (0.0, 1))
+        self.assertEqual(r["alert_open_at_start"], {"faults": 2, "detected": 1})
+
+        self.setUp()
+        self.scores.loc[self.scores["timestamp"] == at(0, 54, 50), "error"] = 1.0  # 310 s before F1
+        self.scores.loc[self.scores["timestamp"] == at(2), "error"] = 1.0  # exactly at F2's start
+        ev = {e["id"]: e for e in self.run_k(1)["events"]}
+        self.assertEqual(ev["F1"]["alert_open_at_start"], False)
+        self.assertEqual((ev["F2"]["alert_open_at_start"], ev["F2"]["detected"]), (False, True))
+
     def test_window_end_is_inclusive_and_bounded(self):
         # a high reading exactly at end + 200 s still detects F2; one at + 210 s would not
         self.scores.loc[self.scores["timestamp"] == at(2, 5, 200), "error"] = 1.0

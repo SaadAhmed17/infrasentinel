@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from datetime import timedelta
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -219,14 +220,41 @@ class TestRun(RunTest):
         self.assertTrue(any(x.startswith("Check timing") and "25 s" in x for x in r["limitations"]))
         self.assertTrue(any(x.startswith("Live alerts never resolve") and "K13" in x for x in r["limitations"]))
         self.assertFalse(any("Sub-second" in a for a in r["assumptions"]))
+        self.assertIsNone(r["revision"])
+        # the "alert already open at the fault start" check: every cell, both ways
+        self.assertTrue(any(a.startswith("Alert already open at the fault start (added after the first dev run")
+                            and "not a lock criterion" in a for a in r["assumptions"]))
+        for c in r["main"]["cells"] + r["baselines"]["comparison"]:
+            self.assertLessEqual(c["recall_alert_not_open"]["value"], c["recall"]["value"])
+            self.assertEqual(set(c["alert_open_at_start"]), {"faults", "detected"})
+        for e in live["events"]:
+            self.assertEqual(e["alert_open_at_start"] is None, e["status"] != "complete")
         # normal time is scorable time only, never more than the labelled 3.5 h + benign per server
         for c in r["main"]["cells"]:
             self.assertLessEqual(c["normal_hours"], 2 * (3.5 + (4 * 60 + 200) / 3600) + 1e-9)
         with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
             md = f.read()
         for heading in ("## Main result: live rule-engine checks every 30 s", "## Secondary result",
-                        "## Coverage (M3 rule 7)", "## Assumptions", "## Known limitations", "Heartbeat gap"):
+                        "## Coverage (M3 rule 7)", "## Assumptions", "## Known limitations", "Heartbeat gap",
+                        "Recall, no alert open at start", "| Alert open at start |"):
             self.assertIn(heading, md)
+        # every table row has as many cells as its header
+        rows = [line for line in md.splitlines() if line.startswith("|")]
+        for head, sep in pairwise(rows):
+            if set(sep) <= set("|-"):
+                self.assertEqual(head.count("|"), sep.count("|"), head)
+
+    def test_a_revision_is_written_next_to_the_old_report(self):
+        out, _ = self.run_eval()
+        out2, status = self.run_eval(revision="r2")
+        self.assertEqual((out2, status), (out + "-r2", "written"))
+        self.assertEqual(self.report(out2)["revision"], "r2")
+        self.assertTrue(os.path.exists(os.path.join(out, "report.json")))
+        with open(os.path.join(out2, "report.md"), encoding="utf-8") as f:
+            self.assertIn("report revision r2", f.readline())
+        for bad in ("R2", "../x", "", "r 2"):
+            with self.subTest(bad), self.assertRaisesRegex(E.EvaluationError, "revision"):
+                self.run_eval(revision=bad)
 
     def test_rerun_gives_the_same_report(self):
         out, _ = self.run_eval()

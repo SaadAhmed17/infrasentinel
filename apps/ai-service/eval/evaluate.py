@@ -56,6 +56,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -473,6 +474,9 @@ def _summary(p, m, k, res: dict, key: str | None = None) -> dict:
     fa = res["false_alarms"]
     return {"percentile": p, "margin": m, "k": k, "key": key or setting_key(p, m, k), "thresholds": res["thresholds"],
             "recall": res["recall"], "high_recall": res["recall_by_intensity"].get("high"),
+            "recall_alert_not_open": res["recall_alert_not_open"],
+            "high_recall_alert_not_open": res["high_recall_alert_not_open"],
+            "alert_open_at_start": res["alert_open_at_start"],
             "median_delay_s": res["median_delay_s"], "alerts": fa["alerts"], "alarms": fa["alarms"],
             "normal_hours": fa["normal_hours"], "false_alarms_per_server_day": fa["per_server_day"],
             "benign": res["benign"], "counts": res["counts"], "criteria": S.check_criteria(res)}
@@ -519,7 +523,8 @@ def _comparison_rows(name: str, section: dict, setting, role: str) -> list[dict]
 
 def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, models: dict,
                  labels: list[dict], unlabelled: list[dict], input_info: dict, final: bool, setting=None,
-                 rules: list[dict] | None = None, zscore_settings: dict | None = None) -> dict:
+                 rules: list[dict] | None = None, zscore_settings: dict | None = None,
+                 revision: str | None = None) -> dict:
     """setting / zscore_settings: the LSTM's and each z-score variant's own setting, locked
     on dev (final test run). Without them every detector is scored on the whole grid."""
     end = pd.Timestamp(snap_meta["end_inclusive"])
@@ -577,7 +582,7 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
                                                                          "reference (same as LSTM live)")]
                   + [{"detector": "Static rules", "role": "approved rules", **rules_summary}])
     return {
-        "schema": 1, "split": split, "final": final,
+        "schema": 1, "split": split, "final": final, "revision": revision,
         "inputs": {"snapshot": {"file": os.path.basename(snap_path), "sha256": snap_meta["csv_sha256"],
                                 "start_exclusive": snap_meta["start_exclusive"],
                                 "end_inclusive": snap_meta["end_inclusive"], "rows": snap_meta["rows"]},
@@ -630,9 +635,13 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
 def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZEN_MODELS_DIR,
                    labels_dir: str = C.LABELS_DIR, results_dir: str = RESULTS_DIR,
                    final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE,
-                   zscore_settings: dict | None = None) -> tuple[str, str]:
-    """Write <results>/<split>-<snapshot>/report.json + report.md. Returns (dir, status):
-    status "written", or "reproduced" when an identical report was already there."""
+                   zscore_settings: dict | None = None, revision: str | None = None) -> tuple[str, str]:
+    """Write <results>/<split>-<snapshot>[-final][-<revision>]/report.json + report.md.
+    Returns (dir, status): status "written", or "reproduced" when an identical report was
+    already there. revision: a new report version next to an older one that must be kept
+    (e.g. "r2" after the report gained a column); short lowercase letters, digits and '-'."""
+    if revision is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,19}", revision):
+        raise EvaluationError(f"revision {revision!r}: use lowercase letters, digits and '-', e.g. r2")
     if split == "test" and not final:
         raise EvaluationError("--split test needs --final: the test set is evaluated once, with the locked setting")
     if final and split != "test":
@@ -665,11 +674,12 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZE
     labels, unlabelled, info = _read_labels(labels_dir, split)
     info["static_rules"] = rules_info
     report = build_report(split, snapshot_path, df, snap_meta, models, labels, unlabelled, info, final, setting,
-                          rules=rules, zscore_settings=zscore_settings)
+                          rules=rules, zscore_settings=zscore_settings, revision=revision)
 
     text = json.dumps(report, sort_keys=True, indent=1, allow_nan=False) + "\n"
     stem = os.path.splitext(os.path.basename(snapshot_path))[0]
-    out = os.path.join(results_dir, f"{split}-{stem}" + ("-final" if final else ""))
+    out = os.path.join(results_dir, f"{split}-{stem}" + ("-final" if final else "")
+                       + (f"-{revision}" if revision else ""))
     path = os.path.join(out, "report.json")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -720,6 +730,7 @@ def main(argv=None) -> int:
     p.add_argument("--zscore-setting", action="append", default=[],
                    help="VARIANT=P,M,K, e.g. floor=99,1.5,2; with --final, once per variant: "
                         + ", ".join(Z_COLUMNS) + " (each variant's own setting locked on dev)")
+    p.add_argument("--revision", help="write a new report version next to the old one, e.g. r2")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "snapshot":
@@ -735,7 +746,7 @@ def main(argv=None) -> int:
                 raise EvaluationError(f"--zscore-setting {item!r}: expected one of {', '.join(Z_COLUMNS)}, once each")
             zscore_settings[variant] = parse_setting(value)
         out, status = run_evaluation(args.split, args.snapshot, final=args.final, setting=setting,
-                                     zscore_settings=zscore_settings or None)
+                                     zscore_settings=zscore_settings or None, revision=args.revision)
         print(f"{status}: {out}")
         return 0
     except (EvaluationError, SnapshotError, B.RuleError) as e:
