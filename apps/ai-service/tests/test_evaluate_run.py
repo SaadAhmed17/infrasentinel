@@ -32,9 +32,24 @@ from test_lstm_pipeline import make_metrics
 
 import inference
 import lstm_config as C
+import preprocess as P
 
 T0 = pd.Timestamp("2026-12-01 00:00:00")
 SERVERS = {name: F.DEFAULT_SERVERS[name] for name in ("InfraServer01", "InfraServer02")}
+# Test rules (not the committed approved list): the synthetic faults set cpu 100 % and memory 99 %
+RULES = [
+    {"name": "High CPU", "metricField": "CPU_USAGE", "operator": "GREATER_THAN", "threshold": 80.0,
+     "durationSeconds": 100, "cross_check": True},
+    {"name": "High memory", "metricField": "MEM_USAGE", "operator": "GREATER_THAN", "threshold": 90.0,
+     "durationSeconds": 60, "cross_check": True},
+    {"name": "High load", "metricField": "LOAD_AVERAGE", "operator": "GREATER_THAN", "threshold": 4.0,
+     "durationSeconds": 60, "cross_check": False},
+]
+
+
+def write_rules(path: str, rules: list[dict]):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"approved_utc_date": "2026-12-01", "rules": rules}, f)
 
 
 def at(h=0, m=0) -> pd.Timestamp:
@@ -43,7 +58,9 @@ def at(h=0, m=0) -> pd.Timestamp:
 
 def make_frozen_model(artifacts_dir: str, sid: str, seed: int):
     """Model + scaler, then prepared/val_sequences.npy and a config whose threshold is the
-    P95 of their errors, computed as train.py does."""
+    P95 of their errors, computed as train.py does; and the prepared training windows,
+    scaler copy and meta.json the z-score baseline rebuilds its training rows from
+    (the scaler of write_model is fitted on exactly those 500 rows)."""
     write_model(artifacts_dir, sid, list(C.FEATURE_COLUMNS), seed=seed)
     inference._model_cache.clear()
     art = inference.load_server_artifacts(sid, artifacts_dir)
@@ -52,6 +69,13 @@ def make_frozen_model(artifacts_dir: str, sid: str, seed: int):
     sdir = os.path.join(artifacts_dir, sid)
     os.makedirs(os.path.join(sdir, "prepared"))
     np.save(os.path.join(sdir, "prepared", "val_sequences.npy"), val)
+    hist = make_metrics(500, seed=3)  # the rows write_model fitted the scaler on
+    train = P.create_sequences(inference.model_input(art, hist))
+    np.save(os.path.join(sdir, "prepared", "train_sequences.npy"), train)
+    shutil.copyfile(os.path.join(sdir, "scaler.pkl"), os.path.join(sdir, "prepared", "scaler.pkl"))
+    with open(os.path.join(sdir, "prepared", "meta.json"), "w") as f:
+        json.dump({"features": list(C.FEATURE_COLUMNS), "train_rows": len(hist), "segments_used": 1,
+                   "val_windows": len(val), "segments_with_validation": 1}, f)
     tensor = torch.tensor(val)
     with torch.no_grad():
         errors = ((art["model"](tensor) - tensor) ** 2).numpy().mean(axis=(1, 2))
@@ -104,7 +128,9 @@ class RunTest(unittest.TestCase):
         df = pd.concat([server_rows(SERVERS["InfraServer01"], 1, at(1)),
                         server_rows(SERVERS["InfraServer02"], 2, at(1, 30))], ignore_index=True)
         cls.snapshot = os.path.join(cls.base, "snapshots", "dev-20261201T080000.csv")
-        E.save_snapshot(df, cls.snapshot, T0 - timedelta(minutes=21), at(8))
+        E.save_snapshot(df, cls.snapshot, T0 - timedelta(minutes=21), at(8), metric_rules=RULES)
+        cls.rules_path = os.path.join(cls.base, "static_rules.json")
+        write_rules(cls.rules_path, RULES)
 
     @classmethod
     def tearDownClass(cls):
@@ -123,8 +149,13 @@ class RunTest(unittest.TestCase):
             f.writelines(json.dumps(r) + "\n" for r in rows)
 
     def run_eval(self, split="dev", **kw):
+        kw.setdefault("rules_path", self.rules_path)
         return E.run_evaluation(split, self.snapshot, artifacts_dir=self.artifacts, labels_dir=self.labels_dir,
                                 results_dir=self.results, **kw)
+
+    def report(self, out):
+        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+            return json.load(f)
 
 
 class TestValidationErrors(RunTest):
@@ -250,6 +281,14 @@ class TestFinalLock(RunTest):
             r = json.load(f)
         self.assertEqual(([c["key"] for c in r["main"]["cells"]], r["grid"]), (["P95 x1 k=2"], {"locked": [95, 1.0, 2]}))
         self.assertTrue(r["final"])
+        # the baselines get no grid on the test split: the z-score is evaluated at the locked setting
+        self.assertEqual([(c["detector"], c["role"], c["key"]) for c in r["baselines"]["comparison"]], [
+            ("LSTM", "locked setting", "P95 x1 k=2"),
+            ("z-score (std floor only)", "locked setting", "P95 x1 k=2"),
+            ("z-score (minimum std)", "locked setting", "P95 x1 k=2"),
+            ("Static rules", "approved rules", "static rules")])
+        for v in r["baselines"]["zscore"]["variants"].values():
+            self.assertEqual([c["key"] for c in v["main"]["cells"]], ["P95 x1 k=2"])
         self.assertTrue(os.path.isfile(os.path.join(self.results, "test.final.lock")))
         with self.assertRaisesRegex(E.EvaluationError, "already been run"):
             self.run_eval("test", final=True, setting=(95, 1.0, 2))
@@ -267,13 +306,160 @@ class TestMakeSnapshot(RunTest):
             return server_rows(SERVERS["InfraServer01"], 1, at(1))
 
         out_dir = os.path.join(self.tmp, "snaps")
-        path, meta = E.make_snapshot("dev", at(8).to_pydatetime(), self.artifacts, out_dir, fetch=fetch)
+        # the database returns the rule fields only, in its own order
+        db_rules = [{k: r[k] for k in reversed(E.B.RULE_KEYS)} for r in reversed(RULES)]
+        path, meta = E.make_snapshot("dev", at(8).to_pydatetime(), self.artifacts, out_dir, fetch=fetch,
+                                     fetch_rules=lambda sids: db_rules, rules_path=self.rules_path)
         self.assertEqual(os.path.basename(path), "dev-20261201T080000.csv")
         self.assertEqual(calls, [(sorted(SERVERS.values()), (T0 - timedelta(minutes=20)).to_pydatetime(),
                                   at(8).to_pydatetime())])
         self.assertEqual(meta["csv_sha256"], E.sha256_file(path))
+        self.assertEqual([r["name"] for r in meta["metric_rules"]], ["High CPU", "High load", "High memory"])
+        with open(path + ".json", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["metric_rules"], meta["metric_rules"])
         with self.assertRaises(E.SnapshotError):
-            E.make_snapshot("dev", at(8).to_pydatetime(), self.artifacts, out_dir, fetch=fetch)
+            E.make_snapshot("dev", at(8).to_pydatetime(), self.artifacts, out_dir, fetch=fetch,
+                            fetch_rules=lambda sids: db_rules, rules_path=self.rules_path)
+
+    def test_refuses_before_reading_metrics_when_the_live_rules_differ(self):
+        calls = []
+        out_dir = os.path.join(self.tmp, "snaps")
+        cases = {
+            "not approved": RULES + [{"name": "Test CPU", "metricField": "CPU_USAGE", "operator": "GREATER_THAN",
+                                      "threshold": 1.0, "durationSeconds": 60}],
+            "approved but not active": RULES[:2],
+            "changed": [RULES[0], RULES[1], {**RULES[2], "threshold": 1.0}],
+        }
+        for reason, found in cases.items():
+            with self.subTest(reason), self.assertRaisesRegex(E.SnapshotError, reason):
+                E.make_snapshot("dev", at(8).to_pydatetime(), self.artifacts, out_dir,
+                                fetch=lambda *a: calls.append(a), fetch_rules=lambda sids, f=found: f,
+                                rules_path=self.rules_path)
+        self.assertEqual(calls, [])
+        self.assertFalse(os.path.exists(out_dir))
+
+
+class TestStaticRuleGuards(RunTest):
+    def _snapshot_with(self, rules, name):
+        df, meta = E.load_snapshot(self.snapshot)
+        path = os.path.join(self.tmp, name)
+        E.save_snapshot(df, path, pd.Timestamp(meta["start_exclusive"]), pd.Timestamp(meta["end_inclusive"]),
+                        metric_rules=rules)
+        return path
+
+    def test_refuses_a_snapshot_without_recorded_rules(self):
+        df, meta = E.load_snapshot(self.snapshot)
+        path = os.path.join(self.tmp, "dev-norules.csv")
+        E.save_snapshot(df, path, pd.Timestamp(meta["start_exclusive"]), pd.Timestamp(meta["end_inclusive"]))
+        with self.assertRaisesRegex(E.EvaluationError, "records no METRIC_THRESHOLD rules"):
+            E.run_evaluation("dev", path, artifacts_dir=self.artifacts, labels_dir=self.labels_dir,
+                             results_dir=self.results, rules_path=self.rules_path)
+
+    def test_refuses_a_snapshot_whose_rules_differ_from_the_approved_list(self):
+        path = self._snapshot_with([{**RULES[0], "durationSeconds": 60}, *RULES[1:]], "dev-other.csv")
+        with self.assertRaisesRegex(E.EvaluationError, "rules differ"):
+            E.run_evaluation("dev", path, artifacts_dir=self.artifacts, labels_dir=self.labels_dir,
+                             results_dir=self.results, rules_path=self.rules_path)
+        self.assertFalse(os.path.exists(self.results))
+
+    def test_refuses_a_broken_rules_file(self):
+        bad = os.path.join(self.tmp, "bad_rules.json")
+        write_rules(bad, [{**RULES[0], "operator": "EQUALS"}])
+        with self.assertRaises(E.B.RuleError):
+            self.run_eval(rules_path=bad)
+
+    def test_the_committed_rules_are_the_owner_approved_list(self):
+        rules, info = E.load_static_rules()
+        self.assertEqual(info["file"], "static_rules.json")
+        self.assertEqual([(r["name"], r["metricField"], r["operator"], r["threshold"], r["durationSeconds"],
+                           r["cross_check"]) for r in rules], [
+            ("High CPU alert", "CPU_USAGE", "GREATER_THAN", 80.0, 100, True),
+            ("High Disk Usage", "DISK_USAGE", "GREATER_THAN", 85.0, 60, True),
+            ("High Load Alert", "LOAD_AVERAGE", "GREATER_THAN", 4.0, 60, False),
+            ("High Memory Alert", "MEM_USAGE", "GREATER_THAN", 90.0, 60, True),
+            ("High process count", "PROCESS_COUNT", "GREATER_THAN", 360.0, 60, True)])
+
+
+class TestBaselines(RunTest):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tmp_cls = tempfile.mkdtemp(dir=cls.base)
+        labels_dir = os.path.join(cls.tmp_cls, "labels")
+        os.makedirs(labels_dir)
+        with open(os.path.join(labels_dir, "dev.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r) + "\n" for r in labels())
+        inference._model_cache.clear()
+        out, _ = E.run_evaluation("dev", cls.snapshot, artifacts_dir=cls.artifacts, labels_dir=labels_dir,
+                                  results_dir=os.path.join(cls.tmp_cls, "results"), rules_path=cls.rules_path)
+        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+            cls.r = json.load(f)
+        with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
+            cls.md = f.read()
+
+    def events(self, res):
+        return {e["id"]: e for e in res["events"]}
+
+    def test_comparison_lists_every_detector(self):
+        rows = self.r["baselines"]["comparison"]
+        self.assertEqual(rows[0]["detector"], "LSTM")
+        self.assertEqual(rows[0]["key"], "P95 x1 k=1")
+        detectors = [c["detector"] for c in rows]
+        self.assertEqual(sorted(set(detectors)), ["LSTM", "Static rules", "z-score (minimum std)",
+                                                  "z-score (std floor only)"])
+        self.assertEqual(detectors[-1], "Static rules")
+        lstm_live = next(c for c in self.r["main"]["cells"] if c["key"] == "P95 x1 k=1")
+        self.assertEqual({k: v for k, v in rows[0].items() if k not in ("detector", "role")}, lstm_live)
+
+    def test_every_detector_has_the_same_events_and_normal_time(self):
+        lstm = self.r["main"]["details"]["P95 x1 k=1"]
+        sr = self.r["baselines"]["static_rules"]["main"]["details"]
+        z = self.r["baselines"]["zscore"]["variants"]["floor"]["main"]["details"]["P95 x1 k=1"]
+        for other in (sr, z):
+            self.assertEqual([(e["id"], e["status"]) for e in other["events"]],
+                             [(e["id"], e["status"]) for e in lstm["events"]])
+            self.assertEqual(other["false_alarms"]["normal_hours"], lstm["false_alarms"]["normal_hours"])
+
+    def test_static_rules_known_answers(self):
+        sr = self.r["baselines"]["static_rules"]
+        ev = self.events(sr["main"]["details"])
+        for name in SERVERS:
+            # memory 99 % breaches "> 90 % for 60 s" first: the check 60 s after the fault start
+            self.assertTrue(ev[f"{name}-cpu"]["detected"])
+            self.assertEqual(ev[f"{name}-cpu"]["delay_s"], 60.0)
+            self.assertFalse(ev[f"{name}-mem"]["detected"])  # no load was injected for it
+        self.assertEqual(sr["main"]["cell"]["alerts"], 0)
+        per_rule = {c["key"]: c for c in sr["main"]["per_rule"]}
+        self.assertEqual(per_rule["High CPU"]["median_delay_s"], 120.0)  # 100 s, then the next 30 s check
+        self.assertEqual(per_rule["High memory"]["median_delay_s"], 60.0)
+        self.assertEqual(per_rule["High load"]["recall"]["value"], 0.0)
+        self.assertEqual(sr["secondary"]["cell"]["key"], "static rules")
+
+    def test_zscore_known_answers(self):
+        z = self.r["baselines"]["zscore"]
+        for v in ("floor", "min_std"):
+            main = z["variants"][v]["main"]
+            self.assertEqual(len(main["cells"]), 24)
+            self.assertEqual(len(z["variants"][v]["secondary"]["cells"]), 24)
+            ev = self.events(main["details"]["P95 x1 k=1"])
+            for name in SERVERS:
+                self.assertTrue(ev[f"{name}-cpu"]["detected"])
+        for s in z["servers"].values():
+            self.assertEqual(s["train_rows"], 500)
+            self.assertEqual(s["std"]["diskUsage"], 0.0)  # constant 52 % in the synthetic training rows
+            self.assertEqual(s["min_std_used_for"], ["diskUsage"])
+
+    def test_inputs_and_report_text(self):
+        inp = self.r["inputs"]
+        self.assertEqual(inp["static_rules"]["sha256"], E.sha256_file(self.rules_path))
+        for sid in SERVERS.values():
+            self.assertIn("prepared/train_sequences.npy", self.r["models"][sid]["files"])
+        self.assertTrue(any("single reading" in x for x in self.r["limitations"]))
+        self.assertTrue(any("left out of the real-alert cross-check: High load" in x for x in self.r["limitations"]))
+        self.assertTrue(any(a.startswith("Baselines (M4)") for a in self.r["assumptions"]))
+        for text in ("## Baselines: same checks, same scoring code", "### Static rules", "### z-score",
+                     "#### z-score (std floor only)", "#### z-score (minimum std)", "| Approved static rules |"):
+            self.assertIn(text, self.md)
 
 
 if __name__ == "__main__":

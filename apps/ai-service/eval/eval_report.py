@@ -30,11 +30,36 @@ ASSUMPTIONS = [
     ("Candidate setting (decision 2): highest event recall with at most 1 false alarm per server-day; "
     "ties go to fewer false alarms, then shorter median delay, then smaller k, percentile and margin. "
     "It is only a candidate: the final value needs owner approval."),
+    ("Baselines (M4) are scored on exactly the LSTM's checks (and, in the secondary view, its readings) "
+    "and go through the same scoring code, so all detectors share events, normal time and simulated "
+    "alerts. The z-score is the largest |z| over the features of the newest reading of the LSTM's "
+    "window; mean and std come from the model's own training rows (rebuilt from "
+    "prepared/train_sequences.npy and checked against prepared/meta.json), and its thresholds are "
+    "percentiles of the same validation windows' scores x margin, over the same grid. Two std variants "
+    "were fixed before any result was seen: a floor that only prevents dividing by zero, and a minimum "
+    "std per feature in its own units. On the final test run the z-score is evaluated at the LSTM's "
+    "locked setting."),
+    ("Static-rule baseline: the owner-approved METRIC_THRESHOLD rules (eval/static_rules.json, checked "
+    "against the database when the snapshot is taken), each evaluated as the live engine does (every "
+    "reading in the last durationSeconds breaches; a null or no reading skips). The rule set is one "
+    "detector per server that alarms when any rule fires (k = 1; durationSeconds already asks for a "
+    "lasting breach). Live, each rule raises its own alert, so live alert counts can be higher."),
 ]
 
 
-def limitations(validation_windows: dict) -> list[str]:
+def limitations(validation_windows: dict, rules: list[dict] | None = None) -> list[str]:
     counts = ", ".join(f"{name} {n}" for name, n in sorted(validation_windows.items()))
+    no_cross = [r["name"] for r in rules or [] if r.get("cross_check") is False]
+    rule_notes = [
+        ("Static rules, known live-engine weakness (copied on purpose, to fix after the evaluation): a "
+        "rule 'for 60 s' fires when every reading in the last durationSeconds breaches, even when that "
+        "window holds a single reading (for example right after a data gap). The live engine asks for no "
+        "minimum number of readings; a fix would require one."),
+        ("Static rules are the approved list as of the snapshot. The Rule table keeps no edit history, so "
+        "earlier edits cannot be seen in the data."
+        + (f" Changed during the dev period, so left out of the real-alert cross-check: {', '.join(no_cross)}."
+           if no_cross else "")),
+    ] if rules else []
     return [
         ("Heartbeat gap (accepted): live checks a server only while it is ONLINE (a heartbeat within "
         "120 s). The simulation treats a server as online whenever its data is fresh (60 s), so it "
@@ -47,6 +72,7 @@ def limitations(validation_windows: dict) -> list[str]:
         "Events of one session share conditions, so the true uncertainty is somewhat larger."),
         ("VM clocks are not NTP-synced. Each label measures the API-VM clock offset at its start and "
         "end, so labels are in API time, the same clock that stamps Metric rows."),
+        *rule_notes,
     ]
 
 
@@ -108,6 +134,58 @@ def _detail(key, res, names) -> list[str]:
     return out + [""]
 
 
+def _results_row(label: str, c: dict) -> str:
+    return (f"| {label} | {_pct(c['recall'])} | {_pct(c['high_recall'])} | {_delay(c['median_delay_s'])} | "
+            f"{c['alerts']} | {c['alarms']} | {c['normal_hours']:.2f} | {_rate(c['false_alarms_per_server_day'])} | "
+            f"{_criteria(c['criteria'])} |")
+
+
+RESULTS_HEADER = ("Recall [95 % CI] | High-intensity recall | Median delay | False alarms (alerts) | Raw alarms | "
+                  "Normal h | False alarms / server-day [95 % CI] | Lock criteria |")
+
+
+def _baselines(b: dict, names: dict) -> list[str]:
+    out = ["## Baselines: same checks, same scoring code", "",
+           ("Every detector is scored on the LSTM's own live checks with the same events, normal time and "
+            "simulated alerts (assumptions below). Comparison on the main view:"), "",
+           "| Detector | Role | Setting | " + RESULTS_HEADER, "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for c in b["comparison"]:
+        out.append(_results_row(f"{c['detector']} | {c['role']} | {c['key']}", c))
+
+    sr = b["static_rules"]
+    out += ["", "### Static rules", "", "| Rule | Metric | Operator | Threshold | For | Real-alert cross-check |",
+            "|---|---|---|---|---|---|"]
+    for rule in sr["rules"]:
+        cross = {True: "yes", False: "no"}.get(rule.get("cross_check"), "–")
+        out.append(f"| {rule['name']} | {rule['metricField']} | {rule['operator']} | {rule['threshold']:g} | "
+                   f"{rule['durationSeconds']} s | {cross} |")
+    out += ["", "Each rule alone (main view):", "", "| Rule | " + RESULTS_HEADER, "|---|---|---|---|---|---|---|---|---|"]
+    out += [_results_row(c["key"], c) for c in sr["main"]["per_rule"]]
+    out += ["", "Secondary view (every reading):", "", "| Detector | " + RESULTS_HEADER,
+            "|---|---|---|---|---|---|---|---|---|", _results_row("Static rules", sr["secondary"]["cell"]), ""]
+    out += _detail("static rules (any approved rule)", sr["main"]["details"], names)
+
+    z = b["zscore"]
+    feats = list(next(iter(z["servers"].values()))["std"]) if z["servers"] else []
+    out += ["### z-score", "", f"Score: {z['score']}.", "",
+            ("Training std per feature, in the feature's own units (log1p units for byte rates), and the "
+             "minimum std of the second variant:"), "",
+            "| Server | " + " | ".join(feats) + " | Minimum std used for |", "|---" * (len(feats) + 2) + "|",
+            "| (minimum std) | " + " | ".join(f"{z['min_std'][f]:g}" for f in feats) + " | |"]
+    for sid, s in sorted(z["servers"].items(), key=lambda kv: names.get(kv[0], kv[0])):
+        out.append(f"| {names.get(sid, sid[:8])} | " + " | ".join(f"{s['std'][f]:.4g}" for f in feats)
+                   + f" | {', '.join(s['min_std_used_for']) or 'none'} |")
+    for v in z["variants"].values():
+        main = v["main"]
+        out += ["", f"#### {v['name']}", "",
+                f"Candidate: **{main['candidate']}**" if main["candidate"] else "Candidate: none.", ""]
+        out += _grid(main["cells"], names) + [""]
+        for key, res in main["details"].items():
+            out += _detail(f"{v['name']}, {key}", res, names)
+        out += [f"Secondary view (every reading), {v['name']}:", ""] + _grid(v["secondary"]["cells"], names) + [""]
+    return out
+
+
 def render_markdown(r: dict) -> str:
     names = r["server_names"]
     inp = r["inputs"]
@@ -118,6 +196,8 @@ def render_markdown(r: dict) -> str:
            f"| Labels | {inp['labels']['file']} | `{inp['labels']['sha256']}` |"]
     if "unlabelled_load" in inp:
         out.append(f"| Unlabelled load | {inp['unlabelled_load']['file']} | `{inp['unlabelled_load']['sha256']}` |")
+    if "static_rules" in inp:
+        out.append(f"| Approved static rules | {inp['static_rules']['file']} | `{inp['static_rules']['sha256']}` |")
     out += ["", (f"Snapshot: {inp['snapshot']['rows']} rows, after {inp['snapshot']['start_exclusive']} up to "
             f"{inp['snapshot']['end_inclusive']} (UTC). Labels: {inp['labels']['rows']} rows."), "",
             "| Code | sha256 |", "|---|---|"]
@@ -144,6 +224,8 @@ def render_markdown(r: dict) -> str:
     for key, res in main["details"].items():
         out += _detail(key, res, names)
     out += [f"## Secondary result: {r['secondary']['view']}", ""] + _grid(r["secondary"]["cells"], names)
+    if "baselines" in r:
+        out += [""] + _baselines(r["baselines"], names)
     out += ["", "## Coverage (M3 rule 7)", "", "| Event | VM | Kind | Type | Intensity | Status | Reason |",
             "|---|---|---|---|---|---|---|"]
     for e in r["coverage"]:

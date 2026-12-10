@@ -29,6 +29,13 @@ M3a, this part:
    the known limitations. A rerun with the same inputs and code must give a
    byte-identical report; a different one is refused. `--split test` needs `--final`,
    which evaluates only the locked setting, once: a lock file refuses a second run.
+5. Baselines (M4). The z-score baseline (eval/baseline_zscore.py, two std variants) is
+   computed in the same replay, on the same windows, and the static rules
+   (eval/baseline_rules.py) are scored on the LSTM's own checks, so every detector
+   shares events, covered time and the scoring code. The rules come from
+   eval/static_rules.json (owner-approved): the snapshot step reads the active
+   METRIC_THRESHOLD rules (SELECT only) and refuses unless they equal that list, and
+   records them in the sidecar; the run refuses a snapshot whose rules differ.
 
 Usage (from apps/ai-service, venv active):
     python eval/evaluate.py snapshot --split dev --until 2026-12-10T07:00:00
@@ -56,6 +63,8 @@ AI_DIR = os.path.dirname(EVAL_DIR)
 sys.path.insert(0, AI_DIR)
 sys.path.insert(0, EVAL_DIR)
 
+import baseline_rules as B
+import baseline_zscore as Z
 import eval_report as R
 import inject_faults
 import scoring as S
@@ -100,6 +109,53 @@ def fetch_metrics(server_ids: list[str], start: datetime, end: datetime) -> pd.D
     return pd.DataFrame(rows, columns=SNAPSHOT_COLUMNS)
 
 
+def fetch_metric_rules(server_ids: list[str]) -> list[dict]:
+    """Read-only SELECT of the active METRIC_THRESHOLD rules the live engine applies to
+    these servers (rules belong to the servers' organization)."""
+    from data_pipeline import get_connection
+
+    conn = get_connection()
+    try:
+        conn.set_session(readonly=True)
+        with conn.cursor() as cur:
+            cur.execute('SELECT DISTINCT "organizationId" FROM "Server" WHERE id = ANY(%s)', (list(server_ids),))
+            orgs = [r[0] for r in cur.fetchall()]
+            if len(orgs) != 1:
+                raise SnapshotError(f"the evaluated servers belong to {len(orgs)} organizations, expected 1")
+            cur.execute('SELECT name, "metricField"::text, operator::text, threshold, "durationSeconds" FROM "Rule" '
+                        'WHERE "organizationId" = %s AND "ruleType" = %s AND "isActive" ORDER BY name',
+                        (orgs[0], "METRIC_THRESHOLD"))
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    return [dict(zip(B.RULE_KEYS, r)) for r in rows]
+
+
+STATIC_RULES_FILE = os.path.join(EVAL_DIR, "static_rules.json")
+
+
+def load_static_rules(path: str = STATIC_RULES_FILE) -> tuple[list[dict], dict]:
+    """The owner-approved rules (validated, sorted by name) and the file's record for the report."""
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    rules = sorted(B.validate_rules(doc["rules"]), key=lambda r: r["name"])
+    extra = {r["name"]: {k: v for k, v in r.items() if k not in B.RULE_KEYS} for r in doc["rules"]}
+    info = {"file": os.path.basename(path), "sha256": sha256_file(path), "rules": len(rules),
+            "approved_utc_date": doc.get("approved_utc_date")}
+    return [{**r, **extra[r["name"]]} for r in rules], info
+
+
+def rule_differences(found: list[dict], approved: list[dict]) -> list[str]:
+    """Differences between rules read from the database and the approved list (rule fields only)."""
+    def canon(rules):
+        return {r["name"]: r for r in B.validate_rules(rules)} if rules else {}
+    got, want = canon(found), canon(approved)
+    out = [f"not approved: {got[n]}" for n in sorted(set(got) - set(want))]
+    out += [f"approved but not active: {want[n]}" for n in sorted(set(want) - set(got))]
+    out += [f"changed: {got[n]} != approved {want[n]}" for n in sorted(set(got) & set(want)) if got[n] != want[n]]
+    return out
+
+
 def _normalise(df: pd.DataFrame) -> pd.DataFrame:
     df = df[SNAPSHOT_COLUMNS].copy()
     df["timestamp"] = inference._to_naive_utc(df["timestamp"])
@@ -108,8 +164,10 @@ def _normalise(df: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values(["serverId", "timestamp"], kind="stable").reset_index(drop=True)
 
 
-def save_snapshot(df: pd.DataFrame, path: str, start: datetime, end: datetime) -> dict:
-    """Write the CSV and its sidecar (path + '.json'). Refuses to overwrite."""
+def save_snapshot(df: pd.DataFrame, path: str, start: datetime, end: datetime,
+                  metric_rules: list[dict] | None = None) -> dict:
+    """Write the CSV and its sidecar (path + '.json'). Refuses to overwrite.
+    metric_rules: the active METRIC_THRESHOLD rules read with the rows, kept in the sidecar."""
     if os.path.exists(path) or os.path.exists(path + ".json"):
         raise SnapshotError(f"{path} already exists; snapshots are never overwritten")
     df = _normalise(df)
@@ -123,6 +181,8 @@ def save_snapshot(df: pd.DataFrame, path: str, start: datetime, end: datetime) -
             "start_exclusive": start.isoformat(), "end_inclusive": end.isoformat(),
             "columns": SNAPSHOT_COLUMNS, "rows": len(df), "servers": servers,
             "csv_sha256": sha256_file(path)}
+    if metric_rules is not None:
+        meta["metric_rules"] = sorted(B.validate_rules(metric_rules), key=lambda r: r["name"])
     with open(path + ".json", "w", encoding="utf-8", newline="\n") as f:
         json.dump(meta, f, indent=2)
         f.write("\n")
@@ -169,7 +229,8 @@ def scorable_ends(timestamps: pd.Series, valid: np.ndarray, window: int = C.WIND
     return np.array(ends, dtype=int)
 
 
-def replay_server(artifacts: dict, df: pd.DataFrame, score_after: datetime | None = None) -> pd.DataFrame:
+def replay_server(artifacts: dict, df: pd.DataFrame, score_after: datetime | None = None,
+                  scorers: dict | None = None) -> pd.DataFrame:
     """Reconstruction error for every reading live scoring would have scored.
 
     df: one server's rows, oldest first (snapshot columns). Rows at or before
@@ -178,8 +239,11 @@ def replay_server(artifacts: dict, df: pd.DataFrame, score_after: datetime | Non
     only repeat the score of the window before it).
     Returns columns timestamp, error, first_row, end_row (one row per scored reading;
     first_row and end_row are the window's first and last row positions in df sorted
-    by timestamp, as live_checks() needs them)."""
+    by timestamp, as live_checks() needs them).
+    scorers: optional {column: fn(scaled window)} for baseline scores of the same windows
+    (M4); each adds a column after `error`."""
     features, window = artifacts["features"], artifacts["config"]["window_size"]
+    scorers = scorers or {}
     df = _sorted(df)
     valid = df[features].notna().all(axis=1).to_numpy()
     pos = np.flatnonzero(valid)
@@ -190,10 +254,13 @@ def replay_server(artifacts: dict, df: pd.DataFrame, score_after: datetime | Non
         ends = ends[(stamps.iloc[ends] > pd.Timestamp(score_after)).to_numpy()]
     if not len(ends):
         return pd.DataFrame({"timestamp": pd.Series(dtype="datetime64[ns]"), "error": pd.Series(dtype=float),
+                             **{c: pd.Series(dtype=float) for c in scorers},
                              "first_row": pd.Series(dtype=int), "end_row": pd.Series(dtype=int)})
     values = inference.model_input(artifacts, rows)
-    errors = [inference.window_error(artifacts, values[j - window + 1:j + 1]) for j in ends]
-    return pd.DataFrame({"timestamp": stamps.iloc[ends].to_numpy(), "error": errors,
+    windows = [values[j - window + 1:j + 1] for j in ends]
+    return pd.DataFrame({"timestamp": stamps.iloc[ends].to_numpy(),
+                         "error": [inference.window_error(artifacts, w) for w in windows],
+                         **{c: [fn(w) for w in windows] for c, fn in scorers.items()},
                          "first_row": pos[ends - window + 1], "end_row": pos[ends]})
 
 
@@ -214,11 +281,13 @@ def live_checks(artifacts: dict, df: pd.DataFrame, replay: pd.DataFrame, start, 
     newest INFERENCE_FETCH_ROWS rows. Otherwise its score is the replay score of that
     window. A test checks this against score_server check by check.
     Sub-second effects (the order of rules inside one tick, insert latency) are ignored.
-    Returns columns timestamp (check time), error, valid_until (= the next check)."""
+    Returns columns timestamp (check time), error, any baseline score columns of the
+    replay, valid_until (= the next check)."""
     df = _sorted(df)
     times = inference._to_naive_utc(df["timestamp"]).to_numpy()
     valid_pos = np.flatnonzero(df[artifacts["features"]].notna().all(axis=1).to_numpy())
-    by_end = {int(e): (err, int(f)) for e, err, f in zip(replay["end_row"], replay["error"], replay["first_row"])}
+    cols = _score_columns(replay)
+    by_end = {int(e): (i, int(f)) for i, (e, f) in enumerate(zip(replay["end_row"], replay["first_row"]))}
     step = pd.Timedelta(seconds=every_s)
     ticks = pd.date_range(pd.Timestamp(start).ceil(step), pd.Timestamp(end), freq=step)
     newest = np.searchsorted(times, ticks.to_numpy(), side="right") - 1
@@ -231,22 +300,28 @@ def live_checks(artifacts: dict, df: pd.DataFrame, replay: pd.DataFrame, start, 
         if hit is None or hit[1] < n - (C.INFERENCE_FETCH_ROWS - 1):
             continue  # "insufficient_data"
         out.append((tick, hit[0]))
-    res = pd.DataFrame(out, columns=["timestamp", "error"])
-    res["timestamp"] = pd.to_datetime(res["timestamp"])
+    res = pd.DataFrame({"timestamp": pd.to_datetime([t for t, _ in out])})
+    picked = replay.iloc[[i for _, i in out]]
+    for c in cols:
+        res[c] = picked[c].to_numpy(dtype=float)
     res["valid_until"] = res["timestamp"] + step
     return res
+
+
+def _score_columns(replay: pd.DataFrame) -> list[str]:
+    return [c for c in replay.columns if c not in ("timestamp", "first_row", "end_row")]
 
 
 def reading_scores(df: pd.DataFrame, replay: pd.DataFrame) -> pd.DataFrame:
     """Per-reading view (secondary table): each reading's score counts until the next
     reading arrives, and for at most MAX_GAP_SECONDS.
-    Returns columns timestamp, error, valid_until."""
+    Returns columns timestamp, error, any baseline score columns, valid_until."""
     times = inference._to_naive_utc(_sorted(df)["timestamp"]).reset_index(drop=True)
     ends = replay["end_row"].to_numpy()
     nxt = pd.Series([times.iloc[e + 1] if e + 1 < len(times) else pd.NaT for e in ends], dtype="datetime64[ns]")
     cap = pd.to_datetime(replay["timestamp"]).reset_index(drop=True) + pd.Timedelta(seconds=C.MAX_GAP_SECONDS)
     return pd.DataFrame({"timestamp": pd.to_datetime(replay["timestamp"]).to_numpy(),
-                         "error": replay["error"].to_numpy(),
+                         **{c: replay[c].to_numpy() for c in _score_columns(replay)},
                          "valid_until": nxt.where(nxt < cap, cap).to_numpy()})
 
 
@@ -256,9 +331,13 @@ def reading_scores(df: pd.DataFrame, replay: pd.DataFrame) -> pd.DataFrame:
 RESULTS_DIR = os.path.join(EVAL_DIR, "results")
 SNAPSHOT_CONTEXT = timedelta(minutes=20)  # rows before T0 that only give the first windows context
 CODE_FILES = ("eval/evaluate.py", "eval/scoring.py", "eval/eval_report.py", "eval/inject_faults.py",
-              "inference.py", "lstm_config.py", "model.py")
-MODEL_FILES = ("config.json", "model.pt", "scaler.pkl", "prepared/val_sequences.npy")
+              "eval/baseline_zscore.py", "eval/baseline_rules.py", "inference.py", "lstm_config.py", "model.py")
+MODEL_FILES = ("config.json", "model.pt", "scaler.pkl", "prepared/val_sequences.npy",
+               "prepared/train_sequences.npy", "prepared/scaler.pkl", "prepared/meta.json")
 LIVE_SETTING = (C.THRESHOLD_PERCENTILE, C.THRESHOLD_MARGIN, 1)  # live today: P95 x 1.0, alert on one check
+Z_COLUMNS = {"floor": "z_floor", "min_std": "z_min_std"}  # z-score variant -> score column
+Z_NAMES = {"floor": "z-score (std floor only)", "min_std": "z-score (minimum std)"}
+RULES_KEY = "static rules"
 
 
 class EvaluationError(Exception):
@@ -299,13 +378,26 @@ def load_models(artifacts_dir: str, server_ids) -> dict:
                     "t0": pd.Timestamp(art["config"]["data"]["data_end"]),
                     "val_errors": validation_errors(art, sdir),
                     "files": {f: sha256_file(os.path.join(sdir, f)) for f in MODEL_FILES}}
+        try:
+            out[sid]["zscore"] = Z.load_zscore(art, sdir)
+        except Z.ZScoreError as e:
+            raise EvaluationError(f"z-score baseline: {e}") from e
     return out
 
 
 def make_snapshot(split: str, until: datetime, artifacts_dir: str = C.ARTIFACTS_DIR,
-                  out_dir: str = SNAPSHOT_DIR, fetch=fetch_metrics) -> tuple[str, dict]:
-    """Read the evaluation period once (read-only) into eval/snapshots/<split>-<until>.csv."""
+                  out_dir: str = SNAPSHOT_DIR, fetch=fetch_metrics, fetch_rules=fetch_metric_rules,
+                  rules_path: str = STATIC_RULES_FILE) -> tuple[str, dict]:
+    """Read the evaluation period once (read-only) into eval/snapshots/<split>-<until>.csv.
+    Refuses, before reading any metric, unless the active METRIC_THRESHOLD rules equal
+    the approved list; the rules read are kept in the sidecar."""
     sids = [d for d in sorted(os.listdir(artifacts_dir)) if os.path.isfile(os.path.join(artifacts_dir, d, "config.json"))]
+    approved, _ = load_static_rules(rules_path)
+    found = fetch_rules(sids)
+    diff = rule_differences(found, approved)
+    if diff:
+        raise SnapshotError("active METRIC_THRESHOLD rules differ from " + os.path.basename(rules_path)
+                            + ": " + "; ".join(diff))
     t0 = []
     for sid in sids:
         with open(os.path.join(artifacts_dir, sid, "config.json"), encoding="utf-8") as f:
@@ -313,7 +405,8 @@ def make_snapshot(split: str, until: datetime, artifacts_dir: str = C.ARTIFACTS_
     start = min(t0) - SNAPSHOT_CONTEXT
     until = pd.Timestamp(until)
     path = os.path.join(out_dir, f"{split}-{until:%Y%m%dT%H%M%S}.csv")
-    return path, save_snapshot(fetch(sids, start.to_pydatetime(), until.to_pydatetime()), path, start, until)
+    return path, save_snapshot(fetch(sids, start.to_pydatetime(), until.to_pydatetime()), path, start, until,
+                               metric_rules=found)
 
 
 def _read_labels(labels_dir: str, split: str) -> tuple[list[dict], list[dict], dict]:
@@ -339,47 +432,106 @@ def _git() -> dict:
     return {"head": git("rev-parse", "HEAD"), "dirty": bool(status) if status is not None else None}
 
 
-def _summary(p, m, k, res: dict) -> dict:
+def _summary(p, m, k, res: dict, key: str | None = None) -> dict:
     fa = res["false_alarms"]
-    return {"percentile": p, "margin": m, "k": k, "key": setting_key(p, m, k), "thresholds": res["thresholds"],
+    return {"percentile": p, "margin": m, "k": k, "key": key or setting_key(p, m, k), "thresholds": res["thresholds"],
             "recall": res["recall"], "high_recall": res["recall_by_intensity"].get("high"),
             "median_delay_s": res["median_delay_s"], "alerts": fa["alerts"], "alarms": fa["alarms"],
             "normal_hours": fa["normal_hours"], "false_alarms_per_server_day": fa["per_server_day"],
             "benign": res["benign"], "counts": res["counts"], "criteria": S.check_criteria(res)}
 
 
+def _view(frames: dict, column: str) -> dict:
+    """One detector's scores in the form scoring.evaluate_setting takes (column -> error)."""
+    return {sid: f[["timestamp", column, "valid_until"]].rename(columns={column: "error"}).astype({"error": float})
+            for sid, f in frames.items()}
+
+
+def _grid_eval(cells, val_scores: dict, check_frames: dict, reading_frames: dict, ctx: tuple, setting) -> tuple:
+    """Every cell of the grid (or the locked setting) for one detector with calibrated
+    thresholds. Returns (main section, secondary section, main cells with details)."""
+    labels, unlabelled, row_times, ranges = ctx
+    main, secondary = [], []
+    for p, m_, k in cells:
+        thr = {sid: S.threshold_for(v, p, m_) for sid, v in val_scores.items()}
+        main.append({"percentile": p, "margin": m_, "k": k, "result": S.evaluate_setting(
+            labels, unlabelled, row_times, check_frames, thr, k, ranges)})
+        secondary.append({"percentile": p, "margin": m_, "k": k, "result": S.evaluate_setting(
+            labels, unlabelled, row_times, reading_frames, thr, k, ranges)})
+    candidate = None if setting else S.pick_candidate(main)
+    detail = main if setting else [c for c in main
+                                   if (c["percentile"], c["margin"], c["k"]) == LIVE_SETTING or c is candidate]
+    section = {"cells": [_summary(c["percentile"], c["margin"], c["k"], c["result"]) for c in main],
+               "candidate": setting_key(candidate["percentile"], candidate["margin"], candidate["k"])
+               if candidate else None,
+               "details": {setting_key(c["percentile"], c["margin"], c["k"]): c["result"] for c in detail}}
+    return section, {"cells": [_summary(c["percentile"], c["margin"], c["k"], c["result"]) for c in secondary]}, detail
+
+
+def _comparison_rows(name: str, section: dict, setting, role: str) -> list[dict]:
+    """The reference (or locked) cell of a detector and, on dev, its candidate."""
+    by_key = {c["key"]: c for c in section["cells"]}
+    if setting:
+        return [{"detector": name, "role": "locked setting", **section["cells"][0]}]
+    ref = setting_key(*LIVE_SETTING)
+    rows = [{"detector": name, "role": role, **by_key[ref]}]
+    if section["candidate"] and section["candidate"] != ref:
+        rows.append({"detector": name, "role": "candidate", **by_key[section["candidate"]]})
+    return rows
+
+
 def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, models: dict,
-                 labels: list[dict], unlabelled: list[dict], input_info: dict, final: bool, setting=None) -> dict:
+                 labels: list[dict], unlabelled: list[dict], input_info: dict, final: bool, setting=None,
+                 rules: list[dict] | None = None) -> dict:
     end = pd.Timestamp(snap_meta["end_inclusive"])
     t0_iso = {sid: m["t0"].isoformat() for sid, m in models.items()}
     problems = inject_faults.validate_rows(labels, t0_iso)
     if problems:
         raise EvaluationError("labels do not validate: " + "; ".join(problems[:5]))
+    if not rules:
+        raise EvaluationError("no approved static rules")
 
-    checks, readings, row_times, ranges = {}, {}, {}, {}
+    checks, readings, rule_checks, rule_readings, row_times, ranges = {}, {}, {}, {}, {}, {}
     for sid, m in models.items():
         sdf = df[df["serverId"] == sid]
-        replay = replay_server(m["art"], sdf, score_after=m["t0"])
+        stats = m["zscore"]["stats"]
+        scorers = {col: (lambda w, v=v, s=stats: Z.window_score(s, v, w)) for v, col in Z_COLUMNS.items()}
+        replay = replay_server(m["art"], sdf, score_after=m["t0"], scorers=scorers)
         checks[sid] = live_checks(m["art"], sdf, replay, m["t0"], end)
         readings[sid] = reading_scores(sdf, replay)
+        # decision 4 of M4: the rules are scored on exactly the LSTM's checks (and readings)
+        rule_checks[sid] = B.rule_scores(sdf, rules, checks[sid])
+        rule_readings[sid] = B.rule_scores(sdf, rules, readings[sid])
         row_times[sid] = list(sdf["timestamp"])
         ranges[sid] = (m["t0"], end)
+    ctx = (labels, unlabelled, row_times, ranges)
 
     cells = [tuple(setting)] if setting else list(itertools.product(S.GRID_PERCENTILES, S.GRID_MARGINS, S.GRID_K))
-    main, secondary = [], []
-    for p, m_, k in cells:
-        thr = {sid: S.threshold_for(m["val_errors"], p, m_) for sid, m in models.items()}
-        main.append({"percentile": p, "margin": m_, "k": k, "result": S.evaluate_setting(
-            labels, unlabelled, row_times, checks, thr, k, ranges)})
-        secondary.append({"percentile": p, "margin": m_, "k": k, "result": S.evaluate_setting(
-            labels, unlabelled, row_times, readings, thr, k, ranges)})
-
-    candidate = None if setting else S.pick_candidate(main)
-    detail_cells = [c for c in main if (c["percentile"], c["margin"], c["k"]) == LIVE_SETTING or c is candidate]
-    if setting:
-        detail_cells = main
-    coverage_from = detail_cells[0]["result"]["events"] if detail_cells else main[0]["result"]["events"]
+    lstm_main, lstm_secondary, detail_cells = _grid_eval(
+        cells, {sid: m["val_errors"] for sid, m in models.items()}, _view(checks, "error"),
+        _view(readings, "error"), ctx, setting)
+    coverage_from = detail_cells[0]["result"]["events"]
     names = {sid: m["name"] for sid, m in models.items()}
+
+    zscore = {}
+    for v, col in Z_COLUMNS.items():
+        z_main, z_secondary, _ = _grid_eval(
+            cells, {sid: m["zscore"]["val_scores"][v] for sid, m in models.items()}, _view(checks, col),
+            _view(readings, col), ctx, setting)
+        zscore[v] = {"name": Z_NAMES[v], "main": z_main, "secondary": z_secondary}
+
+    rule_thr = {sid: B.RULE_THRESHOLD for sid in models}
+
+    def rule_eval(frames, column):
+        return S.evaluate_setting(labels, unlabelled, row_times, _view(frames, column), rule_thr, B.RULE_K, ranges)
+    rules_main = rule_eval(rule_checks, "error")
+    rules_summary = _summary(None, None, B.RULE_K, rules_main, key=RULES_KEY)
+    per_rule = [_summary(None, None, B.RULE_K, rule_eval(rule_checks, r["name"]), key=r["name"]) for r in rules]
+
+    comparison = (_comparison_rows("LSTM", lstm_main, setting, "live setting")
+                  + [row for v in Z_COLUMNS for row in _comparison_rows(Z_NAMES[v], zscore[v]["main"], setting,
+                                                                         "reference (same as LSTM live)")]
+                  + [{"detector": "Static rules", "role": "approved rules", **rules_summary}])
     return {
         "schema": 1, "split": split, "final": final,
         "inputs": {"snapshot": {"file": os.path.basename(snap_path), "sha256": snap_meta["csv_sha256"],
@@ -401,24 +553,38 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
         "grid": ({"locked": list(setting)} if setting else
                  {"percentiles": list(S.GRID_PERCENTILES), "margins": list(S.GRID_MARGINS), "k": list(S.GRID_K)}),
         "server_names": names,
-        "main": {"view": "live rule-engine checks every 30 s",
-                 "cells": [_summary(c["percentile"], c["margin"], c["k"], c["result"]) for c in main],
-                 "candidate": setting_key(candidate["percentile"], candidate["margin"], candidate["k"])
-                 if candidate else None,
-                 "live_setting": setting_key(*LIVE_SETTING),
-                 "details": {setting_key(c["percentile"], c["margin"], c["k"]): c["result"] for c in detail_cells}},
-        "secondary": {"view": "every reading (about every 12 s)",
-                      "cells": [_summary(c["percentile"], c["margin"], c["k"], c["result"]) for c in secondary]},
+        "main": {"view": "live rule-engine checks every 30 s", **lstm_main, "live_setting": setting_key(*LIVE_SETTING)},
+        "secondary": {"view": "every reading (about every 12 s)", **lstm_secondary},
+        "baselines": {
+            "comparison": comparison,
+            "zscore": {
+                "score": "max over features of |x - mean| / std, newest reading of the LSTM's window",
+                "divide_floor": Z.DIVIDE_FLOOR, "min_std": Z.MIN_STD,
+                "servers": {sid: {"train_rows": m["zscore"]["train_rows"],
+                                  "val_windows": m["zscore"]["val_windows"],
+                                  "std": {f: float(s) for f, s in zip(m["zscore"]["stats"]["features"],
+                                                                      m["zscore"]["stats"]["std_native"])},
+                                  "min_std_used_for": [f for f, used, s in zip(
+                                      m["zscore"]["stats"]["features"], m["zscore"]["stats"]["std_used"]["min_std"],
+                                      m["zscore"]["stats"]["std"]) if used > s]}
+                            for sid, m in models.items()},
+                "variants": zscore},
+            "static_rules": {
+                "rules": rules, "threshold": B.RULE_THRESHOLD, "k": B.RULE_K,
+                "main": {"cell": rules_summary, "per_rule": per_rule, "details": rules_main},
+                "secondary": {"cell": _summary(None, None, B.RULE_K, rule_eval(rule_readings, "error"),
+                                               key=RULES_KEY)}},
+        },
         "coverage": [{k_: e[k_] for k_ in ("id", "server_name", "kind", "fault_type", "intensity", "status", "reason")}
                      for e in coverage_from],
         "assumptions": R.ASSUMPTIONS,
-        "limitations": R.limitations({names[s]: len(m["val_errors"]) for s, m in models.items()}),
+        "limitations": R.limitations({names[s]: len(m["val_errors"]) for s, m in models.items()}, rules),
     }
 
 
 def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ARTIFACTS_DIR,
                    labels_dir: str = C.LABELS_DIR, results_dir: str = RESULTS_DIR,
-                   final: bool = False, setting=None) -> tuple[str, str]:
+                   final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE) -> tuple[str, str]:
     """Write <results>/<split>-<snapshot>/report.json + report.md. Returns (dir, status):
     status "written", or "reproduced" when an identical report was already there."""
     if split == "test" and not final:
@@ -432,13 +598,22 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ART
         raise EvaluationError(f"{lock} exists: the final {split} evaluation has already been run")
 
     df, snap_meta = load_snapshot(snapshot_path)
+    rules, rules_info = load_static_rules(rules_path)
+    if "metric_rules" not in snap_meta:
+        raise EvaluationError(f"{snapshot_path}: the sidecar records no METRIC_THRESHOLD rules; "
+                              "take the snapshot with `evaluate.py snapshot`")
+    diff = rule_differences(snap_meta["metric_rules"], rules)
+    if diff:
+        raise EvaluationError("the snapshot's rules differ from " + rules_info["file"] + ": " + "; ".join(diff))
     snap_servers = set(snap_meta["servers"])
     sids = [d for d in sorted(os.listdir(artifacts_dir)) if d in snap_servers]
     if not sids:
         raise EvaluationError("no server in the snapshot has a model")
     models = load_models(artifacts_dir, sids)
     labels, unlabelled, info = _read_labels(labels_dir, split)
-    report = build_report(split, snapshot_path, df, snap_meta, models, labels, unlabelled, info, final, setting)
+    info["static_rules"] = rules_info
+    report = build_report(split, snapshot_path, df, snap_meta, models, labels, unlabelled, info, final, setting,
+                          rules=rules)
 
     text = json.dumps(report, sort_keys=True, indent=1, allow_nan=False) + "\n"
     stem = os.path.splitext(os.path.basename(snapshot_path))[0]
@@ -485,7 +660,8 @@ def main(argv=None) -> int:
     try:
         if args.cmd == "snapshot":
             path, meta = make_snapshot(args.split, datetime.fromisoformat(args.until))
-            print(f"snapshot {path}: {meta['rows']} rows, sha256 {meta['csv_sha256']}")
+            print(f"snapshot {path}: {meta['rows']} rows, sha256 {meta['csv_sha256']}, "
+                  f"{len(meta['metric_rules'])} approved METRIC_THRESHOLD rules")
             return 0
         setting = None
         if args.setting:
@@ -494,7 +670,7 @@ def main(argv=None) -> int:
         out, status = run_evaluation(args.split, args.snapshot, final=args.final, setting=setting)
         print(f"{status}: {out}")
         return 0
-    except (EvaluationError, SnapshotError) as e:
+    except (EvaluationError, SnapshotError, B.RuleError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
 

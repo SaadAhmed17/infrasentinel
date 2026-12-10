@@ -223,6 +223,35 @@ class TestReplayMatchesLive(EvalTest):
         out = E.replay_server(art, make_metrics(C.WINDOW_SIZE - 1))
         self.assertEqual(len(out), 0)
         self.assertEqual(list(out.columns), ["timestamp", "error", "first_row", "end_row"])
+        out = E.replay_server(art, make_metrics(C.WINDOW_SIZE - 1), scorers={"z": len})
+        self.assertEqual(list(out.columns), ["timestamp", "error", "z", "first_row", "end_row"])
+
+    def test_baseline_scores_use_the_same_windows_and_checks(self):
+        """A baseline scorer sees exactly the scaled window the LSTM scores, and live_checks
+        and reading_scores carry its score on exactly the same checks and readings."""
+        write_model(self.tmp, "srv", list(C.FEATURE_COLUMNS))
+        art = inference.load_server_artifacts("srv", self.tmp)
+        df = series_with_holes()
+        plain = E.replay_server(art, df)
+        scorers = {"newest_cpu": lambda w: float(w[-1, 0]), "error_again": lambda w: inference.window_error(art, w)}
+        both = E.replay_server(art, df, scorers=scorers)
+        pd.testing.assert_frame_equal(both[list(plain.columns)], plain)
+        np.testing.assert_array_equal(both["error_again"], both["error"])
+        values = inference.model_input(art, df.dropna(subset=C.FEATURE_COLUMNS).reset_index(drop=True))
+        sorted_df = df.sort_values("timestamp", kind="stable").reset_index(drop=True)
+        valid = np.flatnonzero(sorted_df[C.FEATURE_COLUMNS].notna().all(axis=1).to_numpy())
+        for end_row, got in zip(both["end_row"], both["newest_cpu"]):
+            self.assertEqual(got, values[int(np.searchsorted(valid, end_row)), 0])
+
+        start, end = df["timestamp"].iloc[0], df["timestamp"].iloc[-1] + timedelta(minutes=3)
+        plain_checks = E.live_checks(art, df, plain, start, end)
+        checks = E.live_checks(art, df, both, start, end)
+        self.assertEqual(list(checks.columns), ["timestamp", "error", "newest_cpu", "error_again", "valid_until"])
+        pd.testing.assert_frame_equal(checks[list(plain_checks.columns)], plain_checks)
+        np.testing.assert_array_equal(checks["error_again"], checks["error"])
+        readings = E.reading_scores(df, both)
+        pd.testing.assert_frame_equal(readings[["timestamp", "error", "valid_until"]], E.reading_scores(df, plain))
+        np.testing.assert_array_equal(readings["newest_cpu"], both["newest_cpu"])
 
 
 class TestSnapshot(EvalTest):
