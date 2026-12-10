@@ -263,6 +263,11 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Check timing:** one alert was created 25 s after its check started, the other 3 s after. A live check runs its queries one after another and can read the data up to ~25 s late, so live and simulated alerts can differ by one check. This is now a known limitation in the report.
 - **Stale incidents resolved (done):** the owner resolved all open incidents and alerts in the UI on 2026-12-10 at about 17:15 UTC (22:15 PKT), including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`). That was after the dev snapshot and the alert file were saved. The dev evaluation reads only the saved snapshot, and the cross-check reuses the saved alert file, so neither result changes. Old alerts can no longer block new ones during the test period.
 
+### Frozen models protected (2026-12-10)
+- **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
+- **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.
+- **Backup to do (owner):** copy `eval/frozen_models/` to `C:\InfraSentinel-backup` and Google Drive, like the snapshot; it is not in git.
+
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
 **Which clock stamps `Metric.timestamp`?** The API host's clock (Prisma fills `now()`), not Neon's.

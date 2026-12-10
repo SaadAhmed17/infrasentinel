@@ -18,3 +18,4 @@ apps/ai-service/artifacts/
 .claude/settings.local.json
 apps/ai-service/artifacts_backup*/
 apps/ai-service/eval/snapshots/
+apps/ai-service/eval/frozen_models/

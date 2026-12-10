@@ -56,7 +56,6 @@ import evaluate as E
 import inject_faults
 
 import inference
-import lstm_config as C
 
 CHECK_S = E.RULE_ENGINE_EVERY_S
 CODE_FILES = ("eval/cross_check.py", "eval/baseline_rules.py", "eval/evaluate.py")
@@ -280,8 +279,9 @@ def render_markdown(r: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def run(snapshot_path: str, *, artifacts_dir: str = C.ARTIFACTS_DIR, rules_path: str = E.STATIC_RULES_FILE,
+def run(snapshot_path: str, *, artifacts_dir: str = E.FROZEN_MODELS_DIR, rules_path: str = E.STATIC_RULES_FILE,
         results_dir: str = E.RESULTS_DIR, fetch=fetch_alerts) -> tuple[str, str, dict]:
+    E._check_if_frozen(artifacts_dir)
     df, snap_meta = E.load_snapshot(snapshot_path)
     rules, rules_info = E.load_static_rules(rules_path)
     diff = E.rule_differences(snap_meta.get("metric_rules") or [], rules)

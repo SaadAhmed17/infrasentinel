@@ -1,0 +1,52 @@
+{
+ "about": "Protected copy of the models evaluated in Stage 2 (trained 2026-12-05). The evaluation tools read these, never artifacts/ (the live models), so the evaluation stays reproducible whatever happens to the live models. The folder is git-ignored and read-only; eval/evaluate.py refuses to run if any file differs from this list.",
+ "copied_from": "apps/ai-service/artifacts/ on 2026-12-10, every file checked equal by sha256",
+ "files": {
+  "1015919d-0c86-43e5-944c-017522a1d4f8/config.json": "0941b0ea763a6580603af815e93aa6a2995b25ebc672e50c9a202b292ce21edf",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/model.pt": "acaf4310bb7b9dd8c75a7946c995b7c4a523ed61e53641961841753ac676ee72",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/prepared/meta.json": "9f887504fb6337610397f7347b138657ff2e3799f3c6cf6759ba3feb22b83c1a",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/prepared/scaler.pkl": "3a44394834213c132dcbc5f4688641fa2035ca4918372785656347e3dee6712c",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/prepared/train_sequences.npy": "e4093b5326c029bb7cb8fd0870a28756683ee6967bbf4709ac34d41ee5b62499",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/prepared/val_sequences.npy": "50991875485b43143cb29d2d1f58c132df7622193850a8b186f64d0a2406b64d",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/scaler.pkl": "3a44394834213c132dcbc5f4688641fa2035ca4918372785656347e3dee6712c",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/train_sequences.npy": "5663aaaacd54b3044768f61080890afb3f5670ff455a85f7fafd86ca8d918791",
+  "1015919d-0c86-43e5-944c-017522a1d4f8/val_sequences.npy": "95ca841628a3017ad73c1053ded7cf3820b01bdc10350fffd6a1f1b41d813973",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/config.json": "ee05fdc0c85433cbb1a3ab7ee6327a806007c9375074f6cab5cb8ee11493a972",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/model.pt": "4d8a3b913fd8739870dbae6ea658fff7dd108ffdf2c8f9b8c0012ed8f0277afd",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/prepared/meta.json": "7c0bc48c9f0454fc3426093acfdd407a2e1fad0332900ba21cc3f9db343e6b42",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/prepared/scaler.pkl": "ae160c9cbad4ba62f23f2d233ce216f8375041e159e4d0d1284ba8ec4e21fc75",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/prepared/train_sequences.npy": "54246d0ad98226e48d9f2a8657f23f7028d7be56d9425d06fa05b17e1107fec7",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/prepared/val_sequences.npy": "4acb4136f0e6989f1f455e2a66cc25850ff30eba61aada3e6d689be3bc6063f0",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/scaler.pkl": "ae160c9cbad4ba62f23f2d233ce216f8375041e159e4d0d1284ba8ec4e21fc75",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/train_sequences.npy": "b8effd4cd1c386aba42df7b00deff03ab1c6d290a26ddbc01c5c60566d1b1da3",
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f/val_sequences.npy": "e37127e628f2af52b3216b9722e6e4be18c0ec94c9893dcba3a8f3be846756f2",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/config.json": "5015699d58bfa17196615cd9bdcb8cf3f84fbd43294443a7ae41724772fa95a1",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/model.pt": "3e483d5b4eaad1c3f84997bc15b1545920e9cbe231ed1a4616dfd1741ccfc6e9",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/prepared/meta.json": "e3dfb2f74fcbd2cb0a693fb5fd170a979e3dfffbe431a2b04576e845eea09abe",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/prepared/scaler.pkl": "fd86c53b6e9ee06c75f492c152b680ab7e13ccda8a0ef3099c50f2926b5f894a",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/prepared/train_sequences.npy": "30c1ba055b139e2876693dc229ed3f380785db86af87632401c71a17146a51a8",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/prepared/val_sequences.npy": "dea6afce42edf25a3b4864dbdb534ea53fa8df6e6a12c6e4854f437fe68b7b34",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/scaler.pkl": "fd86c53b6e9ee06c75f492c152b680ab7e13ccda8a0ef3099c50f2926b5f894a",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/train_sequences.npy": "b86445438887d35def4cba8897523bb029a8fdf0e6849d2f15bd568a7ba378b0",
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f/val_sequences.npy": "476c4820e92683848b2a3f49b472d2de45d3304690619b21a4d0b28269625279",
+  "preprocess_report.json": "d4a7cadc39fe1c30c4c2801c7d89c2ea6490da541dbc58d0b9f7dc40a322fa0b",
+  "training_report.json": "b29b29bd50981c0e4d79aabbec6c75eb13d84781cc66e0a466ca19c111325b08"
+ },
+ "servers": {
+  "1015919d-0c86-43e5-944c-017522a1d4f8": {
+   "anomaly_threshold": 0.009778356179594994,
+   "t0": "2026-12-05 19:16:18.206000",
+   "trained_at": "2026-12-05T19:21:36.488191+00:00"
+  },
+  "7a46cf07-104b-41c3-b7e0-9039a899c63f": {
+   "anomaly_threshold": 0.00924189854413271,
+   "t0": "2026-12-05 19:16:26.997000",
+   "trained_at": "2026-12-05T19:23:18.570157+00:00"
+  },
+  "b7a48c13-f663-49d9-b37b-4fb3e817eb1f": {
+   "anomaly_threshold": 0.01266543660312891,
+   "t0": "2026-12-05 19:16:24.972000",
+   "trained_at": "2026-12-05T19:24:54.373056+00:00"
+  }
+ }
+}

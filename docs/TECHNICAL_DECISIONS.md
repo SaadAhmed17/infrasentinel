@@ -177,6 +177,13 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Known live-engine weakness, copied on purpose (owner decision):* a rule "for 60 s" fires when every reading in the window breaches, even when the window holds only one reading (for example right after a data gap). The simulation keeps this, because the evaluation must match what ran. It is listed in the report's limitations and as K12, to be fixed after the evaluation.
 
+**D28. The evaluation reads a protected copy of the frozen models (2026-12-10, owner decision).** The evaluated models (trained 2026-12-05, T0 per server in D26) were copied file by file from `artifacts/` to `apps/ai-service/eval/frozen_models/` (29 files, all equal by sha256). The copy is git-ignored and read-only. `eval/frozen_models.json` (committed) lists every file's sha256.
+- `evaluate.py` (run and snapshot), `cross_check.py` and the `inject_faults.py plan/validate` T0 lookup read that folder by default, never `artifacts/`.
+- `evaluate.py` and `cross_check.py` refuse to read it if any file is missing, changed or extra.
+- Proof: before the code change, a dev rerun from the copy gave a byte-identical `report.json` and `report.md` (sha256 `267d61e6…`). After it, the reports differ only in the code hashes of the edited files.
+
+*Why:* the live models in `artifacts/` will be replaced by a retrained candidate for the presentation. The evaluation, and the sealed test run after it, must keep using exactly the models that were evaluated on dev.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**

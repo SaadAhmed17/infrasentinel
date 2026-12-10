@@ -44,6 +44,10 @@ Usage (from apps/ai-service, venv active):
         --zscore-setting floor=99,1.5,2 --zscore-setting min_std=99,1.5,2
     (every detector is locked on dev, each at its own setting, and run once on test)
 
+The models are read from eval/frozen_models/, a protected read-only copy of the
+evaluated models checked against eval/frozen_models.json, never from artifacts/ (the
+live models), so the evaluation stays reproducible whatever happens to the live models.
+
 Nothing here writes to the database or to artifacts/, and nothing trains.
 """
 
@@ -76,10 +80,39 @@ import lstm_config as C
 
 SNAPSHOT_DIR = os.path.join(EVAL_DIR, "snapshots")
 SNAPSHOT_COLUMNS = ["serverId", "timestamp", *C.FEATURE_COLUMNS]
+# Protected copy of the evaluated (frozen) models, so the evaluation never depends on
+# artifacts/ (the live models). Git-ignored and read-only; frozen_models.json lists
+# every file's sha256 and the tools refuse to read the copy if any file differs.
+FROZEN_MODELS_DIR = os.path.join(EVAL_DIR, "frozen_models")
+FROZEN_MANIFEST = os.path.join(EVAL_DIR, "frozen_models.json")
 
 
 class SnapshotError(Exception):
     pass
+
+
+def check_frozen_models(models_dir: str = FROZEN_MODELS_DIR, manifest_path: str = FROZEN_MANIFEST) -> None:
+    """Refuse unless every file in the manifest exists in models_dir with the same sha256
+    and the folder holds no other file."""
+    with open(manifest_path, encoding="utf-8") as f:
+        expected = json.load(f)["files"]
+    found = {}
+    for root, _, names in os.walk(models_dir):
+        for n in names:
+            p = os.path.join(root, n)
+            found[os.path.relpath(p, models_dir).replace(os.sep, "/")] = p
+    problems = [f"{rel}: missing" for rel in sorted(set(expected) - set(found))]
+    problems += [f"{rel}: not in the manifest" for rel in sorted(set(found) - set(expected))]
+    problems += [f"{rel}: sha256 differs" for rel in sorted(set(expected) & set(found))
+                 if sha256_file(found[rel]) != expected[rel]]
+    if problems:
+        raise EvaluationError(f"{models_dir} does not match {os.path.basename(manifest_path)}: "
+                            + "; ".join(problems[:5]))
+
+
+def _check_if_frozen(models_dir: str) -> None:
+    if os.path.abspath(models_dir) == os.path.abspath(FROZEN_MODELS_DIR):
+        check_frozen_models(models_dir, FROZEN_MANIFEST)
 
 
 # ---------------------------------------------------------------------------
@@ -388,12 +421,13 @@ def load_models(artifacts_dir: str, server_ids) -> dict:
     return out
 
 
-def make_snapshot(split: str, until: datetime, artifacts_dir: str = C.ARTIFACTS_DIR,
+def make_snapshot(split: str, until: datetime, artifacts_dir: str = FROZEN_MODELS_DIR,
                   out_dir: str = SNAPSHOT_DIR, fetch=fetch_metrics, fetch_rules=fetch_metric_rules,
                   rules_path: str = STATIC_RULES_FILE) -> tuple[str, dict]:
     """Read the evaluation period once (read-only) into eval/snapshots/<split>-<until>.csv.
     Refuses, before reading any metric, unless the active METRIC_THRESHOLD rules equal
     the approved list; the rules read are kept in the sidecar."""
+    _check_if_frozen(artifacts_dir)
     sids = [d for d in sorted(os.listdir(artifacts_dir)) if os.path.isfile(os.path.join(artifacts_dir, d, "config.json"))]
     approved, _ = load_static_rules(rules_path)
     found = fetch_rules(sids)
@@ -593,7 +627,7 @@ def build_report(split: str, snap_path: str, df: pd.DataFrame, snap_meta: dict, 
     }
 
 
-def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ARTIFACTS_DIR,
+def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = FROZEN_MODELS_DIR,
                    labels_dir: str = C.LABELS_DIR, results_dir: str = RESULTS_DIR,
                    final: bool = False, setting=None, rules_path: str = STATIC_RULES_FILE,
                    zscore_settings: dict | None = None) -> tuple[str, str]:
@@ -614,6 +648,7 @@ def run_evaluation(split: str, snapshot_path: str, *, artifacts_dir: str = C.ART
     if final and os.path.exists(lock):
         raise EvaluationError(f"{lock} exists: the final {split} evaluation has already been run")
 
+    _check_if_frozen(artifacts_dir)
     df, snap_meta = load_snapshot(snapshot_path)
     rules, rules_info = load_static_rules(rules_path)
     if "metric_rules" not in snap_meta:

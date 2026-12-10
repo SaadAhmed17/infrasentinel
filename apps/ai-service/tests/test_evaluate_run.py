@@ -372,6 +372,84 @@ class TestMakeSnapshot(RunTest):
         self.assertFalse(os.path.exists(out_dir))
 
 
+def write_manifest(models_dir: str, path: str):
+    files = {}
+    for root, _, names in os.walk(models_dir):
+        for n in names:
+            p = os.path.join(root, n)
+            files[os.path.relpath(p, models_dir).replace(os.sep, "/")] = E.sha256_file(p)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"files": files}, f)
+
+
+class TestFrozenModels(RunTest):
+    """The evaluation reads a protected copy of the models, checked against a manifest."""
+
+    def setUp(self):
+        super().setUp()
+        self.copy = os.path.join(self.tmp, "frozen_models")
+        shutil.copytree(self.artifacts, self.copy)
+        self.manifest = os.path.join(self.tmp, "frozen_models.json")
+        write_manifest(self.copy, self.manifest)
+        sdir = os.path.join(self.copy, SERVERS["InfraServer01"])
+        self.model_file = os.path.join(sdir, "model.pt")
+
+    def test_tools_default_to_the_protected_copy(self):
+        import inspect
+
+        import cross_check as X
+        for fn in (E.run_evaluation, E.make_snapshot, X.run):
+            self.assertEqual(inspect.signature(fn).parameters["artifacts_dir"].default, E.FROZEN_MODELS_DIR)
+        self.assertEqual(E.FROZEN_MODELS_DIR, os.path.join(AI_DIR, "eval", "frozen_models"))
+        self.assertNotEqual(os.path.abspath(E.FROZEN_MODELS_DIR), os.path.abspath(C.ARTIFACTS_DIR))
+
+    def test_an_unchanged_copy_passes(self):
+        E.check_frozen_models(self.copy, self.manifest)
+
+    def test_a_changed_missing_or_extra_file_is_refused(self):
+        with open(self.model_file, "ab") as f:
+            f.write(b"x")
+        with self.assertRaisesRegex(E.EvaluationError, "model.pt: sha256 differs"):
+            E.check_frozen_models(self.copy, self.manifest)
+        os.remove(self.model_file)
+        with self.assertRaisesRegex(E.EvaluationError, "model.pt: missing"):
+            E.check_frozen_models(self.copy, self.manifest)
+        write_manifest(self.copy, self.manifest)
+        with open(os.path.join(self.copy, "extra.txt"), "w") as f:
+            f.write("x")
+        with self.assertRaisesRegex(E.EvaluationError, "extra.txt: not in the manifest"):
+            E.check_frozen_models(self.copy, self.manifest)
+
+    def test_run_and_snapshot_check_the_copy_before_reading_anything(self):
+        from unittest import mock
+        with open(self.model_file, "ab") as f:
+            f.write(b"x")
+        calls = []
+        with mock.patch.object(E, "FROZEN_MODELS_DIR", self.copy), mock.patch.object(E, "FROZEN_MANIFEST", self.manifest):
+            with self.assertRaisesRegex(E.EvaluationError, "does not match"):
+                E.run_evaluation("dev", self.snapshot, artifacts_dir=self.copy, labels_dir=self.labels_dir,
+                                 results_dir=self.results, rules_path=self.rules_path)
+            with self.assertRaisesRegex(E.EvaluationError, "does not match"):
+                E.make_snapshot("dev", at(8).to_pydatetime(), self.copy, os.path.join(self.tmp, "snaps"),
+                                fetch=lambda *a: calls.append(a), fetch_rules=lambda sids: calls.append(sids),
+                                rules_path=self.rules_path)
+        self.assertEqual(calls, [])
+        self.assertFalse(os.path.exists(self.results))
+
+    def test_the_copy_gives_the_same_report_as_the_original(self):
+        from unittest import mock
+        out, _ = self.run_eval()
+        with open(os.path.join(out, "report.json"), "rb") as f:
+            original = f.read()
+        results2 = os.path.join(self.tmp, "results2")
+        with mock.patch.object(E, "FROZEN_MODELS_DIR", self.copy), mock.patch.object(E, "FROZEN_MANIFEST", self.manifest):
+            out2, status = E.run_evaluation("dev", self.snapshot, artifacts_dir=self.copy, labels_dir=self.labels_dir,
+                                            results_dir=results2, rules_path=self.rules_path)
+        self.assertEqual(status, "written")
+        with open(os.path.join(out2, "report.json"), "rb") as f:
+            self.assertEqual(f.read(), original)
+
+
 class TestStaticRuleGuards(RunTest):
     def _snapshot_with(self, rules, name):
         df, meta = E.load_snapshot(self.snapshot)

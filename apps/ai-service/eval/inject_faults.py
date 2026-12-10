@@ -880,7 +880,7 @@ def main(argv=None) -> int:
     p.add_argument("--name", help="make-up part name, e.g. p3 (schedule id <split>-s<seed>-<name>)")
     p.add_argument("--redo-benign", action="store_true",
                    help="part repeating every benign slot with a 180-300 s duration (needs --name)")
-    p.add_argument("--artifacts", default=os.path.join(HERE, "..", "artifacts"))
+    p.add_argument("--artifacts", default=os.path.join(HERE, "frozen_models"))  # the evaluated models (T0)
     p.add_argument("--out", default=os.path.join(HERE, "schedules"))
 
     for name in ("clock", "dryrun", "run", "normal"):
@@ -895,7 +895,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("validate", help="laptop: check label files")
     p.add_argument("files", nargs="+")
-    p.add_argument("--artifacts", default=os.path.join(HERE, "..", "artifacts"))
+    p.add_argument("--artifacts", default=os.path.join(HERE, "frozen_models"))  # the evaluated models (T0)
 
     p = sub.add_parser("_worker")
     p.add_argument("what", choices=["ramp", "disk", "net", "benign"])
