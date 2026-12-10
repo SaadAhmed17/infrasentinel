@@ -173,7 +173,7 @@ def train_one_server(server_id: str, artifacts_dir: str | None = None, epochs: i
     return config
 
 
-def run_all(artifacts_dir: str | None = None) -> dict:
+def run_all(artifacts_dir: str | None = None, epochs: int = C.EPOCHS) -> dict:
     artifacts_dir = artifacts_dir or C.ARTIFACTS_DIR
     report = {}
     server_ids = sorted(
@@ -182,7 +182,7 @@ def run_all(artifacts_dir: str | None = None) -> dict:
     )
     for sid in server_ids:
         try:
-            cfg = train_one_server(sid, artifacts_dir)
+            cfg = train_one_server(sid, artifacts_dir, epochs=epochs)
             report[sid] = {"status": "trained", "threshold": cfg["anomaly_threshold"],
                            "best_epoch": cfg["best_epoch"], "features": cfg["num_features"]}
         except Exception as e:  # noqa: BLE001 - one bad server must not stop the rest
@@ -197,5 +197,18 @@ def run_all(artifacts_dir: str | None = None) -> dict:
     return report
 
 
+def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Train one LSTM autoencoder per prepared server")
+    ap.add_argument("--artifacts-dir", default=C.ARTIFACTS_DIR,
+                    help="folder with <server>/prepared/ (e.g. artifacts_candidate for a candidate model)")
+    ap.add_argument("--epochs", type=int, default=C.EPOCHS,
+                    help=f"maximum epochs (default {C.EPOCHS}); early stopping still applies")
+    args = ap.parse_args(argv)
+    run_all(args.artifacts_dir, epochs=args.epochs)
+    return 0
+
+
 if __name__ == "__main__":
-    run_all()
+    raise SystemExit(main())

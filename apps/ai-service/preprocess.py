@@ -78,13 +78,17 @@ def _naive_range(start: str, end: str, where: str, buffer: pd.Timedelta) -> Rang
 
 
 def load_label_exclusions(labels_dir: str = C.LABELS_DIR,
-                          buffer_minutes: float = C.LABEL_BUFFER_MINUTES) -> dict[str, list[Range]]:
+                          buffer_minutes: float = C.LABEL_BUFFER_MINUTES,
+                          kinds: set[str] | None = None) -> dict[str, list[Range]]:
     """
     Stage 2 M2: every labelled period (fault, benign-busy or normal; dev or test) and every
     fault that ran without a label becomes an excluded range with a buffer on both sides.
     Labels are evaluation data: a model trained on them would be scored on its own
     training data. Times are API time, the clock that stamps Metric.timestamp.
     A malformed row raises instead of being skipped.
+    kinds: only labels of these kinds (e.g. {"fault"} for a live candidate model, which
+    may learn the normal and benign periods; owner decision 2026-12-11). Unlabelled
+    fault load is always excluded.
     """
     buffer = pd.Timedelta(minutes=buffer_minutes)
     out: dict[str, list[Range]] = {}
@@ -102,6 +106,8 @@ def load_label_exclusions(labels_dir: str = C.LABELS_DIR,
                     sid, start, end = row["server_id"], row["start_api_utc"], row["end_api_utc"]
                 except KeyError as e:
                     raise ValueError(f"{where}: missing {e}") from None
+                if kinds is not None and row.get("kind") not in kinds:
+                    continue
                 out.setdefault(sid, []).append(_naive_range(start, end, where, buffer))
     for path in sorted(glob.glob(os.path.join(labels_dir, "*unlabelled_load*.json"))):
         with open(path, encoding="utf-8") as f:
@@ -114,12 +120,21 @@ def load_label_exclusions(labels_dir: str = C.LABELS_DIR,
 
 
 def load_training_exclusions(exclusions_file: str = C.EXCLUSIONS_FILE,
-                             labels_dir: str = C.LABELS_DIR) -> dict[str, list[Range]]:
-    """Exclusion list A plus every labelled or unlabelled-load evaluation period."""
+                             labels_dir: str = C.LABELS_DIR,
+                             label_kinds: set[str] | None = None) -> dict[str, list[Range]]:
+    """Exclusion list A plus every labelled (of label_kinds, default all) or
+    unlabelled-load evaluation period."""
     out = {sid: list(r) for sid, r in load_exclusions(exclusions_file).items()}
-    for sid, ranges in load_label_exclusions(labels_dir).items():
+    for sid, ranges in load_label_exclusions(labels_dir, kinds=label_kinds).items():
         out.setdefault(sid, []).extend(ranges)
     return out
+
+
+def rows_since(df: pd.DataFrame, since: pd.Timestamp | None) -> pd.DataFrame:
+    """Only rows with timestamp >= since (naive UTC); all rows when since is None."""
+    if since is None or len(df) == 0:
+        return df
+    return df[pd.to_datetime(df["timestamp"]) >= since].reset_index(drop=True)
 
 
 def ranges_for(server_id: str, exclusions: dict[str, list[Range]] | None) -> list[Range]:
@@ -322,8 +337,26 @@ def run_all(server_ids, loader, artifacts_dir: str | None = None,
     return report
 
 
-if __name__ == "__main__":
+def main(argv=None) -> int:
+    import argparse
+
     from data_pipeline import list_server_ids, load_metrics_for_server
 
+    ap = argparse.ArgumentParser(description="Prepare training windows for every server")
+    ap.add_argument("--artifacts-dir", default=C.ARTIFACTS_DIR,
+                    help="where to write <server>/prepared/ (e.g. artifacts_candidate for a candidate model)")
+    ap.add_argument("--since", help="use only rows from this time on, naive UTC, e.g. 2026-12-07T00:00:00")
+    ap.add_argument("--faults-only", action="store_true",
+                    help="exclude only fault labels (and unlabelled load), keeping normal and benign periods; "
+                         "for a live candidate model, never for a model that is evaluated on those labels")
+    args = ap.parse_args(argv)
+    since = pd.Timestamp(args.since) if args.since else None
     # A missing exclusions file is an error: training on stress-test data must never happen silently.
-    run_all(list_server_ids(), load_metrics_for_server, exclusions=load_training_exclusions())
+    exclusions = load_training_exclusions(label_kinds={"fault"} if args.faults_only else None)
+    run_all(list_server_ids(), lambda sid: rows_since(load_metrics_for_server(sid), since),
+            artifacts_dir=args.artifacts_dir, exclusions=exclusions)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

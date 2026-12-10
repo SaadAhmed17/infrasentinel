@@ -19,3 +19,4 @@ apps/ai-service/artifacts/
 apps/ai-service/artifacts_backup*/
 apps/ai-service/eval/snapshots/
 apps/ai-service/eval/frozen_models/
+apps/ai-service/artifacts_candidate/

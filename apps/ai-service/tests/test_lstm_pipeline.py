@@ -276,6 +276,31 @@ class TestLabelExclusions(TempArtifactsTest):
             (pd.Timestamp("2026-12-01T04:50:00"), pd.Timestamp("2026-12-01T05:12:35.323"))])
         self.assertEqual(ex["b"], [(t - ten, t + pd.Timedelta(hours=8) + ten)])
 
+    def test_candidate_mode_keeps_normal_and_benign_but_never_faults_or_unlabelled_load(self):
+        t = pd.Timestamp("2026-12-01T01:00:00")
+        d = self._labels(
+            [self._row("a", "fault", t, t + pd.Timedelta(minutes=4)),
+             self._row("a", "benign_busy", t + pd.Timedelta(hours=1), t + pd.Timedelta(hours=1, seconds=10)),
+             self._row("b", "normal", t, t + pd.Timedelta(hours=8))],
+            [{"server_id": "b", "start_api_utc": "2026-12-01T05:00:00.000", "end_api_utc": "2026-12-01T05:02:35.323"}])
+        ex = P.load_label_exclusions(d, kinds={"fault"})
+        ten = pd.Timedelta(minutes=10)
+        self.assertEqual(ex["a"], [(t - ten, t + pd.Timedelta(minutes=4) + ten)])
+        self.assertEqual(ex["b"], [(pd.Timestamp("2026-12-01T04:50:00"), pd.Timestamp("2026-12-01T05:12:35.323"))])
+        ex_path = os.path.join(self.tmp, "exclusions.json")
+        with open(ex_path, "w") as f:
+            json.dump({"ranges": [{"server_id": "all", "start": "2026-11-01T00:00:00",
+                                   "end": "2026-11-01T01:00:00", "scope": "training_data"}]}, f)
+        self.assertEqual(len(P.ranges_for("a", P.load_training_exclusions(ex_path, d, label_kinds={"fault"}))), 2)
+
+    def test_rows_since_keeps_only_recent_rows(self):
+        df = make_metrics(100)
+        cut = pd.Timestamp(df["timestamp"].iloc[40])
+        recent = P.rows_since(df, cut)
+        self.assertEqual(len(recent), 60)
+        self.assertGreaterEqual(pd.Timestamp(recent["timestamp"].min()), cut)
+        self.assertEqual(len(P.rows_since(df, None)), 100)
+
     def test_malformed_label_is_rejected_not_skipped(self):
         t = pd.Timestamp("2026-12-01T01:00:00")
         bad = [self._row("a", "fault", t, t - pd.Timedelta(seconds=1)),          # ends before it starts
