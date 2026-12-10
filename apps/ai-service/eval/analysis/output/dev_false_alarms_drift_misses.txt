@@ -1,0 +1,141 @@
+﻿per-feature errors reproduce the replay error on every window: OK
+==============================================================================================================
+Q1. LSTM false alarms at the live setting P95 x1 k=1
+
+VM2: 6 alerts over 24.0 normal h, threshold 0.00978
+  12-09 01:10:30 UTC (06h PKT) update window           4 alarms, peak  1.3x thr | dWrite 39%, cpu 31% | cpu 98% load 0.19 procs 302 dWrite 2.6MB/s dRead 8.3MB/s netIn 0kB/s
+  12-09 01:57:30 UTC (06h PKT) update window           5 alarms, peak  1.3x thr | dWrite 34%, netIn 26% | cpu 50% load 0.22 procs 306 dWrite 12.9MB/s dRead 10.4MB/s netIn 2206kB/s
+  12-09 03:52:30 UTC (08h PKT) ordinary                6 alarms, peak  1.5x thr | dWrite 34%, dRead 29% | cpu 64% load 0.64 procs 297 dWrite 54.6MB/s dRead 101.7MB/s netIn 375kB/s
+  12-09 17:49:00 UTC (22h PKT) ordinary                2 alarms, peak  1.1x thr | dRead 42%, dWrite 27% | cpu 3% load 0.08 procs 296 dWrite 1.9MB/s dRead 0.0MB/s netIn 93kB/s
+  12-09 17:56:00 UTC (22h PKT) ordinary                6 alarms, peak  1.6x thr | dRead 49%, dWrite 27% | cpu 3% load 0.19 procs 298 dWrite 9.7MB/s dRead 6.9MB/s netIn 95kB/s
+  12-10 05:31:30 UTC (10h PKT) benign dev-s42-b1-02    6 alarms, peak  1.1x thr | dWrite 52%, cpu 22% | cpu 51% load 1.07 procs 300 dWrite 5.9MB/s dRead 4.4MB/s netIn 1kB/s
+
+VM1: 11 alerts over 23.9 normal h, threshold 0.00924
+  12-08 18:21:30 UTC (23h PKT) benign dev-s42-026      1 alarms, peak  1.0x thr | dRead 56%, dWrite 40% | cpu 2% load 0.09 procs 297 dWrite 0.1MB/s dRead 4.5MB/s netIn 1kB/s
+  12-08 19:20:30 UTC (00h PKT) benign dev-s42-031     14 alarms, peak  1.6x thr | dRead 52%, dWrite 36% | cpu 61% load 0.37 procs 299 dWrite 61.0MB/s dRead 25.1MB/s netIn 1kB/s
+  12-09 01:53:00 UTC (06h PKT) update window          12 alarms, peak  1.7x thr | dRead 43%, dWrite 39% | cpu 92% load 1.14 procs 310 dWrite 27.6MB/s dRead 14.3MB/s netIn 0kB/s
+  12-09 08:54:30 UTC (13h PKT) ordinary                1 alarms, peak  1.0x thr | dWrite 45%, netIn 23% | cpu 13% load 0.14 procs 299 dWrite 4.2MB/s dRead 18.0MB/s netIn 958kB/s
+  12-09 09:04:00 UTC (14h PKT) ordinary                3 alarms, peak  1.2x thr | dWrite 59%, dRead 23% | cpu 11% load 0.02 procs 297 dWrite 2.0MB/s dRead 1.6MB/s netIn 181kB/s
+  12-09 16:28:00 UTC (21h PKT) ordinary                4 alarms, peak  1.1x thr | dWrite 51%, dRead 47% | cpu 2% load 0.08 procs 295 dWrite 0.1MB/s dRead 0.3MB/s netIn 0kB/s
+  12-09 19:02:00 UTC (00h PKT) ordinary                1 alarms, peak  1.0x thr | dWrite 65%, dRead 33% | cpu 2% load 0.12 procs 297 dWrite 0.2MB/s dRead 1.4MB/s netIn 0kB/s
+  12-09 19:46:30 UTC (00h PKT) ordinary                7 alarms, peak  1.5x thr | dWrite 32%, dRead 25% | cpu 51% load 0.37 procs 306 dWrite 19.6MB/s dRead 23.7MB/s netIn 542kB/s
+  12-09 20:43:30 UTC (01h PKT) ordinary                3 alarms, peak  1.1x thr | dWrite 56%, dRead 43% | cpu 2% load 0.00 procs 297 dWrite 0.0MB/s dRead 0.6MB/s netIn 0kB/s
+  12-10 05:16:00 UTC (10h PKT) benign dev-s42-b1-03   12 alarms, peak  1.5x thr | dWrite 49%, cpu 35% | cpu 51% load 0.97 procs 301 dWrite 5.6MB/s dRead 4.4MB/s netIn 1kB/s
+  12-10 06:01:00 UTC (11h PKT) benign dev-s42-b1-05   24 alarms, peak  2.8x thr | dWrite 34%, dRead 30% | cpu 39% load 1.35 procs 301 dWrite 280.5MB/s dRead 274.3MB/s netIn 607kB/s
+
+VM3: 4 alerts over 23.7 normal h, threshold 0.01267
+  12-08 18:06:00 UTC (23h PKT) benign dev-s42-030      4 alarms, peak  1.3x thr | dWrite 38%, dRead 32% | cpu 100% load 0.68 procs 302 dWrite 66.3MB/s dRead 24.3MB/s netIn 0kB/s
+  12-09 10:44:30 UTC (15h PKT) ordinary                8 alarms, peak  1.4x thr | dRead 31%, netIn 25% | cpu 74% load 0.19 procs 305 dWrite 27.9MB/s dRead 25.9MB/s netIn 1751kB/s
+  12-10 05:01:00 UTC (10h PKT) benign dev-s42-b1-01    9 alarms, peak  1.4x thr | dRead 44%, dWrite 30% | cpu 51% load 0.97 procs 300 dWrite 2.6MB/s dRead 2.8MB/s netIn 1kB/s
+  12-10 05:46:00 UTC (10h PKT) benign dev-s42-b1-04   11 alarms, peak  1.6x thr | dRead 37%, dWrite 32% | cpu 33% load 1.21 procs 302 dWrite 290.5MB/s dRead 262.2MB/s netIn 1kB/s
+
+by cause: {'update window': 3, 'ordinary': 10, 'benign task': 8}
+by hour (PKT): {0: 3, 1: 1, 6: 3, 8: 1, 10: 4, 11: 1, 13: 1, 14: 1, 15: 1, 21: 1, 22: 2, 23: 2}
+dominant feature: {'dWrite': 13, 'dRead': 8}
+
+Ordinary normal time (24 h normal-label window, benign windows removed):
+median error / median validation error, total and per feature (>1 = worse than validation)
+  VM2: total 1.06; windows above live thr 0.8% (validation 5.0%) | cpu 0.12, mem 0.34, disk% 1.31, netIn 0.35, netOut 0.34, dRead 0.05, dWrite 2.27, procs 1.39, load 0.05
+  VM1: total 1.01; windows above live thr 1.1% (validation 5.0%) | cpu 0.04, mem 0.47, disk% 0.70, netIn 0.82, netOut 0.40, dRead 0.07, dWrite 5.23, procs 0.82, load 0.04
+  VM3: total 0.80; windows above live thr 0.3% (validation 5.0%) | cpu 0.01, mem 0.02, disk% 1.51, netIn 0.35, netOut 0.18, dRead 1.28, dWrite 6.31, procs 0.54, load 0.09
+==============================================================================================================
+Q2. Drift: ordinary dev normal time vs the training rows, per VM (native units; byte rates in kB/s)
+
+VM2: training data {"data_start": "2026-08-08 09:39:09.543000", "data_end": "2026-12-05 19:16:18.206000", "rows_total": 36779, "rows_usable": 25892, "train_windows": 15075, "val_windows": 733, "segments_used": 248, "rows_excluded": 8359}
+  training rows 19787; dev normal readings 7210
+  feature  train P5 train P50 train P95 train max |   dev P5  dev P50  dev P95 | dev P50 at dev outside | median |z|
+  cpu             0      13.6      53.3       100 |        0      0.5        1 |  train P17        0.0% |       0.95
+  mem          39.7      53.7      62.9      72.7 |     39.9     41.5       42 |   train P7        0.0% |       1.79
+  disk%        57.1        60      82.4      94.6 |     73.3     76.8     76.8 |  train P91        0.0% |       1.99
+  netIn      0.0697     0.431      34.8   2.8e+03 |   0.0727    0.077     0.14 |  train P14        0.0% |       1.07
+  netOut     0.0686     0.371       2.5      62.6 |   0.0737   0.0795    0.112 |  train P22        0.0% |       1.21
+  dRead           0         0      13.3  5.53e+04 |        0        0        0 |  train P86        0.0% |       0.38
+  dWrite          0       9.2      64.3  2.21e+05 |        0        0     17.5 |  train P15        0.0% |       2.23
+  procs         292       307       311       355 |      294      295      297 |   train P9        0.0% |       1.76
+  load            0      0.42      2.24      7.17 |        0        0     0.07 |  train P17        0.0% |       0.89
+  z-score P95 threshold 2.74; dev normal readings with max|z| above it: 0.5% (validation: 5%)
+  feature with the largest |z| on those readings: {'dRead': 33, 'netIn': 2}
+  z-score false alerts at P95 x1 k=1: 14 -> top feature {'dRead': 14}
+  z-score false alerts at P95 x1 k=3: 0 -> top feature {}
+
+VM1: training data {"data_start": "2026-08-08 09:38:35.131000", "data_end": "2026-12-05 19:16:26.997000", "rows_total": 37170, "rows_usable": 25774, "train_windows": 14988, "val_windows": 744, "segments_used": 225, "rows_excluded": 8703}
+  training rows 19263; dev normal readings 7208
+  feature  train P5 train P50 train P95 train max |   dev P5  dev P50  dev P95 | dev P50 at dev outside | median |z|
+  cpu             0      17.6      62.8       100 |        0      0.5      1.5 |  train P19        0.0% |       0.97
+  mem          43.6      63.2        74      84.7 |     50.9     51.9     58.2 |  train P12        0.0% |       1.19
+  disk%        44.4      47.1      72.6      89.8 |       56     56.1     56.1 |  train P92        0.0% |       0.60
+  netIn      0.0724     0.486      44.8  3.19e+03 |   0.0725   0.0769    0.137 |  train P12        0.0% |       1.17
+  netOut     0.0719     0.428      3.88      53.6 |   0.0738   0.0795    0.104 |  train P18        0.0% |       1.34
+  dRead           0     0.343       787  1.11e+05 |        0        0        0 |  train P43        0.0% |       1.04
+  dWrite          0      12.6       149  5.29e+04 |        0        0     28.8 |  train P12        0.0% |       2.43
+  procs         291       305       308       446 |      294      296      298 |  train P16        0.0% |       1.11
+  load            0      0.65      2.66      8.04 |        0        0     0.08 |  train P16        0.0% |       0.90
+  z-score P95 threshold 2.43; dev normal readings with max|z| above it: 0.1% (validation: 5%)
+  feature with the largest |z| on those readings: {'netIn': 2, 'dRead': 2, 'cpu': 1, 'dWrite': 1}
+  z-score false alerts at P95 x1 k=1: 3 -> top feature {'dWrite': 2, 'dRead': 1}
+  z-score false alerts at P95 x1 k=3: 1 -> top feature {'dWrite': 1}
+
+VM3: training data {"data_start": "2026-08-08 09:42:01.276000", "data_end": "2026-12-05 19:16:24.972000", "rows_total": 36544, "rows_usable": 25114, "train_windows": 13919, "val_windows": 602, "segments_used": 254, "rows_excluded": 8724}
+  training rows 18745; dev normal readings 7207
+  feature  train P5 train P50 train P95 train max |   dev P5  dev P50  dev P95 | dev P50 at dev outside | median |z|
+  cpu             0      13.5      86.6       100 |        0      0.5      1.5 |  train P22        0.0% |       0.86
+  mem          57.1        81        87      96.6 |     52.1     54.5     58.9 |   train P4        0.0% |       2.62
+  disk%        46.9      51.6      87.6      97.5 |     55.4     55.5     55.6 |  train P91        0.0% |       0.17
+  netIn      0.0637     0.217        30  4.85e+03 |   0.0726    0.077    0.137 |  train P20        0.0% |       0.77
+  netOut     0.0634     0.172      1.84      18.3 |   0.0738   0.0795    0.109 |  train P32        0.0% |       0.87
+  dRead           0  1.14e+04  9.57e+04  3.25e+05 |        0        0        0 |  train P14        0.0% |       2.12
+  dWrite          0  1.38e+03  1.52e+04  4.48e+04 |        0        0     16.5 |  train P13        0.0% |       2.16
+  procs         291       306       311       440 |      295      296      298 |  train P15        0.0% |       1.18
+  load            0      0.75      4.08      11.9 |        0        0     0.08 |  train P14        0.0% |       0.90
+  z-score P95 threshold 3.00; dev normal readings with max|z| above it: 0.1% (validation: 5%)
+  feature with the largest |z| on those readings: {'netIn': 5}
+  z-score false alerts at P95 x1 k=1: 2 -> top feature {'netIn': 1, 'mem': 1}
+  z-score false alerts at P95 x1 k=3: 1 -> top feature {'mem': 1}
+==============================================================================================================
+Q3. Faults and the LSTM at its candidate P99 x1.5 k=1 (and live P95 x1 k=1, z-score candidate P95 x1 k=3)
+  type         int   VM   event         dur s peak/cand peak/live  cand  live    z  top feature at peak
+  combined     high  VM1  dev-s42-010     277      4.74      9.34   yes   yes  yes  netOut (44%)
+  combined     high  VM2  dev-s42-032     235      3.95      7.57   yes   yes  yes  netOut (51%)
+  combined     high  VM3  dev-s42-003     291      4.70      8.47   yes   yes  yes  netOut (47%)
+  combined     low   VM1  dev-s42-028     267      3.87      7.62   yes   yes  yes  netOut (48%)
+  combined     low   VM2  dev-s42-013     272      3.56      6.81   yes   yes  yes  netOut (53%)
+  combined     low   VM3  dev-s42-012     295      3.61      6.51   yes   yes  yes  netOut (48%)
+  cpu          high  VM1  dev-s42-014     195      1.46      2.88   yes   yes  yes  cpu (67%)
+  cpu          high  VM2  dev-s42-011     239      1.45      2.77   yes   yes  yes  cpu (53%)
+  cpu          high  VM3  dev-s42-005     197      1.31      2.35   yes   yes  yes  cpu (42%)
+  cpu          low   VM1  dev-s42-008     262      0.65      1.28    no   yes   no  dRead (42%)
+  cpu          low   VM2  dev-s42-034     208      0.39      0.75    no    no  yes  dWrite (57%)
+  cpu          low   VM3  dev-s42-007     249      0.61      1.10    no   yes  yes  dRead (46%)
+  disk         high  VM1  dev-s42-039     198      1.06      2.08   yes   yes  yes  dWrite (68%)
+  disk         high  VM2  dev-s42-038     278      0.81      1.56    no   yes   no  dWrite (45%)
+  disk         high  VM3  dev-s42-025     287      1.06      1.90   yes   yes  yes  dRead (57%)
+  disk         low   VM1  dev-s42-006     209      0.75      1.48    no   yes   no  dWrite (68%)
+  disk         low   VM2  dev-s42-016     181      0.64      1.22    no   yes  yes  dRead (36%)
+  disk         low   VM3  dev-s42-023     218      0.74      1.34    no   yes  yes  dRead (58%)
+  memory       high  VM1  dev-s42-017     275      0.84      1.66    no   yes   no  mem (38%)
+  memory       high  VM2  dev-s42-004     217      0.93      1.79    no   yes   no  mem (46%)
+  memory       high  VM3  dev-s42-015     228      0.50      0.89    no    no  yes  dWrite (33%)
+  memory       low   VM1  dev-s42-036     183      0.43      0.85    no    no   no  dWrite (53%)
+  memory       low   VM2  dev-s42-002     255      0.75      1.44    no   yes  yes  dRead (38%)
+  memory       low   VM3  dev-s42-037     298      0.31      0.56    no    no   no  dWrite (52%)
+  memory_ramp  high  VM1  dev-s42-041     212      0.60      1.18    no   yes   no  mem (41%)
+  memory_ramp  high  VM2  dev-s42-009     294      0.77      1.47    no   yes  yes  mem (50%)
+  memory_ramp  high  VM3  dev-s42-035     251      0.51      0.93    no    no   no  dRead (45%)
+  memory_ramp  low   VM1  dev-s42-024     216      0.64      1.27    no   yes   no  dWrite (56%)
+  memory_ramp  low   VM2  dev-s42-029     284      0.30      0.58    no    no  yes  dWrite (71%)
+  memory_ramp  low   VM3  dev-s42-018     191      0.40      0.73    no    no  yes  dWrite (48%)
+  network      high  VM1  dev-s42-001     194      3.88      7.65   yes   yes  yes  netOut (63%)
+  network      high  VM2  dev-s42-019     201      3.93      7.52   yes   yes  yes  netOut (68%)
+  network      high  VM3  dev-s42-033     260      3.45      6.22   yes   yes  yes  netOut (62%)
+  network      low   VM1  dev-s42-020     275      2.51      4.94   yes   yes  yes  netOut (56%)
+  network      low   VM2  dev-s42-027     284      2.28      4.36   yes   yes  yes  netOut (64%)
+  network      low   VM3  dev-s42-040     261      2.20      3.96   yes   yes  yes  netOut (40%)
+
+  candidate misses 19 of 36; by type {'cpu': 3, 'disk': 4, 'memory': 6, 'memory_ramp': 6}; by intensity {'low': 12, 'high': 7}
+  combined     n= 6 cand  6  live  6  z  6  median dur  274 s  median peak/cand 3.91
+  cpu          n= 6 cand  3  live  5  z  5  median dur  223 s  median peak/cand 0.98
+  disk         n= 6 cand  2  live  6  z  4  median dur  213 s  median peak/cand 0.78
+  memory       n= 6 cand  0  live  3  z  2  median dur  242 s  median peak/cand 0.62
+  memory_ramp  n= 6 cand  0  live  3  z  3  median dur  234 s  median peak/cand 0.56
+  network      n= 6 cand  6  live  6  z  6  median dur  260 s  median peak/cand 2.98
+  durations: missed median 228 s (min 181), caught median 261 s; window = 20 readings ~ 240 s

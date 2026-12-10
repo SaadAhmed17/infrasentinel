@@ -1,0 +1,36 @@
+﻿VM1: epochs run 50, best epoch 50, best val 0.004701
+   epoch  1: train 0.016104  val 0.007091
+   epoch  5: train 0.006918  val 0.006472
+   epoch 10: train 0.006122  val 0.005833
+   epoch 20: train 0.005538  val 0.005371
+   epoch 30: train 0.005200  val 0.005123
+   epoch 40: train 0.004875  val 0.004898
+   epoch 45: train 0.004745  val 0.004736
+   epoch 50: train 0.004665  val 0.004701
+   val change epochs 30->40: -4.4 % | train change -6.2 %
+   val change epochs 40->50: -4.0 % | train change -4.3 %
+   new best val in the last 10 epochs: 8
+VM2: epochs run 50, best epoch 50, best val 0.003894
+   epoch  1: train 0.013919  val 0.005858
+   epoch  5: train 0.005562  val 0.005137
+   epoch 10: train 0.005159  val 0.004970
+   epoch 20: train 0.004603  val 0.004502
+   epoch 30: train 0.004216  val 0.004242
+   epoch 40: train 0.004014  val 0.004162
+   epoch 45: train 0.003915  val 0.004004
+   epoch 50: train 0.003794  val 0.003894
+   val change epochs 30->40: -1.9 % | train change -4.8 %
+   val change epochs 40->50: -6.4 % | train change -5.5 %
+   new best val in the last 10 epochs: 7
+VM3: epochs run 50, best epoch 50, best val 0.005999
+   epoch  1: train 0.023246  val 0.009363
+   epoch  5: train 0.008756  val 0.008492
+   epoch 10: train 0.007824  val 0.007789
+   epoch 20: train 0.006889  val 0.007116
+   epoch 30: train 0.006379  val 0.006686
+   epoch 40: train 0.005902  val 0.006264
+   epoch 45: train 0.005720  val 0.006126
+   epoch 50: train 0.005560  val 0.005999
+   val change epochs 30->40: -6.3 % | train change -7.5 %
+   val change epochs 40->50: -4.2 % | train change -5.8 %
+   new best val in the last 10 epochs: 9
