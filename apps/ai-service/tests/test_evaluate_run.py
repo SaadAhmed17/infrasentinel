@@ -216,6 +216,9 @@ class TestRun(RunTest):
         self.assertEqual(len(r["coverage"]), 6)  # 3 events per server; normal periods are not events
         self.assertTrue(any("5 minutes" in a and "D26" in a for a in r["assumptions"]))
         self.assertTrue(any(x.startswith("Heartbeat gap") for x in r["limitations"]))
+        self.assertTrue(any(x.startswith("Check timing") and "25 s" in x for x in r["limitations"]))
+        self.assertTrue(any(x.startswith("Live alerts never resolve") and "K13" in x for x in r["limitations"]))
+        self.assertFalse(any("Sub-second" in a for a in r["assumptions"]))
         # normal time is scorable time only, never more than the labelled 3.5 h + benign per server
         for c in r["main"]["cells"]:
             self.assertLessEqual(c["normal_hours"], 2 * (3.5 + (4 * 60 + 200) / 3600) + 1e-9)

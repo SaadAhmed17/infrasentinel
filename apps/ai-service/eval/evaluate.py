@@ -282,7 +282,8 @@ def live_checks(artifacts: dict, df: pd.DataFrame, replay: pd.DataFrame, start, 
     window ending at the newest valid row is not gap-free or does not lie inside the
     newest INFERENCE_FETCH_ROWS rows. Otherwise its score is the replay score of that
     window. A test checks this against score_server check by check.
-    Sub-second effects (the order of rules inside one tick, insert latency) are ignored.
+    Each check is taken exactly at its tick; live queries can run up to ~25 s later (seen in
+    the real-alert cross-check), so live and simulated alerts can differ by one check.
     Returns columns timestamp (check time), error, any baseline score columns of the
     replay, valid_until (= the next check)."""
     df = _sorted(df)

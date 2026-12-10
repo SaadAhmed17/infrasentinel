@@ -8,8 +8,8 @@ ASSUMPTIONS = [
     ("Main result simulates the live rule engine: one check every 30 s at :00 and :30 of the API clock "
     "(@Cron EVERY_30_SECONDS), with the same rules as live scoring (newest reading at most 60 s old, a "
     "gap-free window of 20 readings inside the newest 60 rows). k = consecutive 30 s checks above the "
-    "threshold; a check without a score breaks the run. Sub-second effects (the order of rules inside "
-    "one tick, insert latency) are ignored."),
+    "threshold; a check without a score breaks the run. Each check is evaluated as if it ran exactly at "
+    "its tick; the real check's queries can run later (see the known limitation on check timing)."),
     ("Duplicate suppression is simulated: no new alert is raised while one is open for the server. Live "
     "alerts stay OPEN until someone resolves the incident, which data cannot replay, so a simulated alert "
     "is assumed to close after more than 5 minutes with no alarm (owner-approved 2026-12-10, D26)."),
@@ -74,6 +74,16 @@ def limitations(validation_windows: dict, rules: list[dict] | None = None) -> li
         "Events of one session share conditions, so the true uncertainty is somewhat larger."),
         ("VM clocks are not NTP-synced. Each label measures the API-VM clock offset at its start and "
         "end, so labels are in API time, the same clock that stamps Metric rows."),
+        ("Check timing: the simulation evaluates each check exactly at :00 or :30, but a live check runs "
+        "its database queries one after another and can read the data up to about 25 s after the tick "
+        "(seen in the real-alert cross-check: one alert was created 25 s after its tick). Live and "
+        "simulated alerts can therefore differ by one check (30 s); alert counts are essentially unaffected."),
+        ("Live alerts never resolve by themselves (known issue K13, to fix after the evaluation). One stale "
+        "OPEN alert silently blocks every new alert of that rule on that server until someone resolves its "
+        "incident: during the dev period, alerts left open since 2026-12-05 and 2026-12-07 blocked 6 of 8 "
+        "static-rule firing starts. The simulation instead closes an alert after more than 5 minutes "
+        "without an alarm (assumption 2), so it counts the alerts an operator would see if alerts were "
+        "resolved; the live system as run showed fewer."),
         *rule_notes,
     ]
 
