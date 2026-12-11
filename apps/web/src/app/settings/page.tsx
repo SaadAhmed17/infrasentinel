@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 
@@ -40,8 +39,7 @@ function SettingsContent() {
   return (
     <div className="min-h-screen bg-gray-50 p-8">
       <div className="mx-auto max-w-md">
-        <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">← Dashboard</Link>
-        <h1 className="mt-1 mb-6 text-xl font-semibold">Settings</h1>
+        <h1 className="mb-6 text-xl font-semibold">Settings</h1>
 
         <div className="rounded-lg border bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-lg font-medium">Change Password</h2>

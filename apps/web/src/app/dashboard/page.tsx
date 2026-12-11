@@ -28,7 +28,7 @@ interface DashboardSummary {
 const ROLES = ['OWNER', 'ADMIN', 'SECURITY_ANALYST', 'DEVOPS_ENGINEER', 'DEVELOPER', 'VIEWER'];
 
 function DashboardContent() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState('');
   const [showInviteForm, setShowInviteForm] = useState(false);
@@ -86,22 +86,7 @@ function DashboardContent() {
   return (
     <div className="min-h-screen bg-gray-50 p-8">
       <div className="mx-auto max-w-3xl">
-        <div className="mb-6 flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold">InfraSentinel Dashboard</h1>
-            <p className="text-sm text-gray-600">Logged in as {user?.email} ({user?.role})</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link href="/servers" className="text-sm text-blue-600 hover:underline">Servers</Link>
-            <Link href="/rules" className="text-sm text-blue-600 hover:underline">Rules</Link>
-            <Link href="/incidents" className="text-sm text-blue-600 hover:underline">Incidents</Link>
-            <Link href="/assistant" className="text-sm text-blue-600 hover:underline">Assistant</Link>
-            <Link href="/settings" className="text-sm text-blue-600 hover:underline">Settings</Link>
-            <button onClick={logout} className="rounded-md border px-4 py-2 text-sm hover:bg-gray-100">
-              Log out
-            </button>
-          </div>
-        </div>
+        <h1 className="mb-6 text-xl font-semibold">Dashboard</h1>
 
         {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 

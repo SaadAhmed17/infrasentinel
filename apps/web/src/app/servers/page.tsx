@@ -89,12 +89,7 @@ function ServersContent() {
     <div className="min-h-screen bg-gray-50 p-8">
       <div className="mx-auto max-w-3xl">
         <div className="mb-6 flex items-center justify-between">
-          <div>
-            <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">
-              ← Dashboard
-            </Link>
-            <h1 className="mt-1 text-xl font-semibold">Servers</h1>
-          </div>
+          <h1 className="text-xl font-semibold">Servers</h1>
           <button
             onClick={() => setShowCreateForm(!showCreateForm)}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"

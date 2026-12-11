@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { autoResolvedAt, describeAlert } from '@/lib/alert-details';
@@ -91,8 +90,7 @@ function IncidentsContent() {
   return (
     <div className="min-h-screen bg-gray-50 p-8">
       <div className="mx-auto max-w-3xl">
-        <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">← Dashboard</Link>
-        <h1 className="mt-1 mb-6 text-xl font-semibold">Incidents</h1>
+        <h1 className="mb-6 text-xl font-semibold">Incidents</h1>
 
         {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 

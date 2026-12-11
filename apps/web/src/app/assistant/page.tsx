@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 
@@ -77,10 +76,7 @@ function AssistantContent() {
     <div className="flex min-h-screen flex-col bg-gray-50 p-8">
       <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
         <div className="mb-6 flex items-center justify-between">
-          <div>
-            <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">← Dashboard</Link>
-            <h1 className="mt-1 text-xl font-semibold">AI Incident Assistant</h1>
-          </div>
+          <h1 className="text-xl font-semibold">AI Incident Assistant</h1>
           <button
             onClick={handleReindex}
             disabled={reindexing}

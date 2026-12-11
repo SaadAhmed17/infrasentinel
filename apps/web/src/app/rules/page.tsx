@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 
@@ -190,10 +189,7 @@ function RulesContent() {
     <div className="min-h-screen bg-gray-50 p-8">
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 flex items-center justify-between">
-          <div>
-            <Link href="/dashboard" className="text-sm text-blue-600 hover:underline">← Dashboard</Link>
-            <h1 className="mt-1 text-xl font-semibold">Rules</h1>
-          </div>
+          <h1 className="text-xl font-semibold">Rules</h1>
           <button onClick={() => { if (editingRuleId) resetForm(); else setShowForm(!showForm)}} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
             + New Rule
           </button>
