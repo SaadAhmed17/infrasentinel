@@ -37,6 +37,9 @@ export function lastSeenAt(alert: {
 @Injectable()
 export class RuleEngineService {
   private readonly logger = new Logger(RuleEngineService.name);
+  // When this API process started. Auto-resolve waits one full AUTO_RESOLVE_AFTER_MS after
+  // it, see autoResolveClearedAlerts.
+  private readonly startedAt = Date.now();
 
   constructor(
     private prisma: PrismaService,
@@ -225,9 +228,16 @@ export class RuleEngineService {
    * for AUTO_RESOLVE_AFTER_MS, then resolve each of their incidents that is still OPEN
    * and has no unresolved alert left. An INVESTIGATING incident is left to the person
    * working on it.
+   *
+   * Nothing is resolved in the first AUTO_RESOLVE_AFTER_MS after the API starts: while the
+   * API was stopped no rule refreshed lastSeenAt, so after a long stop every alert would
+   * look "clear for 10 minutes" even if its condition is still true (an offline server's
+   * heartbeat alert was closed and opened again as a new incident).
    */
   @Cron(CronExpression.EVERY_MINUTE)
   async autoResolveClearedAlerts(now: Date = new Date()) {
+    if (now.getTime() - this.startedAt < AUTO_RESOLVE_AFTER_MS) return;
+
     const openAlerts = await this.prisma.alert.findMany({
       where: {
         status: 'OPEN',

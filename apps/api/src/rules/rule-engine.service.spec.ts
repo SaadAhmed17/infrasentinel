@@ -150,9 +150,10 @@ describe('RuleEngineService', () => {
   });
 
   describe('auto-resolve', () => {
-    const now = new Date('2026-12-11T12:00:00.000Z');
-    const ago = (ms: number) => new Date(now.getTime() - ms);
     const minute = 60 * 1000;
+    // Two hours after the tests start, so the API counts as long started (see the start-up tests).
+    const now = new Date(Date.now() + 120 * minute);
+    const ago = (ms: number) => new Date(now.getTime() - ms);
 
     function alert(id: string, seenMsAgo: number | null, incidentId?: string) {
       return {
@@ -234,6 +235,40 @@ describe('RuleEngineService', () => {
       await service.autoResolveClearedAlerts(now);
       expect(prisma.alert.update).not.toHaveBeenCalled();
       expect(prisma.incident.updateMany).not.toHaveBeenCalled();
+    });
+
+    describe('right after the API starts', () => {
+      // An alert last refreshed 11 minutes before "now": normally old enough to resolve.
+      function staleAlertAt(at: Date) {
+        return {
+          id: 'still-true-but-not-refreshed',
+          incidentId: 'inc',
+          createdAt: new Date(at.getTime() - 60 * minute),
+          details: {
+            lastSeenAt: new Date(at.getTime() - 11 * minute).toISOString(),
+          },
+        };
+      }
+
+      it('resolves nothing in the first 10 minutes, because no rule has refreshed lastSeenAt yet', async () => {
+        const soonAfterStart = new Date(Date.now() + 9 * minute);
+        prisma.alert.findMany.mockResolvedValue([staleAlertAt(soonAfterStart)]);
+
+        await service.autoResolveClearedAlerts(soonAfterStart);
+
+        expect(prisma.alert.findMany).not.toHaveBeenCalled();
+        expect(prisma.alert.update).not.toHaveBeenCalled();
+        expect(prisma.incident.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('resolves as usual once the API has been running for 10 minutes', async () => {
+        const later = new Date(Date.now() + AUTO_RESOLVE_AFTER_MS + minute);
+        prisma.alert.findMany.mockResolvedValue([staleAlertAt(later)]);
+
+        await service.autoResolveClearedAlerts(later);
+
+        expect(prisma.alert.update).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('falls back to the creation time when lastSeenAt is missing or invalid', () => {
