@@ -23,7 +23,9 @@ export default function RootLayout({
 }>) {
   return (
     // suppressHydrationWarning: the script above may add the "dark" class before React loads.
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    // data-scroll-behavior: Next.js turns the smooth scrolling in globals.css off while it
+    // changes page, so a new page opens at the top at once instead of scrolling there.
+    <html lang="en" className={inter.variable} suppressHydrationWarning data-scroll-behavior="smooth">
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
