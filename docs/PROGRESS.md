@@ -38,7 +38,9 @@ Current status, verified results, known issues and next steps. Feature history l
 | Alert → incident correlation | Partial: groups all uncorrelated alerts per org + server each minute; the comment mentions a 5-minute window, but no window is applied | `correlateAlertsIntoIncidents` |
 | Incident status (Open/Investigating/Resolved) with alert cascade | Done | `incidents.service.ts` |
 | Rules UI (create/edit/delete/toggle/presets), Incidents UI, Dashboard | Done; restyled 2026-12-11/12 (see below) | `apps/web/src/app/*` |
-| Public home, About and Contact pages | Done 2026-12-12 | `app/page.tsx`, `app/about/`, `app/contact/` |
+| Public home, About and Contact pages | Done 2026-12-12; home rebuilt the same day as a one-page product site (see below) | `app/page.tsx`, `app/about/`, `app/contact/`, `components/landing/` |
+| In-app alert bell (new open alerts, refreshed every 15 s) | Done 2026-12-12 | `components/notification-bell.tsx` |
+| Light and dark theme | Done 2026-12-12 | `app/globals.css`, `components/theme-toggle.tsx` |
 | Notifications (email) | Not started | |
 | Remaining attack categories (9 of 15) | Not started | see Development Plan, Stage 3 |
 
@@ -340,9 +342,13 @@ Frontend only: the same API calls, and no backend change. Each area was checked 
 - **Layout:** a sidebar with a slim top bar (email, role, Log out). The ☰ button hides the sidebar, and the page links then move into the top bar. On small screens the sidebar slides in over the page.
 - **Dashboard:** 4 equal clickable cards (Servers Online → Servers, Open Incidents → Incidents on the Open tab, Active Rules → Rules, Servers Offline → Servers filtered to offline). An Open Alerts list (from `GET /incidents`) where each row opens its incident, expanded and highlighted. Everything refreshes every 15 s.
 - **Other signed-in pages:** Incidents, Servers, server detail (LSTM panel with error vs threshold, latest values, recoloured charts), Rules (presets inside the form, on/off switch), Assistant (chat bubbles, sources with badges) and Settings (account card) restyled.
-- **Sign-in pages:** login, signup and accept-invite share one branded layout.
-- **Public pages:** a home page at `/` (signed-in visitors get "Open dashboard"), About (project, supervisor, team) and Contact (email, GitHub, LinkedIn; information only, no form).
-- **Checks:** `eslint`, `tsc --noEmit` and `next build` passed after every commit; every page returned 200 from the dev server.
+- **Sign-in pages:** login, signup and accept-invite share one branded layout. Its side panel follows the theme (light indigo/cyan in light, the app's dark surface in dark).
+- **Public pages (replaced on 2026-12-12, see the next bullet):** a home page at `/`, About and Contact.
+- **One-page home site (2026-12-12):** `/` is now a product landing page: an animated hero (grid, drifting glows, server nodes linked to a central sentinel with moving data pulses; CSS and inline SVG, works offline), the problem, 8 features, how it works (4 steps and the tech stack), a 3-tab product preview labelled "Illustration, not live data", a short About (team, supervisor) and Contact. The header links scroll smoothly to each section, sections fade in, and everything stands still when the system asks for reduced motion. No new libraries. `/about` (goals, architecture, team) and `/contact` (channels, topics, department) are fuller pages in the same style. Team and contact details live in one file, `lib/site-content.ts`.
+- **Evaluation numbers not shown publicly:** an evaluation section was built from the numbers in this file and then removed by owner decision, so the public site shows no development-set results. The numbers stay in this document.
+- **Light and dark theme (2026-12-12):** a sun/moon switch in the app's top bar, on the sign-in pages and in the public header; light is the default, and the choice is saved in the browser (`theme` in localStorage). A small script in `layout.tsx` applies a saved dark theme before the first paint. `globals.css` redefines Tailwind's colour variables under `.dark` (slate flipped, pale tints see-through, dark text shades lightened, plus a few direct overrides), so the page files did not need dark variants. The sidebar keeps its dark look through the `stay-dark` class.
+- **Alert bell (2026-12-12):** in the top bar. The red number counts open alerts newer than the user's last "Mark all as seen" (saved in the browser, per user, as the newest alert's own time). The dropdown lists the newest 8 open alerts (rule, server, time, severity); clicking one opens its incident. It reuses `GET /incidents` and refreshes every 15 s. The Incidents page now also opens a linked incident when the link is clicked from the Incidents page itself.
+- **Checks:** `eslint`, `tsc --noEmit` and `next build` passed after every commit; every page returned 200 from the dev server. The owner checked each commit visually, in both themes from the theme commit on.
 - **Running the demo from production builds:** `pnpm --filter api build`, then `pnpm --filter api start:prod`. Start the ai-service with uvicorn on the port that the API's local `AI_SERVICE_URL` points to (8000 by default). Then run `pnpm --filter web build` and `pnpm --filter web start`.
 
 ### Frozen models protected (2026-12-10)
