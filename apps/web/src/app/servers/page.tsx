@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 
@@ -33,7 +34,27 @@ function timeSince(dateStr: string | null) {
   return `${Math.floor(seconds / 3600)}h ago`;
 }
 
+// "Offline" means every server that is not ONLINE (OFFLINE or never connected), the same
+// count as the dashboard's "Servers Offline" card, which links here with ?status=OFFLINE.
+type Filter = 'ALL' | 'ONLINE' | 'OFFLINE';
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'ALL', label: 'All' },
+  { key: 'ONLINE', label: 'Online' },
+  { key: 'OFFLINE', label: 'Offline' },
+];
+
+function matchesFilter(s: Server, filter: Filter) {
+  if (filter === 'ONLINE') return s.status === 'ONLINE';
+  if (filter === 'OFFLINE') return s.status !== 'ONLINE';
+  return true;
+}
+
 function ServersContent() {
+  const params = useSearchParams();
+  const statusParam = params.get('status');
+  const [filter, setFilter] = useState<Filter>(
+    statusParam === 'ONLINE' || statusParam === 'OFFLINE' ? statusParam : 'ALL',
+  );
   const [servers, setServers] = useState<Server[]>([]);
   const [error, setError] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -136,6 +157,25 @@ function ServersContent() {
           </form>
         )}
 
+        <div className="mb-4 flex gap-2">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              onClick={() => setFilter(f.key)}
+              className={`rounded-full px-3 py-1 text-sm font-medium ring-1 ring-inset transition-colors ${
+                filter === f.key
+                  ? 'bg-indigo-600 text-white ring-indigo-600'
+                  : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {f.label}
+              <span className={`ml-1.5 text-xs ${filter === f.key ? 'text-indigo-100' : 'text-slate-400'}`}>
+                {servers.filter((s) => matchesFilter(s, f.key)).length}
+              </span>
+            </button>
+          ))}
+        </div>
+
         <div className="rounded-lg border bg-white p-6 shadow-sm">
           {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
           <table className="w-full text-sm">
@@ -148,7 +188,7 @@ function ServersContent() {
               </tr>
             </thead>
             <tbody>
-              {servers.map((s) => (
+              {servers.filter((s) => matchesFilter(s, filter)).map((s) => (
                 <tr key={s.id} className="border-b last:border-0">
                   <td className="py-2">
                     {editingServerId === s.id ? (
@@ -209,6 +249,13 @@ function ServersContent() {
                   </td>
                 </tr>
               )}
+              {servers.length > 0 && !servers.some((s) => matchesFilter(s, filter)) && (
+                <tr>
+                  <td colSpan={4} className="py-4 text-center text-gray-400">
+                    No {filter.toLowerCase()} servers.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -220,7 +267,10 @@ function ServersContent() {
 export default function ServersPage() {
   return (
     <ProtectedRoute>
-      <ServersContent />
+      {/* useSearchParams needs a Suspense boundary in a statically built page */}
+      <Suspense>
+        <ServersContent />
+      </Suspense>
     </ProtectedRoute>
   );
 }

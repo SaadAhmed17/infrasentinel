@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { autoResolvedAt, describeAlert } from '@/lib/alert-details';
@@ -52,21 +53,55 @@ function statusColor(s: string) {
   }
 }
 
+const TAB_KEYS: TabKey[] = ['OPEN', 'INVESTIGATING', 'RESOLVED'];
+
 function IncidentsContent() {
+  // Links from the dashboard: ?status=OPEN opens that tab; ?incident=<id> opens the tab the
+  // incident is in, expands it and scrolls to it.
+  const params = useSearchParams();
+  const linkedId = params.get('incident');
+  const statusParam = params.get('status') as TabKey | null;
+
   const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [activeTab, setActiveTab] = useState<TabKey>('OPEN');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>(
+    statusParam && TAB_KEYS.includes(statusParam) ? statusParam : 'OPEN',
+  );
+  const [expandedId, setExpandedId] = useState<string | null>(linkedId);
   const [error, setError] = useState('');
+  const linkedTabSet = useRef(false);
+  const linkedScrolled = useRef(false);
 
   function loadIncidents() {
-    apiClient.get<Incident[]>('/incidents').then(setIncidents).catch((err) => setError(err.message));
+    apiClient
+      .get<Incident[]>('/incidents')
+      .then((list) => {
+        setIncidents(list);
+        const linked = linkedId ? list.find((i) => i.id === linkedId) : undefined;
+        if (linked && !linkedTabSet.current) {
+          linkedTabSet.current = true;
+          setActiveTab(linked.status as TabKey);
+        }
+      })
+      .catch((err) => setError(err.message));
   }
 
   useEffect(() => {
     loadIncidents();
     const interval = setInterval(loadIncidents, 15000);
     return () => clearInterval(interval);
+    // loads once on mount and then every 15 s; the linked incident comes from the URL at mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Once the linked incident is on screen, scroll it into view (only the first time).
+  useEffect(() => {
+    if (!linkedId || linkedScrolled.current) return;
+    const el = document.getElementById(`incident-${linkedId}`);
+    if (el) {
+      linkedScrolled.current = true;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [incidents, activeTab, linkedId]);
 
   async function updateStatus(incidentId: string, status: string) {
     await apiClient.patch(`/incidents/${incidentId}/status`, { status });
@@ -112,7 +147,11 @@ function IncidentsContent() {
 
         <div className="space-y-3">
           {visibleIncidents.map((inc) => (
-            <div key={inc.id} className="rounded-lg border bg-white shadow-sm">
+            <div
+              key={inc.id}
+              id={`incident-${inc.id}`}
+              className={`rounded-lg border bg-white shadow-sm ${inc.id === linkedId ? 'ring-2 ring-indigo-400' : ''}`}
+            >
               <button
                 onClick={() => setExpandedId(expandedId === inc.id ? null : inc.id)}
                 className="flex w-full items-center justify-between p-4 text-left"
@@ -193,7 +232,10 @@ function IncidentsContent() {
 export default function IncidentsPage() {
   return (
     <ProtectedRoute>
-      <IncidentsContent />
+      {/* useSearchParams needs a Suspense boundary in a statically built page */}
+      <Suspense>
+        <IncidentsContent />
+      </Suspense>
     </ProtectedRoute>
   );
 }
