@@ -1,8 +1,11 @@
 'use client';
 
 import { Suspense, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { LinkIcon } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
+import { AUTH_BUTTON, AUTH_ERROR, AUTH_INPUT, AUTH_LABEL, AuthLayout } from '@/components/auth-layout';
 
 function AcceptInviteForm() {
   const searchParams = useSearchParams();
@@ -50,57 +53,46 @@ function AcceptInviteForm() {
 
   if (!token) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-red-600">
-          This invitation link is missing a token. Please check the link you were sent.
-        </p>
-      </div>
+      <AuthLayout title="Invitation link incomplete">
+        <div className="flex flex-col items-center text-center">
+          <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+            <LinkIcon className="size-6" aria-hidden />
+          </span>
+          <p className="text-sm text-slate-700">
+            This invitation link is missing a token. Please check the link you were sent.
+          </p>
+          <Link href="/login" className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-700">
+            Go to sign in
+          </Link>
+        </div>
+      </AuthLayout>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
-      <div className="w-full max-w-sm rounded-lg border bg-white p-8 shadow-sm">
-        <h1 className="mb-6 text-2xl font-semibold">
-          Join your team on InfraSentinel
-        </h1>
+    <AuthLayout title="Join your team on InfraSentinel" subtitle="Set a password to accept this invitation.">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={AUTH_LABEL}>Password</label>
+          <input
+            type="password"
+            required
+            minLength={8}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className={AUTH_INPUT}
+          />
+          <p className="mt-1 text-xs text-slate-500">At least 8 characters.</p>
+        </div>
 
-        <p className="mb-4 text-sm text-gray-600">
-          Set a password to accept this invitation.
-        </p>
+        {error && <p className={AUTH_ERROR}>{error}</p>}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Password
-            </label>
-
-            <input
-              type="password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          {error && (
-            <p className="text-sm text-red-600">
-              {error}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-md bg-blue-600 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {loading ? 'Joining...' : 'Accept & Join'}
-          </button>
-        </form>
-      </div>
-    </div>
+        <button type="submit" disabled={loading} className={AUTH_BUTTON}>
+          {loading ? 'Joining...' : 'Accept & Join'}
+        </button>
+      </form>
+    </AuthLayout>
   );
 }
 
@@ -108,7 +100,7 @@ export default function AcceptInvitePage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center">
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
           Loading...
         </div>
       }
