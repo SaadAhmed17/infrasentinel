@@ -211,6 +211,18 @@ The removed periods also cut the timeline, so no training or validation window s
 
 *Why:* one stale OPEN alert silently blocked every later alert of its rule and server. During the dev period that hid 6 of 8 rule firings, and in a live demo it would hide repeated scenarios.
 
+**D31. The live LSTM stays; the retrained candidate is not promoted (2026-12-11, by the rule fixed in advance).**
+- **The candidate:** trained on quiet data from 2026-12-07 to 2026-12-10 06:47 (normal period and benign windows kept; faults, unlabelled load and list A excluded with buffers), up to 150 epochs, in `artifacts_candidate/` (git-ignored). `artifacts/` was never changed.
+- **Dev sanity check (biased for the candidate, which trained on the dev quiet days):** at P99 × 1.25 it matched the live model's recall (80.6 %) with fewer false alarms (2.68 vs 7.04 per server-day). That could not prove it better.
+- **Fresh-data check (new to both models), with the promote rule written down before the data existed:** promote the candidate at P99 × 1.25 only if it raises no more alerts than the live model (P95 × 1, k = 1) in the quiet and admin windows and catches every demo fault the live model catches.
+  - Quiet night (2026-12-10 20:40 → 2026-12-11 05:02, three VMs): live 3 alerts, candidate 4 (all on VM3, where the live model stayed silent).
+  - Admin session (SSH, `ls`, `df -h`, `top`, `apt list`, `nano`): 2 alerts each.
+  - Demo faults on VM1 (network 20 MB/s, CPU 90 %, combined): both caught all three.
+  - Result: 6 alerts vs 5, so the rule says keep the live model.
+- **Evidence:** `eval/analysis/output/candidate_vs_live_dev.txt` and `eval/analysis/output/fresh_data_check_2026-12-11.txt`.
+
+*Why:* promotion needed clear evidence of improvement on data neither model had seen. The candidate's tighter fit on three quiet days made it more sensitive to small changes on VM3, so it was not clearly better.
+
 ## RAG assistant
 
 **D14. pgvector in the same Postgres database, not a separate vector DB.**

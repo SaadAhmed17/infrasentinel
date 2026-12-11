@@ -286,10 +286,25 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 - **Enforced in code:** the final test run refuses any other setting.
 - **Evaluation status:** no test result yet. The sealed test (a new fault round on fresh data, the frozen models, these settings) is planned after the presentation on 2026-12-14.
 
+### Candidate live model checked, live model kept (2026-12-11)
+- **Decision (D31):** the live LSTM in `artifacts/` stays. The candidate retrained on recent quiet data raised more alerts on fresh data (6 vs 5 in the quiet night and admin session) and caught the same demo faults, so the rule fixed in advance says keep the live model.
+- **Live model on fresh data (P95 × 1, k = 1):**
+  - Quiet night (three VMs, about 8.4 h each): 3 alerts.
+  - Admin session: alerts on VM1 and VM2 (SSH login and commands look unusual to it).
+  - Demo faults on VM1: network alert after 14 s, CPU after 28 s (the static High CPU rule also fired), combined after 26 s.
+- **Auto-resolve (D30) verified live:**
+  - The InfraServer01–03 heartbeat alerts and incidents resolved by themselves at 20:33 UTC, about 10 minutes after the agents came back.
+  - Every LSTM and CPU alert since then resolved about 10 minutes after its condition cleared.
+  - Offline servers (Hashim-Laptop, InfraServer04) correctly stay open.
+- **Demo advice:**
+  - Run network, CPU and combined faults.
+  - Start each scenario at least 12 minutes after the previous one ended, so its alert has auto-resolved.
+  - Do SSH/admin work well before showing a scenario, because it can raise its own LSTM alert.
+
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
 - **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.
-- **Backup to do (owner):** copy `eval/frozen_models/` to `C:\InfraSentinel-backup` and Google Drive, like the snapshot; it is not in git.
+- **Backup (done, owner, 2026-12-11):** `eval/frozen_models/` copied to `C:\InfraSentinel-backup` and Google Drive, like the snapshot; it is not in git.
 
 **Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
 
