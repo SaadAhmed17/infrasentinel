@@ -13,23 +13,17 @@ import { PROJECT } from '@/lib/site-content';
 const SECTION_LINKS = [
   { href: '/#features', label: 'Features' },
   { href: '/#how-it-works', label: 'How it works' },
-  { href: '/#evaluation', label: 'Evaluation' },
+  { href: '/#preview', label: 'Preview' },
   { href: '/#about', label: 'About' },
   { href: '/#contact', label: 'Contact' },
 ];
 
-/**
- * Sign-in buttons for visitors; "Open dashboard" for someone already signed in.
- * tone="dark" is for dark backgrounds (the hero and the closing banner).
- */
-export function AuthActions({ size = 'sm', tone = 'light' }: { size?: 'sm' | 'lg'; tone?: 'light' | 'dark' }) {
+/** Sign-in buttons for visitors; "Open dashboard" for someone already signed in. */
+export function AuthActions({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
   const { user, loading } = useAuth();
   const pad = size === 'lg' ? 'px-5 py-3 text-base' : 'px-4 py-2 text-sm';
   const primary = `inline-flex items-center gap-2 rounded-lg bg-indigo-600 font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 ${pad}`;
-  const secondary =
-    tone === 'dark'
-      ? `inline-flex items-center rounded-lg border border-white/20 bg-white/5 font-medium text-white backdrop-blur transition-colors hover:bg-white/10 ${pad}`
-      : `inline-flex items-center rounded-lg border border-slate-300 bg-white font-medium text-slate-700 transition-colors hover:bg-slate-50 ${pad}`;
+  const secondary = `inline-flex items-center rounded-lg border border-slate-300 bg-white font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 ${pad}`;
 
   // Until the saved session is read, keep the space without showing the wrong buttons.
   if (loading) return <span className={`inline-block ${size === 'lg' ? 'h-12 w-48' : 'h-9 w-40'}`} aria-hidden />;
@@ -61,7 +55,7 @@ function PublicHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-background/80 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-6">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-6 lg:px-8">
         <Link href="/" onClick={() => setOpen(false)}>
           <Logo />
         </Link>
@@ -124,7 +118,6 @@ const FOOTER_COLUMNS = [
       { href: '/#features', label: 'Features' },
       { href: '/#how-it-works', label: 'How it works' },
       { href: '/#preview', label: 'Preview' },
-      { href: '/#evaluation', label: 'Evaluation' },
     ],
   },
   {
@@ -146,7 +139,7 @@ const FOOTER_COLUMNS = [
 function PublicFooter() {
   return (
     <footer className="border-t border-slate-200 bg-white">
-      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-12 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+      <div className="mx-auto grid max-w-7xl gap-10 px-6 py-12 md:grid-cols-[1.4fr_repeat(3,1fr)] lg:px-8">
         <div>
           <Logo />
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-slate-500">
@@ -169,7 +162,7 @@ function PublicFooter() {
         ))}
       </div>
       <div className="border-t border-slate-100">
-        <p className="mx-auto max-w-6xl px-6 py-5 text-xs text-slate-500">
+        <p className="mx-auto max-w-7xl px-6 py-5 text-xs text-slate-500 lg:px-8">
           Final Year Project · {PROJECT.degree} · {PROJECT.department}, {PROJECT.university}
         </p>
       </div>

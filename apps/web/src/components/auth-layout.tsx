@@ -23,29 +23,31 @@ export function AuthLayout({
 }) {
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <aside className="stay-dark relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 lg:flex">
-        <div className="pointer-events-none absolute -top-32 -right-32 size-96 rounded-full bg-indigo-500/25 blur-3xl" aria-hidden />
-        <div className="pointer-events-none absolute -bottom-40 -left-24 size-96 rounded-full bg-cyan-400/15 blur-3xl" aria-hidden />
+      {/* Follows the theme: a soft indigo/cyan panel in light, the same dark surface as the form side in dark. */}
+      <aside className="relative hidden w-[44%] max-w-xl grid-rows-[auto_1fr_auto] overflow-hidden border-r border-slate-200 bg-white bg-gradient-to-br from-indigo-50 via-transparent to-cyan-50 p-10 lg:grid">
+        <div className="hero-grid pointer-events-none absolute inset-0" aria-hidden />
+        <div className="pointer-events-none absolute -top-32 -right-32 size-96 rounded-full bg-indigo-400/20 blur-3xl" aria-hidden />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 size-96 rounded-full bg-cyan-400/20 blur-3xl" aria-hidden />
 
-        <Link href="/" className="relative">
-          <Logo light />
+        <Link href="/" className="relative w-fit">
+          <Logo />
         </Link>
 
-        <div className="relative">
-          <h2 className="text-3xl font-semibold leading-tight tracking-tight text-white">
+        <div className="relative self-center">
+          <h2 className="text-3xl leading-tight font-semibold tracking-tight text-slate-900">
             Monitor every server.
             <br />
-            <span className="bg-gradient-to-r from-indigo-300 to-cyan-300 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-indigo-600 to-cyan-500 bg-clip-text text-transparent dark:from-indigo-300 dark:to-cyan-300">
               Catch incidents early.
             </span>
           </h2>
           <ul className="mt-8 space-y-4">
             {POINTS.map(({ icon: Icon, text }) => (
-              <li key={text} className="flex items-start gap-3 text-sm text-slate-300">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-cyan-300">
+              <li key={text} className="flex items-start gap-3 text-sm text-slate-600">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200">
                   <Icon className="size-4" aria-hidden />
                 </span>
-                <span className="pt-1.5">{text}</span>
+                <span className="pt-2">{text}</span>
               </li>
             ))}
           </ul>

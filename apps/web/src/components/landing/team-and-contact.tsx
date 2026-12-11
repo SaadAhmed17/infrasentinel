@@ -11,19 +11,17 @@ export function SectionHeading({
   title,
   text,
   center = false,
-  dark = false,
 }: {
   eyebrow: string;
   title: string;
   text?: string;
   center?: boolean;
-  dark?: boolean; // on a stay-dark background
 }) {
   return (
-    <Reveal className={center ? 'mx-auto max-w-2xl text-center' : 'max-w-2xl'}>
-      <p className={`text-sm font-semibold tracking-wider uppercase ${dark ? 'text-cyan-300' : 'text-indigo-600'}`}>{eyebrow}</p>
-      <h2 className={`mt-3 text-3xl font-semibold tracking-tight sm:text-4xl ${dark ? 'text-white' : 'text-slate-900'}`}>{title}</h2>
-      {text && <p className={`mt-4 text-lg leading-relaxed ${dark ? 'text-slate-400' : 'text-slate-600'}`}>{text}</p>}
+    <Reveal className={center ? 'mx-auto max-w-3xl text-center' : 'max-w-2xl'}>
+      <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">{eyebrow}</p>
+      <h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">{title}</h2>
+      {text && <p className="mt-4 text-lg leading-relaxed text-slate-600">{text}</p>}
     </Reveal>
   );
 }
