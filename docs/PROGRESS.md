@@ -50,8 +50,8 @@ Current status, verified results, known issues and next steps. Feature history l
 | Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
 | Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev labels complete (51: 36 faults, 12 benign, 3 × 24 h normal); M2 implemented 2026-12-09; M3 done 2026-12-10 (not yet run on real data); M4–M9 pending |
 | Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
-| RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done | `rag.py`, `assistant/page.tsx` |
-| Auto-index on incident creation | Partial: race with alert linking (K4); not re-indexed on status change (K5) | |
+| RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done; reworked 2026-12-11 (live status, retrieval of open and last-24-h incidents, plain-text answers; D15, D16) | `rag.py`, `assistant/page.tsx`; 9 tests in `tests/test_rag.py` |
+| Auto-index on incident creation | Done: indexed after its alerts are linked (K4 fixed); status read live at query time (K5 fixed) | |
 
 ### Attack detections reported (Claimed)
 
@@ -76,15 +76,15 @@ README/CHANGELOG report real-data detection of SSH brute-force, web-login brute-
 
 ## Known issues
 
-Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LSTM reliability package; the rest are open.
+Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11. The rest are open.
 
 | ID | Severity | Issue | Location |
 |---|---|---|---|
 | K1 | High (security) | `GET /servers/:id/metrics` returns the full `server` row, **including `apiKey`**, to any org member (including VIEWER). The web UI does not display it, but the JSON response contains it. | `servers.service.ts` `getServerMetrics` |
 | K2 | Medium (tenancy) | Events with `organizationId = null` (login failures for unknown emails, unauthenticated API requests) are matched by **every** org's `EVENT_FREQUENCY` / `CREDENTIAL_STUFFING` / `UNUSUAL_ACCESS` rules (`OR: [{organizationId}, {organizationId: null}]`). One tenant's alerts can contain other tenants' attempted emails and IPs. | `rule-engine.service.ts` |
 | K3 | **Fixed (Stage 1)**: `train.py` now uses `copy.deepcopy(model.state_dict())`, with a test | Was: `best_model_state = model.state_dict()` stores references, not a copy, so later epochs overwrite it. The "restore best model" step therefore keeps the **last** epoch's weights. `best_val_loss` in `config.json` does not match the saved weights. | `train.py` |
-| K4 | Low | The incident is indexed for RAG (`void ragService.indexIncident`) **before** its alerts are linked (`alert.updateMany`), so the embedded summary may miss its alerts. | `correlateAlertsIntoIncidents` |
-| K5 | Low | Incident status changes are not re-embedded, so the RAG may report stale status until a manual "Reindex". | `incidents.service.ts` |
+| K4 | **Fixed (2026-12-11)**: indexing now runs after `alert.updateMany`, with a test | Was: the incident was indexed for RAG (`void ragService.indexIncident`) **before** its alerts were linked, so the embedded summary could miss its alerts. On 2026-12-11, 6 of 95 stored summaries had no alert; after a Reindex all 98 match their linked alerts. | `correlateAlertsIntoIncidents` |
+| K5 | **Fixed (2026-12-11)**: at query time the summary's status line is replaced with the incident's current status, with tests | Was: incident status changes were not re-embedded, so the RAG reported stale status (for example OPEN for auto-resolved incidents) until a manual "Reindex". | `rag.py` `with_live_status` |
 | K6 | Low | The threshold (95th percentile) is calibrated on the same validation split used for early stopping. There is no independent test split. | `train.py` |
 | K7 | **Fixed (Stage 1)**: the inference cache reloads when `config.json` changes, and `ARTIFACTS_DIR` is absolute (`lstm_config.py`), with a test | Was: `inference.py` caches models in memory forever, so retrained models need an ai-service restart. `preprocess.py`/`train.py` use the relative path `artifacts/` and must run from `apps/ai-service`. | ai-service |
 | K8 | Low | `PATCH /incidents/:id/status` takes an unvalidated `status` string. An invalid value fails inside Prisma (500), not with a 400. | `incidents.controller.ts` |
@@ -93,6 +93,8 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
 | K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
 | K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
+| K14 | **Fixed (2026-12-11)**, with tests | The AI assistant was down: commit `81c3a4b` replaced the API's request headers to the ai-service and dropped `Content-Type: application/json`, so FastAPI rejected every query and reindex with 422. Auto-indexing failed silently too. Now one helper sends both headers, and a failed auto-index is logged. | `rag.service.ts` |
+| K15 | **Fixed (2026-12-11)**, with tests | After the API had been stopped for more than 10 minutes, auto-resolve (D30) ran before any rule had refreshed `lastSeenAt` and closed alerts whose condition was still true. Seen at 06:40: the heartbeat alerts of the two offline servers were closed and opened again 11 s later as new incidents. Now auto-resolve does nothing in the first 10 minutes after the API starts. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -300,6 +302,34 @@ Found by reading the code on 2026-12-05. K3 and K7 were fixed by the Stage 1 LST
   - Run network, CPU and combined faults.
   - Start each scenario at least 12 minutes after the previous one ended, so its alert has auto-resolved.
   - Do SSH/admin work well before showing a scenario, because it can raise its own LSTM alert.
+  - Demo scripts on VM1 (owner, 2026-12-11): `~/demo-network.sh`, `~/demo-cpu.sh`, `~/demo-combined.sh` (optional length in seconds, default 240; each prints its UTC start and end, Ctrl+C stops it cleanly).
+
+### Assistant and UI ready for the presentation (2026-12-11)
+- **Assistant fixes:**
+  - It works again (K14).
+  - It answers with each incident's current status (K5).
+  - Sources found by recency or open status are labelled "(recent or open)" instead of a made-up relevance.
+  - If the ai-service or Groq fails, the user sees one clear "unavailable, try again in a minute" message (503).
+  - Answers are plain text: the number of matching incidents, then up to 10 bullets with server, date and time (UTC), rule and status.
+- **Retrieval (D15):** the 5 most similar incidents plus all unresolved ones (up to 10) and every incident from the last 24 hours (up to 20).
+- **Demo questions checked against the database** (real pipeline, 2026-12-11 ~14:00 UTC). With the old retrieval only 2 of 6 were right; now all are:
+
+  | Question | Database | Answer |
+  |---|---|---|
+  | What happened on InfraServer01 this morning? | 5 incidents | all 5 |
+  | Which incidents are still open right now? | 3 | all 3 |
+  | Was there a high CPU problem today, and is it resolved? | 1, resolved | correct |
+  | Summarize the LSTM anomaly detections from today. | 8 | "8", all listed |
+  | Which servers are not sending heartbeats right now? | Hashim-Laptop, InfraServer04 | both, nothing else |
+  | Have there been any SSH brute-force attacks? | 2 | both |
+
+  "What happened on InfraServer01 in the last hour?" was also right. These questions are chips on the Assistant page.
+- **Web UI:**
+  - `/` opens the dashboard.
+  - One navigation bar on every signed-in page.
+  - Incidents show alert details in plain words (raw JSON still available) and an "Auto-resolved" badge.
+  - The dashboard's recent alerts show status and date.
+- **Demo advice:** start the API and the VMs at least 20 minutes before the demo and leave them running. Auto-resolve is paused for 10 minutes after the API starts (K15), and the LSTM can alert soon after a VM's metrics come back from a gap (seen at 13:57).
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.

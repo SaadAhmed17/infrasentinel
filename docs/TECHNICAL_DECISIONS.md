@@ -205,6 +205,7 @@ The removed periods also cut the timeline, so no training or validation window s
   - Covered: `METRIC_THRESHOLD`, `ANOMALY_DETECTION` and `HEARTBEAT_MISSING`, whose condition is re-checked every tick.
   - Not covered: security alerts (event-frequency, credential stuffing, unusual access). They stay open until a person resolves them, because their evidence does not "clear".
   - An INVESTIGATING incident is left to the person working on it.
+- **Start-up pause (added 2026-12-11, owner-approved; fixes K15):** nothing is auto-resolved in the first 10 minutes after the API starts. While the API is stopped no rule refreshes `lastSeenAt`, so without the pause a still-true alert (for example an offline server's heartbeat) was closed and immediately opened again as a new incident.
 - **Effect on the evaluation:**
   - None on dev: it reads the saved snapshot and alert file.
   - Before the sealed test, the rule simulator and the real-alert cross-check must model this behaviour ("engine v2", planned after the presentation). Until then the simulator models the old engine, as the dev data requires.
@@ -228,15 +229,25 @@ The removed periods also cut the timeline, so no training or validation window s
 **D14. pgvector in the same Postgres database, not a separate vector DB.**
 *Why:* one database, and tenant filtering can sit in the same SQL query as the similarity search, so isolation is enforced by the database query. Prisma cannot type `vector(384)`, so `rag.py` uses raw psycopg2 SQL.
 
-**D15. Embeddings and retrieval.** Embeddings use `all-MiniLM-L6-v2` (384 dimensions, runs locally, free). Retrieval is hybrid: the top 5 by cosine distance plus the 3 most recent incidents, with duplicates removed.
-*Why:* pure semantic search failed on questions like "what happened today?" (commits `f2a7169`, `c1949ac`).
-*Trade-off:* recent rows get a fixed placeholder relevance of 0.5.
+**D15. Embeddings and retrieval.** Embeddings use `all-MiniLM-L6-v2` (384 dimensions, runs locally, free). Retrieval is hybrid, with duplicates removed:
+- the top 5 incidents by cosine distance;
+- every unresolved incident (newest first, up to 10);
+- every incident from the last 24 hours (newest first, up to 20).
 
-**D16. Groq (`openai/gpt-oss-120b`, temperature 0.2) with a grounded prompt.** The prompt tells the model to answer only from the retrieved incidents, gives it the current date, and returns the sources.
-*Why:* free tier, fast. The Groq client is created lazily so CI can import the module without an API key.
+*Why:* pure semantic search failed on questions like "what happened today?" (commits `f2a7169`, `c1949ac`). The earlier "3 most recent" was too few: on 2026-12-11 it answered only 2 of 6 demo questions correctly, and the open/24-hour sets answer all 6 (PROGRESS, 2026-12-11).
+*Trade-off:*
+- The prompt holds up to 35 summaries (about 300 characters each), well within the model's context.
+- Incidents added for being open or recent have no similarity score. The API returns `relevance: null` and the UI labels them "(recent or open)" (before 2026-12-11 they showed a made-up 0.5).
+- The status the LLM sees is read live from the Incident table at query time (it replaces the stored summary's status line), so it is never stale.
 
-**D17. Incidents are indexed automatically when created** (fire-and-forget from the correlation job), plus a manual "Reindex" button.
-*Trade-off:* the embedding can go stale; see K4 and K5.
+**D16. Groq (`openai/gpt-oss-120b`, temperature 0.2) with a grounded prompt.** The prompt tells the model to answer only from the retrieved incidents (or say the data is not enough), gives it the current UTC date and time, and returns the sources.
+- **Answer style (2026-12-11):** plain text with no markdown. One sentence saying how many incidents match, then up to 10 bullets, newest first, each with server, date and time as `YYYY-MM-DD HH:MM UTC`, rule and status. Under 200 words unless the user asks for more.
+- **Errors:** if the ai-service or Groq fails, the API returns 503 with one clear message instead of a generic error.
+
+*Why:* free tier, fast. The Groq client is created lazily so CI can import the module without an API key. Short, dated plain-text answers are readable in the chat box and can be checked against the Incidents page.
+
+**D17. Incidents are indexed automatically when created** (fire-and-forget from the correlation job, after the incident's alerts are linked), plus a manual "Reindex" button.
+*Trade-off:* apart from the status, which is read live (D15), the stored summary is not rebuilt when an incident changes. Alerts are linked once, at creation, so in practice it stays complete. "Reindex" rebuilds every summary.
 
 ## Process
 
