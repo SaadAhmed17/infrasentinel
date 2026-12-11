@@ -3,8 +3,12 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { KeyRound, Pencil, Plus, Server as ServerIcon, ServerOff, Trash2 } from 'lucide-react';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
+import { dateTime, timeAgo } from '@/lib/format';
+import { ServerStatusBadge } from '@/components/ui/badges';
+import { Card, EmptyState, PageHeader, SkeletonRows } from '@/components/ui/states';
 
 interface Server {
   id: string;
@@ -13,25 +17,6 @@ interface Server {
   status: 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
   lastHeartbeat: string | null;
   createdAt: string;
-}
-
-function statusColor(status: Server['status']) {
-  switch (status) {
-    case 'ONLINE':
-      return 'bg-green-100 text-green-700';
-    case 'OFFLINE':
-      return 'bg-red-100 text-red-700';
-    default:
-      return 'bg-gray-100 text-gray-600';
-  }
-}
-
-function timeSince(dateStr: string | null) {
-  if (!dateStr) return 'Never';
-  const seconds = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
 }
 
 // "Offline" means every server that is not ONLINE (OFFLINE or never connected), the same
@@ -49,6 +34,11 @@ function matchesFilter(s: Server, filter: Filter) {
   return true;
 }
 
+const INPUT =
+  'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
+const ROW_BUTTON =
+  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors';
+
 function ServersContent() {
   const params = useSearchParams();
   const statusParam = params.get('status');
@@ -56,6 +46,7 @@ function ServersContent() {
     statusParam === 'ONLINE' || statusParam === 'OFFLINE' ? statusParam : 'ALL',
   );
   const [servers, setServers] = useState<Server[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newServerName, setNewServerName] = useState('');
@@ -68,7 +59,8 @@ function ServersContent() {
     apiClient
       .get<Server[]>('/servers')
       .then(setServers)
-      .catch((err) => setError(err.message));
+      .catch((err) => setError(err.message))
+      .finally(() => setLoaded(true));
   }
 
   useEffect(() => {
@@ -106,28 +98,42 @@ function ServersContent() {
     }
   }
 
+  async function handleRegenerateKey(id: string, name: string) {
+    if (confirm(`Regenerate API key for "${name}"? The old key will stop working immediately.`)) {
+      const result = await apiClient.post<{ apiKey: string }>(`/servers/${id}/regenerate-key`, {});
+      setNewApiKey(result.apiKey);
+    }
+  }
+
+  const visible = servers.filter((s) => matchesFilter(s, filter));
+
   return (
     <div className="p-6 lg:p-8">
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-6 flex items-center justify-between">
-          <h1 className="text-xl font-semibold">Servers</h1>
-          <button
-            onClick={() => setShowCreateForm(!showCreateForm)}
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            + Add Server
-          </button>
-        </div>
+      <div className="mx-auto max-w-5xl">
+        <PageHeader
+          title="Servers"
+          description="Every server with a monitoring agent. Click a name to see its live metrics."
+          actions={
+            <button
+              onClick={() => setShowCreateForm(!showCreateForm)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+            >
+              <Plus className="size-4" aria-hidden />
+              Add Server
+            </button>
+          }
+        />
 
         {newApiKey && (
-          <div className="mb-6 rounded-lg border border-yellow-300 bg-yellow-50 p-4">
-            <p className="text-sm font-medium text-yellow-800">
-              Server created. Copy this API key now — it won&apos;t be shown again.
+          <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="flex items-center gap-2 text-sm font-medium text-amber-900">
+              <KeyRound className="size-4" aria-hidden />
+              Copy this API key now. It won&apos;t be shown again.
             </p>
-            <code className="mt-2 block break-all rounded bg-white p-2 text-xs">{newApiKey}</code>
+            <code className="mt-2 block break-all rounded-lg bg-white p-2 font-mono text-xs text-slate-700">{newApiKey}</code>
             <button
               onClick={() => setNewApiKey(null)}
-              className="mt-2 text-xs text-yellow-700 underline"
+              className="mt-2 text-xs font-medium text-amber-800 underline"
             >
               I&apos;ve saved it, dismiss
             </button>
@@ -135,29 +141,34 @@ function ServersContent() {
         )}
 
         {showCreateForm && (
-          <form onSubmit={handleCreate} className="mb-6 rounded-lg border bg-white p-4 shadow-sm">
-            <label className="block text-sm font-medium text-gray-700">Server name</label>
-            <div className="mt-1 flex gap-2">
-              <input
-                type="text"
-                required
-                value={newServerName}
-                onChange={(e) => setNewServerName(e.target.value)}
-                placeholder="e.g. Production DB Server"
-                className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={creating}
-                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {creating ? 'Creating...' : 'Create'}
-              </button>
-            </div>
-          </form>
+          <Card className="mb-6 p-5">
+            <form onSubmit={handleCreate}>
+              <label className="block text-sm font-medium text-slate-700">Server name</label>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newServerName}
+                  onChange={(e) => setNewServerName(e.target.value)}
+                  placeholder="e.g. Production DB Server"
+                  className={`min-w-56 flex-1 ${INPUT}`}
+                />
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {creating ? 'Creating...' : 'Create'}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                You will get an API key for the agent on that server.
+              </p>
+            </form>
+          </Card>
         )}
 
-        <div className="mb-4 flex gap-2">
+        <div className="mb-4 flex flex-wrap gap-2">
           {FILTERS.map((f) => (
             <button
               key={f.key}
@@ -176,89 +187,103 @@ function ServersContent() {
           ))}
         </div>
 
-        <div className="rounded-lg border bg-white p-6 shadow-sm">
-          {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b text-left text-gray-500">
-                <th className="pb-2">Name</th>
-                <th className="pb-2">Status</th>
-                <th className="pb-2">Last Heartbeat</th>
-                <th className="pb-2"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {servers.filter((s) => matchesFilter(s, filter)).map((s) => (
-                <tr key={s.id} className="border-b last:border-0">
-                  <td className="py-2">
-                    {editingServerId === s.id ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-                        />
-                        <button onClick={() => handleRename(s.id)} className="text-xs text-blue-600 hover:underline">Save</button>
-                        <button onClick={() => setEditingServerId(null)} className="text-xs text-gray-500 hover:underline">Cancel</button>
-                      </div>
-                    ) : (
-                      <Link href={`/servers/${s.id}`} className="text-blue-600 hover:underline">
-                        {s.name}
-                      </Link>
-                    )}
-                  </td>
-                  <td className="py-2">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusColor(s.status)}`}>
-                      {s.status}
-                    </span>
-                  </td>
-                  <td className="py-2 text-gray-600">{timeSince(s.lastHeartbeat)}</td>
-                  <td className="py-2">
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => { setEditingServerId(s.id); setEditName(s.name); }}
-                        className="rounded-md border border-blue-200 px-2 py-1 text-xs text-blue-600 hover:bg-blue-50"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => handleDeleteServer(s.id, s.name)}
-                        className="rounded-md border border-red-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50"
-                      >
-                        Delete
-                      </button>
-                      <button
-                      onClick={async () => {
-                      if (confirm(`Regenerate API key for "${s.name}"? The old key will stop working immediately.`)) {
-                      const result = await apiClient.post<{ apiKey: string }>(`/servers/${s.id}/regenerate-key`, {});
-                      setNewApiKey(result.apiKey);
-                    }
-                  }}
-                      className="rounded-md border border-yellow-200 px-2 py-1 text-xs text-yellow-700 hover:bg-yellow-50"
-                       >
-                      Regenerate Key
-                     </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {servers.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-4 text-center text-gray-400">
-                    No servers yet — add one above.
-                  </td>
-                </tr>
-              )}
-              {servers.length > 0 && !servers.some((s) => matchesFilter(s, filter)) && (
-                <tr>
-                  <td colSpan={4} className="py-4 text-center text-gray-400">
-                    No {filter.toLowerCase()} servers.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {error && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+
+        <Card className="overflow-hidden">
+          {!loaded ? (
+            <SkeletonRows rows={4} />
+          ) : servers.length === 0 ? (
+            <EmptyState
+              icon={ServerIcon}
+              title="No servers yet"
+              hint="Click Add Server, then run the agent on that machine with the API key it gives you."
+            />
+          ) : visible.length === 0 ? (
+            <EmptyState
+              icon={filter === 'OFFLINE' ? ServerIcon : ServerOff}
+              tone={filter === 'OFFLINE' ? 'emerald' : 'slate'}
+              title={`No ${filter.toLowerCase()} servers`}
+              hint={filter === 'OFFLINE' ? 'Every server is reporting.' : undefined}
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <th className="px-5 py-3">Name</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Last heartbeat</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visible.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-3">
+                        {editingServerId === s.id ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="rounded-md border border-slate-300 px-2 py-1 text-sm focus:border-indigo-500 focus:outline-none"
+                            />
+                            <button onClick={() => handleRename(s.id)} className="text-xs font-medium text-indigo-600 hover:underline">
+                              Save
+                            </button>
+                            <button onClick={() => setEditingServerId(null)} className="text-xs text-slate-500 hover:underline">
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <Link href={`/servers/${s.id}`} className="group flex items-center gap-3">
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600">
+                              <ServerIcon className="size-4" aria-hidden />
+                            </span>
+                            <span>
+                              <span className="block font-medium text-slate-900 group-hover:text-indigo-600">{s.name}</span>
+                              {s.hostname && <span className="block text-xs text-slate-500">{s.hostname}</span>}
+                            </span>
+                          </Link>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        <ServerStatusBadge status={s.status} />
+                      </td>
+                      <td className="px-5 py-3 text-slate-600" title={s.lastHeartbeat ? dateTime(s.lastHeartbeat) : undefined}>
+                        {timeAgo(s.lastHeartbeat)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => { setEditingServerId(s.id); setEditName(s.name); }}
+                            className={`${ROW_BUTTON} border-slate-200 text-slate-700 hover:bg-slate-100`}
+                          >
+                            <Pencil className="size-3" aria-hidden />
+                            Rename
+                          </button>
+                          <button
+                            onClick={() => handleRegenerateKey(s.id, s.name)}
+                            className={`${ROW_BUTTON} border-amber-200 text-amber-700 hover:bg-amber-50`}
+                          >
+                            <KeyRound className="size-3" aria-hidden />
+                            Regenerate key
+                          </button>
+                          <button
+                            onClick={() => handleDeleteServer(s.id, s.name)}
+                            className={`${ROW_BUTTON} border-red-200 text-red-600 hover:bg-red-50`}
+                          >
+                            <Trash2 className="size-3" aria-hidden />
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );
