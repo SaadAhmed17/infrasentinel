@@ -91,12 +91,14 @@ export class RuleEngineService {
             organizationId,
           },
         });
-        void this.ragService.indexIncident(incident.id, organizationId);
 
         await this.prisma.alert.updateMany({
           where: { id: { in: groupedAlerts.map((a) => a.id) } },
           data: { incidentId: incident.id },
         });
+        // Index only after the alerts are linked: the assistant's summary of the incident is
+        // built from its alerts (server, rule, details), so indexing earlier stored it without them.
+        void this.ragService.indexIncident(incident.id, organizationId);
 
         this.logger.warn(
           `Incident created: ${incident.id} grouping ${groupedAlerts.length} alert(s)`,

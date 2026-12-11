@@ -20,12 +20,14 @@ describe('RuleEngineService', () => {
       findMany: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
       count: jest.Mock;
     };
     metric: { findMany: jest.Mock };
     event: { findMany: jest.Mock };
     incident: { create: jest.Mock; updateMany: jest.Mock };
   };
+  let rag: { indexIncident: jest.Mock };
 
   const cpuRule = {
     id: 'rule-1',
@@ -46,6 +48,7 @@ describe('RuleEngineService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         count: jest.fn().mockResolvedValue(0),
       },
       metric: { findMany: jest.fn() },
@@ -55,13 +58,14 @@ describe('RuleEngineService', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
+    rag = { indexIncident: jest.fn().mockResolvedValue(undefined) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         RuleEngineService,
         { provide: PrismaService, useValue: prisma },
         { provide: AnomalyService, useValue: { getAnomalyScore: jest.fn() } },
-        { provide: RagService, useValue: { indexIncident: jest.fn() } },
+        { provide: RagService, useValue: rag },
       ],
     }).compile();
 
@@ -114,6 +118,35 @@ describe('RuleEngineService', () => {
     expect(Number.isNaN(Date.parse(created.data.details.lastSeenAt))).toBe(
       false,
     );
+  });
+
+  describe('correlation into incidents', () => {
+    it('indexes a new incident for the assistant only after its alerts are linked to it', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        {
+          id: 'alert-1',
+          serverId: 'server-1',
+          rule: {
+            organizationId: 'org-1',
+            name: 'High CPU alert',
+            severity: 'HIGH',
+          },
+        },
+      ]);
+      prisma.incident.create.mockResolvedValue({ id: 'inc-1' });
+
+      await service.correlateAlertsIntoIncidents();
+
+      expect(prisma.alert.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['alert-1'] } },
+        data: { incidentId: 'inc-1' },
+      });
+      expect(rag.indexIncident).toHaveBeenCalledWith('inc-1', 'org-1');
+      // the summary is built from the linked alerts, so the link must come first
+      expect(prisma.alert.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        rag.indexIncident.mock.invocationCallOrder[0],
+      );
+    });
   });
 
   describe('auto-resolve', () => {
