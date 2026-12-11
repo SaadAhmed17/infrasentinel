@@ -85,8 +85,8 @@ function AssistantContent() {
   }
 
   return (
-    // fills the screen below the 3.5rem top bar; the message list scrolls inside it
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col p-6 lg:p-8">
+    // fills the content area below the top bar; the message list scrolls inside it
+    <div className="flex h-full flex-col p-6 lg:p-8">
       <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
         <div className="mb-6 flex items-center justify-between">
           <h1 className="text-xl font-semibold">AI Incident Assistant</h1>

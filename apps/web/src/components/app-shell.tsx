@@ -54,25 +54,39 @@ export function Logo({ light = false }: { light?: boolean }) {
   );
 }
 
-function Sidebar({ pathname, open, onClose }: { pathname: string; open: boolean; onClose: () => void }) {
+function Sidebar({
+  pathname,
+  open,
+  overlay,
+  onHide,
+  onNavigate,
+}: {
+  pathname: string;
+  open: boolean;
+  overlay: boolean; // small screens: the sidebar slides in over the page, with a backdrop
+  onHide: () => void;
+  onNavigate: () => void;
+}) {
   return (
     <>
-      {/* backdrop on small screens */}
-      <div
-        onClick={onClose}
-        className={`fixed inset-0 z-30 bg-slate-900/50 transition-opacity lg:hidden ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-        aria-hidden
-      />
+      {overlay && (
+        <div
+          onClick={onHide}
+          className={`fixed inset-0 z-30 bg-slate-900/50 transition-opacity ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          aria-hidden
+        />
+      )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 transition-transform lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 transition-transform duration-200 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
+        aria-hidden={!open}
       >
         <div className="flex h-16 items-center justify-between px-5">
-          <Link href="/dashboard" onClick={onClose}>
+          <Link href="/dashboard" onClick={onNavigate}>
             <Logo light />
           </Link>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-white lg:hidden" aria-label="Close menu">
+          <button onClick={onHide} className="rounded-md p-1 text-slate-400 hover:text-white" aria-label="Hide sidebar">
             <X className="size-5" />
           </button>
         </div>
@@ -84,7 +98,7 @@ function Sidebar({ pathname, open, onClose }: { pathname: string; open: boolean;
               <Link
                 key={href}
                 href={href}
-                onClick={onClose}
+                onClick={onNavigate}
                 className={`relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   active ? 'bg-indigo-500/15 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
                 }`}
@@ -107,21 +121,80 @@ function Sidebar({ pathname, open, onClose }: { pathname: string; open: boolean;
   );
 }
 
+const DESKTOP_QUERY = '(min-width: 1024px)'; // Tailwind's lg breakpoint
+const SIDEBAR_KEY = 'sidebarOpen'; // remembers the desktop choice between visits
+
+function isDesktopNow() {
+  return typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches;
+}
+
+/** Horizontal page links, shown in the top bar while the sidebar is hidden. */
+function TopNav({ pathname }: { pathname: string }) {
+  return (
+    <nav className="order-last -mx-1 flex w-full gap-1 overflow-x-auto pb-2 lg:order-none lg:mx-0 lg:w-auto lg:pb-0">
+      {LINKS.map(({ href, label, icon: Icon }) => {
+        const active = isActive(pathname, href);
+        return (
+          <Link
+            key={href}
+            href={href}
+            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+              active ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <Icon className="size-4" aria-hidden />
+            {label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 /**
- * Layout for signed-in pages: a sidebar (a slide-in menu on small screens) and a slim top bar
- * with the user's email, role and Log out. Public pages and signed-out visitors get the page alone.
+ * Layout for signed-in pages: a sidebar and a slim top bar with the user's email, role and
+ * Log out. The ☰ button shows or hides the sidebar; while it is hidden, the top bar shows the
+ * page links instead. On small screens the sidebar slides in over the page.
+ * Public pages and signed-out visitors get the page alone.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const pathname = usePathname();
-  const [menuOpen, setMenuOpen] = useState(false);
+  // These read the browser on the first client render. The shell only appears once a user is
+  // signed in (client-side), so the server-rendered markup never depends on them.
+  const [isDesktop, setIsDesktop] = useState(isDesktopNow);
+  const [desktopOpen, setDesktopOpen] = useState(
+    () => typeof window === 'undefined' || localStorage.getItem(SIDEBAR_KEY) !== 'false',
+  );
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    const media = window.matchMedia(DESKTOP_QUERY);
+    const onChange = () => {
+      setIsDesktop(media.matches);
+      setMobileOpen(false);
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const sidebarOpen = isDesktop ? desktopOpen : mobileOpen;
+
+  function setSidebarOpen(open: boolean) {
+    if (isDesktop) {
+      setDesktopOpen(open);
+      localStorage.setItem(SIDEBAR_KEY, String(open));
+    } else {
+      setMobileOpen(open);
+    }
+  }
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMobileOpen(false);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen]);
+  }, [mobileOpen]);
 
   if (!user || PUBLIC_PATHS.includes(pathname)) return <>{children}</>;
 
@@ -129,27 +202,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Sidebar pathname={pathname} open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <Sidebar
+        pathname={pathname}
+        open={sidebarOpen}
+        overlay={!isDesktop}
+        onHide={() => setSidebarOpen(false)}
+        onNavigate={() => setMobileOpen(false)}
+      />
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:px-8">
-          <div className="flex items-center gap-3">
+      {/* full-height column: the top bar stays put and only <main> scrolls, whatever the bar's height */}
+      <div className={`flex h-dvh flex-col transition-[padding] duration-200 ${isDesktop && desktopOpen ? 'pl-64' : ''}`}>
+        <header className="z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-4 border-b border-slate-200 bg-white px-4 lg:px-8">
+          <div className="flex h-14 items-center gap-3">
             <button
-              onClick={() => setMenuOpen(true)}
-              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden"
-              aria-label="Open menu"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100"
+              aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              aria-expanded={sidebarOpen}
             >
               <Menu className="size-5" />
             </button>
-            <span className="text-sm font-medium text-slate-500">{current?.label}</span>
+            {sidebarOpen ? (
+              <span className="text-sm font-medium text-slate-500">{current?.label}</span>
+            ) : (
+              <Link href="/dashboard" className="hidden sm:block">
+                <Logo />
+              </Link>
+            )}
           </div>
 
-          <div className="flex items-center gap-3">
+          {!sidebarOpen && <TopNav pathname={pathname} />}
+
+          <div className="flex h-14 items-center gap-3">
             <span className="flex size-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700" aria-hidden>
               {user.email.charAt(0).toUpperCase()}
             </span>
-            <span className="hidden text-sm text-slate-700 sm:inline">{user.email}</span>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200">
+            <span className={`hidden text-sm text-slate-700 ${sidebarOpen ? 'sm:inline' : 'xl:inline'}`}>{user.email}</span>
+            <span className="hidden rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 sm:inline">
               {roleLabel(user.role)}
             </span>
             <button
@@ -162,7 +251,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main>{children}</main>
+        <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
       </div>
     </div>
   );
