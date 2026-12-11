@@ -1,10 +1,33 @@
 'use client';
 
 import { useState } from 'react';
+import { CheckCircle2, KeyRound, UserCircle2 } from 'lucide-react';
+import { useAuth } from '@/contexts/auth-context';
+import { roleLabel } from '@/components/app-shell';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
+import { Card, PageHeader } from '@/components/ui/states';
+
+const FIELD =
+  'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
+const LABEL = 'block text-sm font-medium text-slate-700';
+
+function SectionTitle({ icon: Icon, title, hint }: { icon: typeof KeyRound; title: string; hint: string }) {
+  return (
+    <div className="mb-5 flex items-start gap-3">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+        <Icon className="size-5" aria-hidden />
+      </span>
+      <div>
+        <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+        <p className="text-sm text-slate-500">{hint}</p>
+      </div>
+    </div>
+  );
+}
 
 function SettingsContent() {
+  const { user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -38,54 +61,81 @@ function SettingsContent() {
 
   return (
     <div className="p-6 lg:p-8">
-      <div className="mx-auto max-w-md">
-        <h1 className="mb-6 text-xl font-semibold">Settings</h1>
+      <div className="mx-auto max-w-2xl">
+        <PageHeader title="Settings" description="Your account and password." />
 
-        <div className="rounded-lg border bg-white p-6 shadow-sm">
-          <h2 className="mb-4 text-lg font-medium">Change Password</h2>
+        {user && (
+          <Card className="mb-6 p-6">
+            <SectionTitle icon={UserCircle2} title="Account" hint="Signed in to this organization as:" />
+            <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Email</dt>
+                <dd className="mt-1 text-slate-900">{user.email}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Role</dt>
+                <dd className="mt-1">
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                    {roleLabel(user.role)}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </Card>
+        )}
+
+        <Card className="p-6">
+          <SectionTitle icon={KeyRound} title="Change password" hint="Use at least 8 characters." />
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700">Current password</label>
+              <label className={LABEL}>Current password</label>
               <input
                 type="password"
                 required
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                className={FIELD}
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">New password</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-              />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className={LABEL}>New password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className={FIELD}
+                />
+              </div>
+              <div>
+                <label className={LABEL}>Confirm new password</label>
+                <input
+                  type="password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className={FIELD}
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Confirm new password</label>
-              <input
-                type="password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-              />
-            </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-            {success && <p className="text-sm text-green-600">Password changed successfully.</p>}
+            {error && <p className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+            {success && (
+              <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+                <CheckCircle2 className="size-4" aria-hidden />
+                Password changed successfully.
+              </p>
+            )}
             <button
               type="submit"
               disabled={saving}
-              className="w-full rounded-md bg-blue-600 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Change Password'}
             </button>
           </form>
-        </div>
+        </Card>
       </div>
     </div>
   );

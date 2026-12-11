@@ -35,7 +35,7 @@ function isActive(pathname: string, href: string) {
 }
 
 /** "SECURITY_ANALYST" -> "Security analyst" */
-function roleLabel(role: string) {
+export function roleLabel(role: string) {
   const words = role.toLowerCase().split('_');
   return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(' ');
 }
