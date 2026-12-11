@@ -85,8 +85,9 @@ function AssistantContent() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-50 p-8">
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
+    // fills the screen below the 3.5rem top bar; the message list scrolls inside it
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col p-6 lg:p-8">
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
         <div className="mb-6 flex items-center justify-between">
           <h1 className="text-xl font-semibold">AI Incident Assistant</h1>
           <button
@@ -98,7 +99,7 @@ function AssistantContent() {
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto rounded-lg border bg-white p-4 shadow-sm">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto rounded-lg border bg-white p-4 shadow-sm">
           {messages.length === 0 && (
             <p className="text-center text-sm text-gray-400">
               Ask about your incidents, or pick one of the example questions below.

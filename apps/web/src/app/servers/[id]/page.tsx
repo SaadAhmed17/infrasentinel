@@ -87,7 +87,7 @@ function ServerDetailContent() {
   }));
 
   return (
-    <div className="min-h-screen bg-gray-50 p-8">
+    <div className="p-6 lg:p-8">
       <div className="mx-auto max-w-4xl">
         <Link href="/servers" className="text-sm text-blue-600 hover:underline">
           ← Servers
