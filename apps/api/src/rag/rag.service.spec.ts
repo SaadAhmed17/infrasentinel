@@ -1,5 +1,9 @@
-import { Logger } from '@nestjs/common';
-import { RagService } from './rag.service';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ASSISTANT_UNAVAILABLE,
+  RagService,
+  REINDEX_UNAVAILABLE,
+} from './rag.service';
 
 describe('RagService', () => {
   const realFetch = global.fetch;
@@ -62,12 +66,30 @@ describe('RagService', () => {
     );
   });
 
-  it('throws when a query fails, so the user sees an error', async () => {
-    fetchMock.mockResolvedValue({ ok: false, status: 500 });
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  describe('when the AI service fails, the user gets one clear 503 message', () => {
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
 
-    await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
-      'Failed to process query',
-    );
+    it('query: the service answers with an error (e.g. the LLM is down)', async () => {
+      fetchMock.mockResolvedValue({ ok: false, status: 500 });
+      const call = service.query('org-1', 'what happened?');
+      await expect(call).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(call).rejects.toThrow(ASSISTANT_UNAVAILABLE);
+    });
+
+    it('query: the service cannot be reached at all', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
+        ASSISTANT_UNAVAILABLE,
+      );
+    });
+
+    it('reindex: the service answers with an error', async () => {
+      fetchMock.mockResolvedValue({ ok: false, status: 500 });
+      await expect(service.reindex('org-1')).rejects.toThrow(
+        REINDEX_UNAVAILABLE,
+      );
+    });
   });
 });

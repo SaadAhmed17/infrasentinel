@@ -152,7 +152,7 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
 
     cur.execute(
         """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, 0.5 AS distance
+        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
         FROM "IncidentEmbedding" ie
         JOIN "Incident" i ON ie."incidentId" = i.id
         WHERE ie."organizationId" = %s
@@ -204,9 +204,11 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
 
     answer = completion.choices[0].message.content
 
+    # relevance is None for incidents added only because they are recent (not found by
+    # similarity): the UI labels them "recent" instead of showing a made-up percentage.
     sources = [
         {"incidentId": row[0], "title": row[2], "severity": row[3],
-            "status": row[4], "relevance": round(1 - row[5], 4)}
+            "status": row[4], "relevance": None if row[5] is None else round(1 - row[5], 4)}
         for row in rows
     ]
 

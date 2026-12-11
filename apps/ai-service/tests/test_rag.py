@@ -103,5 +103,15 @@ class TestLiveStatus(unittest.TestCase):
         self.assertNotIn("Status: OPEN", user_prompt)
 
 
+class TestSources(unittest.TestCase):
+    def test_recent_incidents_have_no_made_up_relevance(self):
+        semantic = [("inc-1", STORED, "LSTM Anomaly Detection", "HIGH", "OPEN", 0.25)]
+        recent = [("inc-1", STORED, "LSTM Anomaly Detection", "HIGH", "OPEN", None),
+                  ("inc-2", STORED, "High CPU alert", "HIGH", "RESOLVED", None)]
+        result, _ = run_query(semantic, recent)
+        self.assertEqual([(s["incidentId"], s["relevance"]) for s in result["sources"]],
+                         [("inc-1", 0.75), ("inc-2", None)])  # found by similarity first, kept once
+
+
 if __name__ == "__main__":
     unittest.main()

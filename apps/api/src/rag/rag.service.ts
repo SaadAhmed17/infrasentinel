@@ -1,4 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+
+export const ASSISTANT_UNAVAILABLE =
+  'The AI assistant is unavailable right now. Please try again in a minute.';
+export const REINDEX_UNAVAILABLE =
+  'Reindexing is unavailable right now because the AI service cannot be reached. Please try again in a minute.';
 
 export interface RagQueryResponse {
   answer: string;
@@ -7,7 +16,8 @@ export interface RagQueryResponse {
     title: string;
     severity: string;
     status: string;
-    relevance: number;
+    // null: included because it is recent, not found by similarity
+    relevance: number | null;
   }[];
 }
 
@@ -30,37 +40,47 @@ export class RagService {
     };
   }
 
-  async query(
-    organizationId: string,
-    question: string,
-  ): Promise<RagQueryResponse> {
-    const response = await fetch(`${this.aiServiceUrl}/rag/query`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({ organizationId, question }),
-    });
-
-    if (!response.ok) {
-      this.logger.error(`RAG query failed with status ${response.status}`);
-      throw new Error('Failed to process query');
+  // Any failure (AI service down, LLM provider down, an error inside the service)
+  // reaches the user as one clear 503 message; the details go to the log only.
+  private async callAiService<T>(
+    path: string,
+    body: object,
+    unavailableMessage: string,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.aiServiceUrl}${path}`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      this.logger.error(`AI service ${path} unreachable: ${String(err)}`);
+      throw new ServiceUnavailableException(unavailableMessage);
     }
-
-    return response.json() as Promise<RagQueryResponse>;
+    if (!response.ok) {
+      this.logger.error(
+        `AI service ${path} failed with status ${response.status}`,
+      );
+      throw new ServiceUnavailableException(unavailableMessage);
+    }
+    return response.json() as Promise<T>;
   }
 
-  async reindex(organizationId: string): Promise<RagReindexResponse> {
-    const response = await fetch(`${this.aiServiceUrl}/rag/reindex`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({ organizationId }),
-    });
+  query(organizationId: string, question: string): Promise<RagQueryResponse> {
+    return this.callAiService<RagQueryResponse>(
+      '/rag/query',
+      { organizationId, question },
+      ASSISTANT_UNAVAILABLE,
+    );
+  }
 
-    if (!response.ok) {
-      this.logger.error(`RAG reindex failed with status ${response.status}`);
-      throw new Error('Failed to reindex incidents');
-    }
-
-    return response.json() as Promise<RagReindexResponse>;
+  reindex(organizationId: string): Promise<RagReindexResponse> {
+    return this.callAiService<RagReindexResponse>(
+      '/rag/reindex',
+      { organizationId },
+      REINDEX_UNAVAILABLE,
+    );
   }
 
   async indexIncident(

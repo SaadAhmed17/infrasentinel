@@ -10,7 +10,7 @@ interface Source {
   title: string;
   severity: string;
   status: string;
-  relevance: number;
+  relevance: number | null; // null: included because it is recent, not found by similarity
 }
 
 interface RagResponse {
@@ -110,7 +110,9 @@ function AssistantContent() {
                     <div key={s.incidentId} className="flex items-center gap-2 text-xs text-gray-600">
                       <span className={`rounded-full px-2 py-0.5 font-medium ${severityColor(s.severity)}`}>{s.severity}</span>
                       <span>{s.title}</span>
-                      <span className="text-gray-400">({(s.relevance * 100).toFixed(0)}% relevant)</span>
+                      <span className="text-gray-400">
+                        {s.relevance === null ? '(recent)' : `(${(s.relevance * 100).toFixed(0)}% relevant)`}
+                      </span>
                     </div>
                   ))}
                 </div>
