@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
+import { autoResolvedAt, describeAlert } from '@/lib/alert-details';
 
 interface Alert {
   id: string;
@@ -21,6 +22,16 @@ interface Incident {
   status: string;
   alerts: Alert[];
   createdAt: string;
+  resolvedAt: string | null;
+}
+
+/** Closed by auto-resolve, not by a person: the API resolves the incident in the same step
+ *  (same timestamp) as its last alert. A manual resolve gets its own timestamp. */
+function wasAutoResolved(inc: Incident): boolean {
+  if (inc.status !== 'RESOLVED' || !inc.resolvedAt) return false;
+  const times = inc.alerts.map((a) => autoResolvedAt(a.details)?.getTime() ?? NaN);
+  if (times.length === 0 || times.some(Number.isNaN)) return false;
+  return Math.max(...times) === new Date(inc.resolvedAt).getTime();
 }
 
 type TabKey = 'OPEN' | 'INVESTIGATING' | 'RESOLVED';
@@ -115,6 +126,14 @@ function IncidentsContent() {
                 <div className="flex items-center gap-2">
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${severityColor(inc.severity)}`}>{inc.severity}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusColor(inc.status)}`}>{inc.status}</span>
+                  {wasAutoResolved(inc) && (
+                    <span
+                      title="Closed automatically: its condition was clear for 10 minutes"
+                      className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-700"
+                    >
+                      Auto-resolved
+                    </span>
+                  )}
                 </div>
               </button>
 
@@ -139,13 +158,24 @@ function IncidentsContent() {
                   </div>
                   <p className="mb-2 text-xs font-medium text-gray-500">Alerts in this incident:</p>
                   <ul className="space-y-2">
-                    {inc.alerts.map((a) => (
-                      <li key={a.id} className="rounded-md bg-gray-50 p-2 text-xs">
-                        <span className="font-medium">{a.rule.name}</span>
-                        {a.server && <span className="text-gray-500"> · {a.server.name}</span>}
-                        <pre className="mt-1 whitespace-pre-wrap text-gray-500">{JSON.stringify(a.details)}</pre>
-                      </li>
-                    ))}
+                    {inc.alerts.map((a) => {
+                      const autoAt = autoResolvedAt(a.details);
+                      return (
+                        <li key={a.id} className="rounded-md bg-gray-50 p-2 text-xs">
+                          <span className="font-medium">{a.rule.name}</span>
+                          {a.server && <span className="text-gray-500"> · {a.server.name}</span>}
+                          <span className="text-gray-400"> · {new Date(a.createdAt).toLocaleString()}</span>
+                          <p className="mt-1 text-gray-700">{describeAlert(a.rule.ruleType, a.details)}</p>
+                          {autoAt && (
+                            <p className="mt-1 text-teal-700">Auto-resolved {autoAt.toLocaleString()}</p>
+                          )}
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-gray-400">Raw details</summary>
+                            <pre className="mt-1 whitespace-pre-wrap text-gray-500">{JSON.stringify(a.details, null, 2)}</pre>
+                          </details>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
