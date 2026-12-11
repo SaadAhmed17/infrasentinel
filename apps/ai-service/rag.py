@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import datetime, timezone
 
 import psycopg2
@@ -54,6 +55,16 @@ def build_incident_summary(incident: dict, alerts: list[dict]) -> str:
         lines.append(
             f"- Alert from rule '{alert['rule_name']}'{server_part}: {json.dumps(alert['details'])}")
     return "\n".join(lines)
+
+
+_STATUS_LINE = re.compile(r"^Status: .*$", flags=re.MULTILINE)
+
+
+def with_live_status(content: str, status: str) -> str:
+    """The stored summary keeps the status the incident had when it was indexed, but
+    incidents change status later (a person resolves them, or auto-resolve does).
+    Put the current status from the Incident table in its place."""
+    return _STATUS_LINE.sub(lambda _m: f"Status: {status}", content, count=1)
 
 
 def reindex_organization(organization_id: str) -> dict:
@@ -168,7 +179,7 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
             "sources": [],
         }
 
-    context_blocks = [row[1] for row in rows]
+    context_blocks = [with_live_status(row[1], row[4]) for row in rows]
     context_text = "\n\n---\n\n".join(context_blocks)
 
     current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
