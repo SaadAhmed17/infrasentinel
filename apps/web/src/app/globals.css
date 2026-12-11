@@ -129,8 +129,7 @@
  *     (700, 800, 900) become light ones;
  *   - a few classes whose shade must not flip (white cards, 600 text, button hovers) get a
  *     direct override below.
- * Areas that are dark in both themes (the sidebar, the sign-in brand panel) carry the
- * "stay-dark" class, which puts the original slate scale back for everything inside them.
+ * Every area follows the theme, so nothing needs to stay dark in light mode.
  */
 .dark {
   color-scheme: dark;
@@ -253,20 +252,6 @@
 .dark .recharts-cartesian-grid line,
 .dark .recharts-cartesian-axis-line {
   stroke: oklch(30.5% 0.042 260);
-}
-
-.stay-dark {
-  --color-slate-50: oklch(98.4% 0.003 247.858);
-  --color-slate-100: oklch(96.8% 0.007 247.896);
-  --color-slate-200: oklch(92.9% 0.013 255.508);
-  --color-slate-300: oklch(86.9% 0.022 252.894);
-  --color-slate-400: oklch(70.4% 0.04 256.788);
-  --color-slate-500: oklch(55.4% 0.046 257.417);
-  --color-slate-600: oklch(44.6% 0.043 257.281);
-  --color-slate-700: oklch(37.2% 0.044 257.287);
-  --color-slate-800: oklch(27.9% 0.041 260.031);
-  --color-slate-900: oklch(20.8% 0.042 265.755);
-  --color-slate-950: oklch(12.9% 0.042 264.695);
 }
 
 @layer base {

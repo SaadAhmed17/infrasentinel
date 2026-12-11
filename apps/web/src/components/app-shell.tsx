@@ -42,15 +42,15 @@ export function roleLabel(role: string) {
   return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(' ');
 }
 
-export function Logo({ light = false }: { light?: boolean }) {
+export function Logo() {
   return (
     <span className="flex items-center gap-2.5">
       <span className="flex size-9 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 shadow-sm">
         <Radar className="size-5 text-white" aria-hidden />
       </span>
       <span className="leading-tight">
-        <span className={`block text-base font-semibold ${light ? 'text-white' : 'text-slate-900'}`}>InfraSentinel</span>
-        <span className={`block text-[11px] ${light ? 'text-slate-400' : 'text-slate-500'}`}>Operational intelligence</span>
+        <span className="block text-base font-semibold text-slate-900">InfraSentinel</span>
+        <span className="block text-[11px] text-slate-500">Operational intelligence</span>
       </span>
     </span>
   );
@@ -74,21 +74,26 @@ function Sidebar({
       {overlay && (
         <div
           onClick={onHide}
-          className={`stay-dark fixed inset-0 z-30 bg-slate-900/50 transition-opacity ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          className={`fixed inset-0 z-30 bg-black/40 transition-opacity ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
           aria-hidden
         />
       )}
+      {/* Follows the theme like the top bar: white in light, the dark card colour in dark. */}
       <aside
-        className={`stay-dark fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 transition-transform duration-200 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
         aria-hidden={!open}
       >
         <div className="flex h-16 items-center justify-between px-5">
           <Link href="/dashboard" onClick={onNavigate}>
-            <Logo light />
+            <Logo />
           </Link>
-          <button onClick={onHide} className="rounded-md p-1 text-slate-400 hover:text-white" aria-label="Hide sidebar">
+          <button
+            onClick={onHide}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            aria-label="Hide sidebar"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -102,18 +107,18 @@ function Sidebar({
                 href={href}
                 onClick={onNavigate}
                 className={`relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                  active ? 'bg-indigo-500/15 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                  active ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {active && <span className="absolute inset-y-2 left-0 w-1 rounded-r bg-cyan-400" aria-hidden />}
-                <Icon className={`size-5 ${active ? 'text-cyan-300' : ''}`} aria-hidden />
+                {active && <span className="absolute inset-y-2 left-0 w-1 rounded-r bg-indigo-600" aria-hidden />}
+                <Icon className={`size-5 ${active ? 'text-indigo-600' : 'text-slate-400'}`} aria-hidden />
                 {label}
               </Link>
             );
           })}
         </nav>
 
-        <div className="border-t border-white/10 px-5 py-4 text-[11px] leading-relaxed text-slate-500">
+        <div className="border-t border-slate-200 px-5 py-4 text-[11px] leading-relaxed text-slate-500">
           Final Year Project
           <br />
           Air University Islamabad
