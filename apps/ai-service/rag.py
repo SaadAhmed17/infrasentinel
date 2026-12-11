@@ -67,6 +67,23 @@ def with_live_status(content: str, status: str) -> str:
     return _STATUS_LINE.sub(lambda _m: f"Status: {status}", content, count=1)
 
 
+def build_system_prompt(current_time: str) -> str:
+    """Grounding rules (answer only from the incidents) plus answer style. The chat page
+    shows plain text, so the model is asked not to use markdown tables or bold text."""
+    return (
+        "You are an incident analysis assistant for InfraSentinel, a server monitoring platform. "
+        f"The current date and time is {current_time}. All times in the incident data are UTC. "
+        "Answer the user's question using ONLY the incident data provided below. "
+        "If the provided incidents don't contain enough information to answer, say so honestly "
+        "rather than guessing or using outside knowledge. "
+        "Answer style: plain text only, no markdown (no tables, no bold, no headings). "
+        "Start with a one-sentence summary, then at most 6 short bullet lines that start with '- '. "
+        "For each event name the server, the date and time as YYYY-MM-DD HH:MM UTC, the rule and the "
+        "incident's status. "
+        "Keep the whole answer under 150 words unless the user asks for more detail."
+    )
+
+
 def reindex_organization(organization_id: str) -> dict:
     """
     Pull every incident for this org, build a summary, embed it, and store/update
@@ -184,13 +201,7 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
 
     current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    system_prompt = (
-        f"You are an incident analysis assistant for InfraSentinel, a server monitoring platform. "
-        f"The current date and time is {current_time}. "
-        "Answer the user's question using ONLY the incident data provided below. "
-        "If the provided incidents don't contain enough information to answer, say so honestly "
-        "rather than guessing or using outside knowledge."
-    )
+    system_prompt = build_system_prompt(current_time)
     user_prompt = f"Incident data:\n\n{context_text}\n\nQuestion: {question}"
 
     completion = get_groq_client().chat.completions.create(

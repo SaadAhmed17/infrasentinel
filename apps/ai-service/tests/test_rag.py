@@ -113,5 +113,21 @@ class TestSources(unittest.TestCase):
                          [("inc-1", 0.75), ("inc-2", None)])  # found by similarity first, kept once
 
 
+class TestPrompt(unittest.TestCase):
+    def test_keeps_the_grounding_rules_and_asks_for_plain_text(self):
+        prompt = rag.build_system_prompt("2026-12-11 07:00 UTC")
+        self.assertIn("2026-12-11 07:00 UTC", prompt)
+        self.assertIn("ONLY the incident data", prompt)
+        self.assertIn("say so honestly", prompt)
+        self.assertIn("no markdown", prompt)
+
+    def test_query_sends_that_prompt_and_the_question(self):
+        semantic = [("inc-1", STORED, "LSTM Anomaly Detection", "HIGH", "OPEN", 0.3)]
+        _, messages = run_query(semantic, [], question="Was VM1 busy?")
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertIn("no markdown", messages[0]["content"])
+        self.assertTrue(messages[1]["content"].endswith("Question: Was VM1 busy?"))
+
+
 if __name__ == "__main__":
     unittest.main()
