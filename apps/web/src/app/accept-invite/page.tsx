@@ -2,14 +2,14 @@
 
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { LinkIcon } from 'lucide-react';
-import { apiClient } from '@/lib/api-client';
+import { useAuth } from '@/contexts/auth-context';
 import { AUTH_BUTTON, AUTH_ERROR, AUTH_INPUT, AUTH_LABEL, AuthLayout } from '@/components/auth-layout';
 
 function AcceptInviteForm() {
   const searchParams = useSearchParams();
-  const router = useRouter();
+  const { acceptInvitation } = useAuth();
   const token = searchParams.get('token');
 
   const [password, setPassword] = useState('');
@@ -28,18 +28,8 @@ function AcceptInviteForm() {
     setLoading(true);
 
     try {
-      const data = await apiClient.post<{
-        accessToken: string;
-        refreshToken: string;
-      }>('/auth/accept-invitation', {
-        token,
-        password,
-      });
-
-      localStorage.setItem('accessToken', data.accessToken);
-      localStorage.setItem('refreshToken', data.refreshToken);
-
-      router.push('/dashboard');
+      // signs the new member in and opens the dashboard, like a normal sign-in
+      await acceptInvitation(token, password);
     } catch (err) {
       setError(
         err instanceof Error

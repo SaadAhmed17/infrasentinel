@@ -16,6 +16,7 @@ interface AuthContextType {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, organizationName: string) => Promise<void>;
+  acceptInvitation: (token: string, password: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -40,8 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
-  async function login(email: string, password: string) {
-    const data = await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/login', { email, password });
+  // Saves the tokens, marks the user as signed in and opens the dashboard. Every way of signing
+  // in goes through here, so the app knows about the new session without a page reload.
+  function startSession(data: { accessToken: string; refreshToken: string }) {
     localStorage.setItem('accessToken', data.accessToken);
     localStorage.setItem('refreshToken', data.refreshToken);
     const payload = JSON.parse(atob(data.accessToken.split('.')[1]));
@@ -49,13 +51,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     router.push('/dashboard');
   }
 
+  async function login(email: string, password: string) {
+    startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/login', { email, password }));
+  }
+
   async function signup(email: string, password: string, organizationName: string) {
-    const data = await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/signup', { email, password, organizationName });
-    localStorage.setItem('accessToken', data.accessToken);
-    localStorage.setItem('refreshToken', data.refreshToken);
-    const payload = JSON.parse(atob(data.accessToken.split('.')[1]));
-    setUser({ userId: payload.sub, email: payload.email, role: payload.role, organizationId: payload.organizationId });
-    router.push('/dashboard');
+    startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/signup', { email, password, organizationName }));
+  }
+
+  async function acceptInvitation(token: string, password: string) {
+    startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/accept-invitation', { token, password }));
   }
 
   function logout() {
@@ -66,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, signup, acceptInvitation, logout }}>
       {children}
     </AuthContext.Provider>
   );
