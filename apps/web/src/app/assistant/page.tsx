@@ -10,7 +10,7 @@ interface Source {
   title: string;
   severity: string;
   status: string;
-  relevance: number | null; // null: included because it is recent, not found by similarity
+  relevance: number | null; // null: included because it is recent or unresolved, not found by similarity
 }
 
 interface RagResponse {
@@ -104,18 +104,23 @@ function AssistantContent() {
                 <p className="whitespace-pre-wrap">{m.content}</p>
               </div>
               {m.sources && m.sources.length > 0 && (
-                <div className="mt-2 space-y-1">
-                  <p className="text-xs font-medium text-gray-500">Sources:</p>
-                  {m.sources.map((s) => (
-                    <div key={s.incidentId} className="flex items-center gap-2 text-xs text-gray-600">
-                      <span className={`rounded-full px-2 py-0.5 font-medium ${severityColor(s.severity)}`}>{s.severity}</span>
-                      <span>{s.title}</span>
-                      <span className="text-gray-400">
-                        {s.relevance === null ? '(recent)' : `(${(s.relevance * 100).toFixed(0)}% relevant)`}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs font-medium text-gray-500">
+                    Sources ({m.sources.length} incidents read)
+                  </summary>
+                  <div className="mt-1 space-y-1">
+                    {m.sources.map((s) => (
+                      <div key={s.incidentId} className="flex items-center gap-2 text-xs text-gray-600">
+                        <span className={`rounded-full px-2 py-0.5 font-medium ${severityColor(s.severity)}`}>{s.severity}</span>
+                        <span>{s.title}</span>
+                        <span className="text-gray-500">{s.status}</span>
+                        <span className="text-gray-400">
+                          {s.relevance === null ? '(recent or open)' : `(${(s.relevance * 100).toFixed(0)}% relevant)`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
             </div>
           ))}

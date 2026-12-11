@@ -16,7 +16,7 @@ export interface RagQueryResponse {
     title: string;
     severity: string;
     status: string;
-    // null: included because it is recent, not found by similarity
+    // null: included because it is recent or unresolved, not found by similarity
     relevance: number | null;
   }[];
 }

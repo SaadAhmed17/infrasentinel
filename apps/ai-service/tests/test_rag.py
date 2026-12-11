@@ -39,13 +39,15 @@ STORED = ("Incident: LSTM Anomaly Detection\nSeverity: HIGH\nStatus: OPEN\nCreat
 
 
 class FakeCursor:
-    """Returns the semantic rows for the first SELECT and the recent rows for the second."""
+    """Returns the semantic, then the unresolved, then the recent rows, one list per SELECT,
+    and records each SELECT with its parameters."""
 
-    def __init__(self, semantic, recent):
-        self._results = [semantic, recent]
+    def __init__(self, semantic, unresolved, recent):
+        self._results = [semantic, unresolved, recent]
+        self.executed = []
 
-    def execute(self, _sql, _params=None):
-        pass
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
 
     def fetchall(self):
         return self._results.pop(0)
@@ -65,7 +67,12 @@ class FakeConnection:
         pass
 
 
-def run_query(semantic, recent, question="What happened on InfraServer01?"):
+def row(incident_id, title="LSTM Anomaly Detection", status="OPEN", distance=None):
+    """One retrieval row: (incidentId, content, title, severity, status, distance)."""
+    return (incident_id, STORED, title, "HIGH", status, distance)
+
+
+def run_query(semantic, recent, question="What happened on InfraServer01?", unresolved=(), cursor=None):
     """Run query_incidents with fakes; return (result, the messages sent to the LLM)."""
     sent = {}
 
@@ -75,7 +82,8 @@ def run_query(semantic, recent, question="What happened on InfraServer01?"):
 
     groq = mock.Mock()
     groq.chat.completions.create.side_effect = create
-    with mock.patch.object(rag, "get_connection", return_value=FakeConnection(FakeCursor(semantic, recent))), \
+    cursor = cursor or FakeCursor(semantic, list(unresolved), recent)
+    with mock.patch.object(rag, "get_connection", return_value=FakeConnection(cursor)), \
             mock.patch.object(rag, "get_groq_client", return_value=groq), \
             mock.patch.object(rag, "embed_text", return_value=[0.0] * 384):
         result = rag.query_incidents("org-1", question)
@@ -113,6 +121,41 @@ class TestSources(unittest.TestCase):
                          [("inc-1", 0.75), ("inc-2", None)])  # found by similarity first, kept once
 
 
+class TestRetrieval(unittest.TestCase):
+    """Besides the most similar incidents, the LLM reads every unresolved incident and
+    every incident from the last 24 hours, so 'today' and 'still open' questions see them all."""
+
+    def test_the_llm_reads_similar_unresolved_and_recent_incidents_each_once(self):
+        semantic = [row("sim-1", distance=0.2), row("open-1", distance=0.4)]
+        unresolved = [row("open-1"), row("open-2", title="Critical Service Crash")]
+        recent = [row("today-1", status="RESOLVED"), row("open-2"), row("today-2", status="RESOLVED")]
+        result, messages = run_query(semantic, recent, unresolved=unresolved)
+        self.assertEqual([(s["incidentId"], s["relevance"]) for s in result["sources"]],
+                         [("sim-1", 0.8), ("open-1", 0.6), ("open-2", None),
+                          ("today-1", None), ("today-2", None)])
+        self.assertEqual(messages[1]["content"].count("Incident: "), 5)
+
+    def test_unresolved_and_recent_queries_use_the_caps_and_the_24_hour_window(self):
+        cursor = FakeCursor([row("sim-1", distance=0.2)], [], [])
+        run_query(None, None, cursor=cursor)
+        (_, semantic_params), (unresolved_sql, unresolved_params), (recent_sql, recent_params) = cursor.executed
+        self.assertEqual(semantic_params[-1], 5)
+        self.assertIn("<> 'RESOLVED'", unresolved_sql)
+        self.assertEqual(unresolved_params, ("org-1", rag.MAX_UNRESOLVED))
+        self.assertIn("make_interval(hours => %s)", recent_sql)
+        self.assertEqual(recent_params, ("org-1", rag.RECENT_HOURS, rag.MAX_RECENT))
+        self.assertEqual((rag.RECENT_HOURS, rag.MAX_RECENT, rag.MAX_UNRESOLVED), (24, 20, 10))
+
+    def test_no_incidents_at_all_gives_the_not_indexed_answer_without_calling_the_llm(self):
+        with mock.patch.object(rag, "get_groq_client") as groq, \
+                mock.patch.object(rag, "get_connection", return_value=FakeConnection(FakeCursor([], [], []))), \
+                mock.patch.object(rag, "embed_text", return_value=[0.0] * 384):
+            result = rag.query_incidents("org-1", "anything?")
+        groq.assert_not_called()
+        self.assertEqual(result["sources"], [])
+        self.assertIn("No incidents have been indexed", result["answer"])
+
+
 class TestPrompt(unittest.TestCase):
     def test_keeps_the_grounding_rules_and_asks_for_plain_text(self):
         prompt = rag.build_system_prompt("2026-12-11 07:00 UTC")
@@ -120,6 +163,7 @@ class TestPrompt(unittest.TestCase):
         self.assertIn("ONLY the incident data", prompt)
         self.assertIn("say so honestly", prompt)
         self.assertIn("no markdown", prompt)
+        self.assertIn("says how many incidents match", prompt)  # lists longer than the bullets stay countable
 
     def test_query_sends_that_prompt_and_the_question(self):
         semantic = [("inc-1", STORED, "LSTM Anomaly Detection", "HIGH", "OPEN", 0.3)]

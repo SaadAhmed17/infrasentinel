@@ -15,6 +15,12 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
+# Besides the most similar incidents, the assistant always reads the unresolved ones and
+# those from the last RECENT_HOURS. The caps keep the prompt small (a summary is ~300 chars).
+RECENT_HOURS = 24
+MAX_RECENT = 20
+MAX_UNRESOLVED = 10
+
 # Loaded once at import time — reused across every request rather than reloading per-call
 _embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
 _groq_client = None
@@ -77,10 +83,11 @@ def build_system_prompt(current_time: str) -> str:
         "If the provided incidents don't contain enough information to answer, say so honestly "
         "rather than guessing or using outside knowledge. "
         "Answer style: plain text only, no markdown (no tables, no bold, no headings). "
-        "Start with a one-sentence summary, then at most 6 short bullet lines that start with '- '. "
+        "Start with a one-sentence summary that says how many incidents match, then at most 10 short "
+        "bullet lines that start with '- ', newest first. "
         "For each event name the server, the date and time as YYYY-MM-DD HH:MM UTC, the rule and the "
         "incident's status. "
-        "Keep the whole answer under 150 words unless the user asks for more detail."
+        "Keep the whole answer under 200 words unless the user asks for more detail."
     )
 
 
@@ -167,16 +174,33 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
     )
     semantic_rows = cur.fetchall()
 
+    # Questions such as "what happened today?" or "what is still open?" need every incident
+    # of that kind, which similarity alone does not find. So the LLM also gets all
+    # unresolved incidents and every incident from the last RECENT_HOURS (each capped).
+    cur.execute(
+        """
+        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
+        FROM "IncidentEmbedding" ie
+        JOIN "Incident" i ON ie."incidentId" = i.id
+        WHERE ie."organizationId" = %s AND i.status <> 'RESOLVED'
+        ORDER BY i."createdAt" DESC
+        LIMIT %s
+        """,
+        (organization_id, MAX_UNRESOLVED),
+    )
+    unresolved_rows = cur.fetchall()
+
     cur.execute(
         """
         SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
         FROM "IncidentEmbedding" ie
         JOIN "Incident" i ON ie."incidentId" = i.id
         WHERE ie."organizationId" = %s
+          AND i."createdAt" >= (NOW() AT TIME ZONE 'UTC') - make_interval(hours => %s)
         ORDER BY i."createdAt" DESC
-        LIMIT 3
+        LIMIT %s
         """,
-        (organization_id,),
+        (organization_id, RECENT_HOURS, MAX_RECENT),
     )
     recent_rows = cur.fetchall()
 
@@ -185,7 +209,7 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
 
     seen_ids = set()
     rows = []
-    for row in semantic_rows + recent_rows:
+    for row in semantic_rows + unresolved_rows + recent_rows:
         if row[0] not in seen_ids:
             seen_ids.add(row[0])
             rows.append(row)
@@ -215,8 +239,8 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
 
     answer = completion.choices[0].message.content
 
-    # relevance is None for incidents added only because they are recent (not found by
-    # similarity): the UI labels them "recent" instead of showing a made-up percentage.
+    # relevance is None for incidents added only because they are recent or unresolved (not
+    # found by similarity): the UI labels them that way instead of showing a made-up percentage.
     sources = [
         {"incidentId": row[0], "title": row[2], "severity": row[3],
             "status": row[4], "relevance": None if row[5] is None else round(1 - row[5], 4)}
