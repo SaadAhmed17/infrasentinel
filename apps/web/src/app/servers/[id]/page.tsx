@@ -46,7 +46,13 @@ const COLORS = {
   emerald: '#10b981',
 };
 const AXIS_TICK = { fontSize: 11, fill: '#64748b' };
-const TOOLTIP_STYLE = { borderRadius: 8, borderColor: '#e2e8f0', fontSize: 12 };
+// CSS variables, so the tooltip follows the light or dark theme (white with a light border in light).
+const TOOLTIP_STYLE = {
+  borderRadius: 8,
+  borderColor: 'var(--color-slate-200)',
+  backgroundColor: 'var(--card)',
+  fontSize: 12,
+};
 
 /** Bytes per second in a short readable form, for the network and disk axes. */
 function rate(bytes: number) {

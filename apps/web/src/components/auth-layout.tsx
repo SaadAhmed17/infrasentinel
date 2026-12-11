@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Activity, BrainCircuit, MessageSquareText } from 'lucide-react';
 import { Logo } from '@/components/app-shell';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 const POINTS = [
   { icon: Activity, text: 'Live metrics from a lightweight agent on every server' },
@@ -22,7 +23,7 @@ export function AuthLayout({
 }) {
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <aside className="relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 lg:flex">
+      <aside className="stay-dark relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 lg:flex">
         <div className="pointer-events-none absolute -top-32 -right-32 size-96 rounded-full bg-indigo-500/25 blur-3xl" aria-hidden />
         <div className="pointer-events-none absolute -bottom-40 -left-24 size-96 rounded-full bg-cyan-400/15 blur-3xl" aria-hidden />
 
@@ -53,7 +54,8 @@ export function AuthLayout({
         <p className="relative text-xs text-slate-500">Final Year Project · Air University Islamabad</p>
       </aside>
 
-      <main className="flex flex-1 items-center justify-center p-6">
+      <main className="relative flex flex-1 items-center justify-center p-6">
+        <ThemeToggle className="absolute top-4 right-4" />
         <div className="w-full max-w-sm">
           <Link href="/" className="mb-8 inline-block lg:hidden">
             <Logo />

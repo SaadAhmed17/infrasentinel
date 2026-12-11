@@ -119,6 +119,150 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/*
+ * Dark theme. The pages are written with Tailwind's light colours (bg-white, text-slate-900,
+ * bg-red-50 ...). Every Tailwind colour reads a CSS variable, so instead of adding a dark
+ * version to each class in every file, the palette is redefined once here while <html> has
+ * the "dark" class (set by components/theme-toggle.tsx and the script in layout.tsx):
+ *   - the slate (grey) scale is flipped: light greys become dark backgrounds, dark greys light text;
+ *   - the pale tints (50, 100, 200) become see-through tints, and the dark text shades
+ *     (700, 800, 900) become light ones;
+ *   - a few classes whose shade must not flip (white cards, 600 text, button hovers) get a
+ *     direct override below.
+ * Areas that are dark in both themes (the sidebar, the sign-in brand panel) carry the
+ * "stay-dark" class, which puts the original slate scale back for everything inside them.
+ */
+.dark {
+  color-scheme: dark;
+  --background: oklch(15.5% 0.035 265);
+  --card: oklch(20.8% 0.042 265.755);
+  --popover: oklch(20.8% 0.042 265.755);
+
+  --color-slate-50: oklch(15.5% 0.035 265);
+  --color-slate-100: oklch(25.5% 0.04 262);
+  --color-slate-200: oklch(30.5% 0.042 260);
+  --color-slate-300: oklch(40% 0.044 257);
+  --color-slate-400: oklch(58% 0.04 257);
+  --color-slate-500: oklch(70.4% 0.04 256.788);
+  --color-slate-600: oklch(78% 0.032 255);
+  --color-slate-700: oklch(86.9% 0.022 252.894);
+  --color-slate-800: oklch(92.9% 0.013 255.508);
+  --color-slate-900: oklch(96.8% 0.007 247.896);
+  --color-slate-950: oklch(98.4% 0.003 247.858);
+
+  --color-red-50: oklch(63.7% 0.237 25.331 / 0.12);
+  --color-red-100: oklch(63.7% 0.237 25.331 / 0.2);
+  --color-red-200: oklch(63.7% 0.237 25.331 / 0.3);
+  --color-red-700: oklch(80.8% 0.114 19.571);
+  --color-red-800: oklch(88.5% 0.062 18.334);
+  --color-red-900: oklch(93.6% 0.032 17.717);
+
+  --color-orange-50: oklch(70.5% 0.213 47.604 / 0.12);
+  --color-orange-100: oklch(70.5% 0.213 47.604 / 0.2);
+  --color-orange-200: oklch(70.5% 0.213 47.604 / 0.3);
+  --color-orange-700: oklch(83.7% 0.128 66.29);
+  --color-orange-800: oklch(90.1% 0.076 70.697);
+  --color-orange-900: oklch(95.4% 0.038 75.164);
+
+  --color-amber-50: oklch(76.9% 0.188 70.08 / 0.12);
+  --color-amber-100: oklch(76.9% 0.188 70.08 / 0.2);
+  --color-amber-200: oklch(76.9% 0.188 70.08 / 0.3);
+  --color-amber-700: oklch(87.9% 0.169 91.605);
+  --color-amber-800: oklch(92.4% 0.12 95.746);
+  --color-amber-900: oklch(96.2% 0.059 95.617);
+
+  --color-emerald-50: oklch(69.6% 0.17 162.48 / 0.12);
+  --color-emerald-100: oklch(69.6% 0.17 162.48 / 0.2);
+  --color-emerald-200: oklch(69.6% 0.17 162.48 / 0.3);
+  --color-emerald-700: oklch(84.5% 0.143 164.978);
+  --color-emerald-800: oklch(90.5% 0.093 164.15);
+  --color-emerald-900: oklch(95% 0.052 163.051);
+
+  --color-teal-50: oklch(70.4% 0.14 182.503 / 0.12);
+  --color-teal-100: oklch(70.4% 0.14 182.503 / 0.2);
+  --color-teal-200: oklch(70.4% 0.14 182.503 / 0.3);
+  --color-teal-700: oklch(85.5% 0.138 181.071);
+  --color-teal-800: oklch(91% 0.096 180.426);
+  --color-teal-900: oklch(95.3% 0.051 180.801);
+
+  --color-indigo-50: oklch(58.5% 0.233 277.117 / 0.14);
+  --color-indigo-100: oklch(58.5% 0.233 277.117 / 0.22);
+  --color-indigo-200: oklch(58.5% 0.233 277.117 / 0.35);
+  --color-indigo-700: oklch(78.5% 0.115 274.713);
+  --color-indigo-800: oklch(87% 0.065 274.039);
+  --color-indigo-900: oklch(93% 0.034 272.788);
+
+  --color-cyan-50: oklch(71.5% 0.143 215.221 / 0.12);
+  --color-cyan-100: oklch(71.5% 0.143 215.221 / 0.2);
+  --color-cyan-200: oklch(71.5% 0.143 215.221 / 0.3);
+  --color-cyan-700: oklch(86.5% 0.127 207.078);
+  --color-cyan-800: oklch(91.7% 0.08 205.041);
+  --color-cyan-900: oklch(95.6% 0.045 203.388);
+
+  --color-violet-50: oklch(60.6% 0.25 292.717 / 0.14);
+  --color-violet-100: oklch(60.6% 0.25 292.717 / 0.22);
+  --color-violet-200: oklch(60.6% 0.25 292.717 / 0.35);
+  --color-violet-700: oklch(81.1% 0.111 293.571);
+  --color-violet-800: oklch(89.4% 0.057 293.283);
+  --color-violet-900: oklch(94.3% 0.029 294.588);
+}
+
+/*
+ * Direct overrides. They sit in the utilities layer after Tailwind's own classes, and
+ * :where(.dark) adds no specificity, so they replace the plain class but a hover: or
+ * focus: class on the same element still wins (rows keep their hover colour).
+ */
+@layer utilities {
+  /* Cards: bg-white would stay white, because --color-white also colours white text. */
+  :where(.dark) .bg-white {
+    background-color: var(--card);
+  }
+  /* 600 text is used for links and numbers; too dark on a dark card, so use the 400 shade. */
+  :where(.dark) .text-indigo-600,
+  :where(.dark) .hover\:text-indigo-600:hover {
+    color: oklch(67.3% 0.182 276.935);
+  }
+  :where(.dark) .text-red-600 {
+    color: oklch(70.4% 0.191 22.216);
+  }
+  :where(.dark) .text-orange-600 {
+    color: oklch(75% 0.183 55.934);
+  }
+  :where(.dark) .text-amber-600 {
+    color: oklch(82.8% 0.189 84.429);
+  }
+  :where(.dark) .text-emerald-600 {
+    color: oklch(76.5% 0.177 163.223);
+  }
+  /* Light text on an indigo-600 button or chip keeps its light shade. */
+  :where(.dark) .text-indigo-100 {
+    color: oklch(93% 0.034 272.788);
+  }
+  /* Indigo buttons darken to 700 on hover, which is now a light shade: use 500 instead. */
+  :where(.dark) .hover\:bg-indigo-700:hover {
+    background-color: oklch(58.5% 0.233 277.117);
+  }
+}
+/* Chart grid and axis lines (recharts draws them with light-grey attributes). */
+.dark .recharts-cartesian-grid line,
+.dark .recharts-cartesian-axis-line {
+  stroke: oklch(30.5% 0.042 260);
+}
+
+.stay-dark {
+  --color-slate-50: oklch(98.4% 0.003 247.858);
+  --color-slate-100: oklch(96.8% 0.007 247.896);
+  --color-slate-200: oklch(92.9% 0.013 255.508);
+  --color-slate-300: oklch(86.9% 0.022 252.894);
+  --color-slate-400: oklch(70.4% 0.04 256.788);
+  --color-slate-500: oklch(55.4% 0.046 257.417);
+  --color-slate-600: oklch(44.6% 0.043 257.281);
+  --color-slate-700: oklch(37.2% 0.044 257.287);
+  --color-slate-800: oklch(27.9% 0.041 260.031);
+  --color-slate-900: oklch(20.8% 0.042 265.755);
+  --color-slate-950: oklch(12.9% 0.042 264.695);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 const LINKS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -72,12 +73,12 @@ function Sidebar({
       {overlay && (
         <div
           onClick={onHide}
-          className={`fixed inset-0 z-30 bg-slate-900/50 transition-opacity ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          className={`stay-dark fixed inset-0 z-30 bg-slate-900/50 transition-opacity ${open ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
           aria-hidden
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 transition-transform duration-200 ${
+        className={`stay-dark fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 transition-transform duration-200 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
         aria-hidden={!open}
@@ -234,6 +235,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {!sidebarOpen && <TopNav pathname={pathname} />}
 
           <div className="flex h-14 items-center gap-3">
+            <ThemeToggle />
             <span className="flex size-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700" aria-hidden>
               {user.email.charAt(0).toUpperCase()}
             </span>

@@ -12,13 +12,21 @@ export const metadata: Metadata = {
   description: "AI-Augmented Infrastructure Monitoring Platform",
 };
 
+// Runs before the page is painted, so a saved dark theme shows without a flash of the light one.
+// Light is the default; "theme" in localStorage is written by components/theme-toggle.tsx.
+const THEME_SCRIPT = `try{if(localStorage.getItem('theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    // suppressHydrationWarning: the script above may add the "dark" class before React loads.
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="antialiased">
         <AuthProvider>
           <AppShell>{children}</AppShell>
