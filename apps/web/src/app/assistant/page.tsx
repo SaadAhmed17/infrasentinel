@@ -32,6 +32,15 @@ function severityColor(s: string) {
   }
 }
 
+// Example questions, each checked against the database (docs/PROGRESS.md, 2026-12-11).
+const EXAMPLE_QUESTIONS = [
+  'Which incidents are still open right now?',
+  'What happened on InfraServer01 in the last hour?',
+  'Which servers are not sending heartbeats right now?',
+  'Summarize the LSTM anomaly detections from today.',
+  'Have there been any SSH brute-force attacks?',
+];
+
 function AssistantContent() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -41,9 +50,12 @@ function AssistantContent() {
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!input.trim()) return;
+    await ask(input);
+  }
 
-    const question = input;
+  async function ask(question: string) {
+    if (!question.trim() || loading) return;
+
     setMessages((prev) => [...prev, { role: 'user', content: question }]);
     setInput('');
     setLoading(true);
@@ -89,7 +101,7 @@ function AssistantContent() {
         <div className="flex-1 space-y-4 overflow-y-auto rounded-lg border bg-white p-4 shadow-sm">
           {messages.length === 0 && (
             <p className="text-center text-sm text-gray-400">
-              Ask about your incidents — e.g. &quot;What high severity incidents happened today?&quot; or &quot;Summarize recent alerts on InfraServer03&quot;
+              Ask about your incidents, or pick one of the example questions below.
             </p>
           )}
           {messages.map((m, i) => (
@@ -124,6 +136,20 @@ function AssistantContent() {
         </div>
 
         {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {EXAMPLE_QUESTIONS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => ask(q)}
+              disabled={loading}
+              className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
 
         <form onSubmit={handleSend} className="mt-4 flex gap-2">
           <input

@@ -144,7 +144,14 @@ function DashboardContent() {
                     }`}>
                       {a.rule.severity}
                     </span>
-                    {new Date(a.createdAt).toLocaleTimeString()}
+                    <span className={`rounded-full px-2 py-0.5 font-medium ${
+                      a.status === 'RESOLVED' ? 'bg-green-100 text-green-700'
+                        : a.status === 'ACKNOWLEDGED' ? 'bg-blue-100 text-blue-700'
+                          : 'bg-red-50 text-red-700'
+                    }`}>
+                      {a.status}
+                    </span>
+                    {new Date(a.createdAt).toLocaleString()}
                   </div>
                 </li>
               ))}
