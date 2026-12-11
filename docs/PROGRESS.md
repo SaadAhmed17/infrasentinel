@@ -2,7 +2,7 @@
 
 Current status, verified results, known issues and next steps. Feature history lives in [CHANGELOG.md](../CHANGELOG.md); planned work in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md); rationale in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
 
-**Last updated:** 2026-12-05 · **Branch:** `main` · **Last commit:** `aed158e` (2026-10-05)
+**Last updated:** 2026-12-12 · **Branch:** `develop`
 
 ## Legend
 
@@ -20,7 +20,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | Change password | Done | `POST /auth/change-password`, `settings/page.tsx` |
 | 6-role RBAC via `@Roles` + `RolesGuard` | Done | all controllers |
 | OWNER escalation guard + "last owner" protection | Done | `organizations.service.ts` |
-| Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually) | `organizations/`, `accept-invite/page.tsx` |
+| Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually); accepting now signs the new member in (K16) | `organizations/`, `accept-invite/page.tsx` |
 | Tenant scoping by JWT `organizationId` | Done, see known issues K1 and K2 | services |
 | Agent API keys: shown once, regenerable | Partial: still returned by the metrics endpoint (K1) | `servers/` |
 | api ↔ ai-service shared secret | Done | `main.py` `verify_internal_secret` |
@@ -37,7 +37,8 @@ Current status, verified results, known issues and next steps. Feature history l
 | Alert dedup (one OPEN alert per rule + server or group) | Done | |
 | Alert → incident correlation | Partial: groups all uncorrelated alerts per org + server each minute; the comment mentions a 5-minute window, but no window is applied | `correlateAlertsIntoIncidents` |
 | Incident status (Open/Investigating/Resolved) with alert cascade | Done | `incidents.service.ts` |
-| Rules UI (create/edit/delete/toggle/presets), Incidents UI, Dashboard | Done | `apps/web/src/app/*` |
+| Rules UI (create/edit/delete/toggle/presets), Incidents UI, Dashboard | Done; restyled 2026-12-11/12 (see below) | `apps/web/src/app/*` |
+| Public home, About and Contact pages | Done 2026-12-12 | `app/page.tsx`, `app/about/`, `app/contact/` |
 | Notifications (email) | Not started | |
 | Remaining attack categories (9 of 15) | Not started | see Development Plan, Stage 3 |
 
@@ -76,7 +77,7 @@ README/CHANGELOG report real-data detection of SSH brute-force, web-login brute-
 
 ## Known issues
 
-Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11. The rest are open.
+Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12. The rest are open.
 
 | ID | Severity | Issue | Location |
 |---|---|---|---|
@@ -95,6 +96,8 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
 | K14 | **Fixed (2026-12-11)**, with tests | The AI assistant was down: commit `81c3a4b` replaced the API's request headers to the ai-service and dropped `Content-Type: application/json`, so FastAPI rejected every query and reindex with 422. Auto-indexing failed silently too. Now one helper sends both headers, and a failed auto-index is logged. | `rag.service.ts` |
 | K15 | **Fixed (2026-12-11)**, with tests | After the API had been stopped for more than 10 minutes, auto-resolve (D30) ran before any rule had refreshed `lastSeenAt` and closed alerts whose condition was still true. Seen at 06:40: the heartbeat alerts of the two offline servers were closed and opened again 11 s later as new incidents. Now auto-resolve does nothing in the first 10 minutes after the API starts. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
+| K16 | **Fixed (2026-12-12)** | Accepting an invitation saved the tokens but did not tell the web app's auth state, so the new member was sent to the sign-in page instead of the dashboard. Now accept-invite signs in through the same `startSession` step as login and signup. | `auth-context.tsx`, `accept-invite/page.tsx` |
+| K17 | **Fixed (2026-12-12)** | CI `Lint (ai-service)` failed with ruff EXE001: `eval/inject_faults.py` has a shebang but was stored in git as not executable. Fixed by marking it executable in git (mode 100755); the file content, and so its sha256 recorded by the evaluation reports, is unchanged. Ruff skips this check on Windows, which is why the local lint passed. | `apps/ai-service/eval/inject_faults.py` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -325,11 +328,22 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 
   "What happened on InfraServer01 in the last hour?" was also right. These questions are chips on the Assistant page.
 - **Web UI:**
-  - `/` opens the dashboard.
-  - One navigation bar on every signed-in page.
+  - `/` opens the dashboard (replaced on 2026-12-12 by a public home page).
+  - One navigation bar on every signed-in page (replaced on 2026-12-11 by a sidebar).
   - Incidents show alert details in plain words (raw JSON still available) and an "Auto-resolved" badge.
   - The dashboard's recent alerts show status and date.
 - **Demo advice:** start the API and the VMs at least 20 minutes before the demo and leave them running. Auto-resolve is paused for 10 minutes after the API starts (K15), and the LSTM can alert soon after a VM's metrics come back from a gap (seen at 13:57).
+
+### UI/UX upgrade for the presentation (2026-12-11/12)
+Frontend only: the same API calls, and no backend change. Each area was checked visually by the owner before its commit.
+- **Look:** Inter font, slate/indigo/cyan palette, white rounded cards, lucide icons, one set of status and severity badges (`components/ui/badges.tsx`), empty states and loading placeholders (`components/ui/states.tsx`). The Next.js dev icon is hidden.
+- **Layout:** a sidebar with a slim top bar (email, role, Log out). The ☰ button hides the sidebar, and the page links then move into the top bar. On small screens the sidebar slides in over the page.
+- **Dashboard:** 4 equal clickable cards (Servers Online → Servers, Open Incidents → Incidents on the Open tab, Active Rules → Rules, Servers Offline → Servers filtered to offline). An Open Alerts list (from `GET /incidents`) where each row opens its incident, expanded and highlighted. Everything refreshes every 15 s.
+- **Other signed-in pages:** Incidents, Servers, server detail (LSTM panel with error vs threshold, latest values, recoloured charts), Rules (presets inside the form, on/off switch), Assistant (chat bubbles, sources with badges) and Settings (account card) restyled.
+- **Sign-in pages:** login, signup and accept-invite share one branded layout.
+- **Public pages:** a home page at `/` (signed-in visitors get "Open dashboard"), About (project, supervisor, team) and Contact (email, GitHub, LinkedIn; information only, no form).
+- **Checks:** `eslint`, `tsc --noEmit` and `next build` passed after every commit; every page returned 200 from the dev server.
+- **Running the demo from production builds:** `pnpm --filter api build`, then `pnpm --filter api start:prod`. Start the ai-service with uvicorn on the port that the API's local `AI_SERVICE_URL` points to (8000 by default). Then run `pnpm --filter web build` and `pnpm --filter web start`.
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
