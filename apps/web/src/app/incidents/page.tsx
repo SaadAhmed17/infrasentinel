@@ -312,12 +312,22 @@ function IncidentsContent() {
   );
 }
 
+/**
+ * IncidentsContent reads ?incident and ?status once, when it mounts. A link to this page from
+ * this page (the alert bell) changes only the query, so the key makes React mount it afresh and
+ * open the linked incident.
+ */
+function LinkedIncidents() {
+  const params = useSearchParams();
+  return <IncidentsContent key={params.toString()} />;
+}
+
 export default function IncidentsPage() {
   return (
     <ProtectedRoute>
       {/* useSearchParams needs a Suspense boundary in a statically built page */}
       <Suspense>
-        <IncidentsContent />
+        <LinkedIncidents />
       </Suspense>
     </ProtectedRoute>
   );

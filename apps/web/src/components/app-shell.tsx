@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { NotificationBell } from '@/components/notification-bell';
 
 const LINKS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -153,8 +154,8 @@ function TopNav({ pathname }: { pathname: string }) {
 }
 
 /**
- * Layout for signed-in pages: a sidebar and a slim top bar with the user's email, role and
- * Log out. The ☰ button shows or hides the sidebar; while it is hidden, the top bar shows the
+ * Layout for signed-in pages: a sidebar and a slim top bar with the alert bell, the theme
+ * switch, the user's email, role and Log out. The ☰ button shows or hides the sidebar; while it is hidden, the top bar shows the
  * page links instead. On small screens the sidebar slides in over the page.
  * Public pages and signed-out visitors get the page alone.
  */
@@ -235,7 +236,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {!sidebarOpen && <TopNav pathname={pathname} />}
 
           <div className="flex h-14 items-center gap-3">
-            <ThemeToggle />
+            <div className="flex items-center gap-0.5">
+              <NotificationBell />
+              <ThemeToggle />
+            </div>
             <span className="flex size-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700" aria-hidden>
               {user.email.charAt(0).toUpperCase()}
             </span>
