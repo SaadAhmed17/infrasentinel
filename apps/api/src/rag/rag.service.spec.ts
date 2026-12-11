@@ -1,0 +1,73 @@
+import { Logger } from '@nestjs/common';
+import { RagService } from './rag.service';
+
+describe('RagService', () => {
+  const realFetch = global.fetch;
+  let fetchMock: jest.Mock;
+  let service: RagService;
+
+  beforeEach(() => {
+    process.env.AI_SERVICE_SHARED_SECRET = 'test-secret';
+    fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ answer: 'a', sources: [], indexed: 1 }),
+    });
+    global.fetch = fetchMock;
+    service = new RagService();
+  });
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    delete process.env.AI_SERVICE_SHARED_SECRET;
+    jest.restoreAllMocks();
+  });
+
+  function sentHeaders(): Record<string, string> {
+    const init = (fetchMock.mock.calls[0] as [string, RequestInit])[1];
+    return init.headers as Record<string, string>;
+  }
+
+  // Regression: without Content-Type the AI service (FastAPI) answers 422,
+  // so the assistant, reindex and auto-indexing all failed.
+  it.each([
+    ['query', (s: RagService) => s.query('org-1', 'what happened?')],
+    ['reindex', (s: RagService) => s.reindex('org-1')],
+    ['indexIncident', (s: RagService) => s.indexIncident('inc-1', 'org-1')],
+  ])(
+    '%s sends a JSON content type and the shared secret',
+    async (_name, call) => {
+      await call(service);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sentHeaders()).toEqual({
+        'Content-Type': 'application/json',
+        'x-internal-secret': 'test-secret',
+      });
+    },
+  );
+
+  it('logs a failed auto-index response instead of ignoring it', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 422 });
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      service.indexIncident('inc-1', 'org-1'),
+    ).resolves.toBeUndefined();
+
+    expect(logError).toHaveBeenCalledWith(
+      expect.stringContaining('inc-1: status 422'),
+    );
+  });
+
+  it('throws when a query fails, so the user sees an error', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500 });
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
+      'Failed to process query',
+    );
+  });
+});

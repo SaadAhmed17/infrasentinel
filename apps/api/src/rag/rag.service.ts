@@ -21,15 +21,22 @@ export class RagService {
   private readonly aiServiceUrl =
     process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
+  // Both headers are needed: without Content-Type, fetch sends the JSON body as
+  // text/plain and FastAPI rejects it with 422.
+  private headers(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      'x-internal-secret': process.env.AI_SERVICE_SHARED_SECRET ?? '',
+    };
+  }
+
   async query(
     organizationId: string,
     question: string,
   ): Promise<RagQueryResponse> {
     const response = await fetch(`${this.aiServiceUrl}/rag/query`, {
       method: 'POST',
-      headers: {
-        'x-internal-secret': process.env.AI_SERVICE_SHARED_SECRET ?? '',
-      },
+      headers: this.headers(),
       body: JSON.stringify({ organizationId, question }),
     });
 
@@ -44,9 +51,7 @@ export class RagService {
   async reindex(organizationId: string): Promise<RagReindexResponse> {
     const response = await fetch(`${this.aiServiceUrl}/rag/reindex`, {
       method: 'POST',
-      headers: {
-        'x-internal-secret': process.env.AI_SERVICE_SHARED_SECRET ?? '',
-      },
+      headers: this.headers(),
       body: JSON.stringify({ organizationId }),
     });
 
@@ -63,13 +68,16 @@ export class RagService {
     organizationId: string,
   ): Promise<void> {
     try {
-      await fetch(`${this.aiServiceUrl}/rag/index-incident`, {
+      const response = await fetch(`${this.aiServiceUrl}/rag/index-incident`, {
         method: 'POST',
-        headers: {
-          'x-internal-secret': process.env.AI_SERVICE_SHARED_SECRET ?? '',
-        },
+        headers: this.headers(),
         body: JSON.stringify({ incidentId, organizationId }),
       });
+      if (!response.ok) {
+        this.logger.error(
+          `Failed to auto-index incident ${incidentId}: status ${response.status}`,
+        );
+      }
     } catch (err) {
       // Auto-indexing failure should never block incident creation itself —
       // worst case, the incident just isn't searchable until the next manual reindex.
