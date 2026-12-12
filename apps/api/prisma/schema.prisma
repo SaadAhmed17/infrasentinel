@@ -215,6 +215,32 @@ model User {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id])
   createdAt      DateTime     @default(now())
+  // Set when the user confirms their email address (accounts that existed before this
+  // column were marked verified by the migration that added it).
+  emailVerifiedAt   DateTime?
+  // Set when the password is reset; refresh tokens issued before it are refused.
+  passwordChangedAt DateTime?
+  emailTokens       EmailToken[]
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+// One-time links sent by email. Only a SHA-256 hash of the token is stored, so the
+// database never holds a usable link.
+model EmailToken {
+  id        String            @id @default(uuid())
+  userId    String
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+
+  @@index([userId, purpose])
 }
 
 model IncidentEmbedding {
