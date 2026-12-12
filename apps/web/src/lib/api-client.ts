@@ -6,6 +6,29 @@ interface ApiError {
   statusCode: number;
 }
 
+/** An error response from the API, with its HTTP status (401, 409, ...). */
+export class ApiRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+  }
+}
+
+// Requests that check a password or an invitation. A 401 from them means the details were
+// wrong, not that a session expired, so they must not trigger the refresh-and-redirect below
+// (that reloaded /login and wiped the error message before the user could see it).
+const CREDENTIAL_PATHS = ['/auth/login', '/auth/signup', '/auth/accept-invitation'];
+
+/** The message the sign-in form shows for a failed attempt. */
+export function signInErrorMessage(err: unknown): string {
+  if (err instanceof ApiRequestError && err.status === 401) return 'Incorrect email or password.';
+  if (err instanceof TypeError) return 'Could not reach the server. Please try again in a moment.'; // fetch failed
+  return err instanceof Error ? err.message : 'Sign-in failed. Please try again.';
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = localStorage.getItem('refreshToken');
   if (!refreshToken) return null;
@@ -40,7 +63,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
   });
 
   // If unauthorized and we haven't already retried, try refreshing once, then retry the original request
-  if (res.status === 401 && !isRetry) {
+  if (res.status === 401 && !isRetry && !CREDENTIAL_PATHS.includes(path)) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       return apiFetch<T>(path, options, true);
@@ -54,7 +77,10 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
 
   if (!res.ok) {
     const errorBody: ApiError = await res.json();
-    throw new Error(Array.isArray(errorBody.message) ? errorBody.message.join(', ') : errorBody.message);
+    throw new ApiRequestError(
+      Array.isArray(errorBody.message) ? errorBody.message.join(', ') : errorBody.message,
+      res.status,
+    );
   }
 
   return res.json();
