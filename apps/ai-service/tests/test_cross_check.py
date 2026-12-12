@@ -223,6 +223,10 @@ class TestRun(unittest.TestCase):
             self.run_check([])
         self.assertEqual(self.calls, [])
 
+    # The CLI checks the frozen models before the snapshot, so this needs the git-ignored local
+    # copy in eval/frozen_models (absent in CI and fresh checkouts).
+    @unittest.skipUnless(os.path.isdir(E.FROZEN_MODELS_DIR),
+                         "needs the git-ignored eval/frozen_models copy")
     def test_cli_refusal_exit_code(self):
         os.remove(self.snapshot + ".json")
         with open(self.snapshot + ".json", "w") as f:
