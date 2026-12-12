@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateInvitationDto } from './dto/create-invitation.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
 import * as crypto from 'crypto';
+import { webUrl } from '../mail/mail.service';
 
 @Injectable()
 export class OrganizationsService {
@@ -118,8 +119,8 @@ export class OrganizationsService {
       },
     });
 
-    // No email service yet — return the link for the admin to share manually
-    const inviteLink = `http://localhost:3000/accept-invite?token=${token}`;
+    // Returned for the admin to share manually; the web address comes from WEB_URL
+    const inviteLink = `${webUrl()}/accept-invite?token=${token}`;
     return { invitation, inviteLink };
   }
 
