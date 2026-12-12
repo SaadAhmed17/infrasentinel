@@ -38,6 +38,8 @@ model Server {
   metrics        Metric[]
   alerts         Alert[]
   createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
 }
 
 enum EventSeverity {
@@ -120,6 +122,8 @@ model Rule {
   approvedUsernames   String?         // comma-separated, e.g. "saad,hashim"
   businessHourStartUTC Int?           // 0-23
   businessHourEndUTC   Int?           // 0-23
+
+  @@index([organizationId])
 }
 
 enum AlertStatus {
@@ -141,6 +145,9 @@ model Alert {
   createdAt  DateTime    @default(now())
 
   @@index([status, createdAt])
+  @@index([ruleId])
+  @@index([incidentId])
+  @@index([serverId])
 }
 
 enum IncidentStatus {
@@ -160,6 +167,8 @@ model Incident {
   createdAt      DateTime       @default(now())
   resolvedAt     DateTime?
   embedding IncidentEmbedding?
+
+  @@index([organizationId])
 }
 
 model Metric {
@@ -196,6 +205,8 @@ model Invitation {
   organization   Organization      @relation(fields: [organizationId], references: [id])
   expiresAt      DateTime
   createdAt      DateTime          @default(now())
+
+  @@index([organizationId])
 }
 
 enum Role {
@@ -221,6 +232,8 @@ model User {
   // Set when the password is reset; refresh tokens issued before it are refused.
   passwordChangedAt DateTime?
   emailTokens       EmailToken[]
+
+  @@index([organizationId])
 }
 
 enum EmailTokenPurpose {
