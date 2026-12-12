@@ -30,7 +30,18 @@ const LINKS: { href: string; label: string; icon: LucideIcon }[] = [
 ];
 
 // Pages that never get the sidebar: public pages and the sign-in flow.
-const PUBLIC_PATHS = ['/', '/about', '/contact', '/login', '/signup', '/accept-invite'];
+const PUBLIC_PATHS = [
+  '/',
+  '/about',
+  '/contact',
+  '/login',
+  '/signup',
+  '/accept-invite',
+  '/check-email',
+  '/verify-email',
+  '/forgot-password',
+  '/reset-password',
+];
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);

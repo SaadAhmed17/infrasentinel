@@ -26,6 +26,51 @@ function SectionTitle({ icon: Icon, title, hint }: { icon: typeof KeyRound; titl
   );
 }
 
+/** For when the current password is forgotten: emails a reset link to the signed-in account. */
+function ResetLinkOption({ email }: { email: string }) {
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [sent, setSent] = useState(false); // one link per visit: the API sends at most one a minute
+
+  async function sendLink() {
+    setSending(true);
+    setMessage('');
+    setFailed(false);
+    try {
+      await apiClient.post('/auth/forgot-password', { email });
+      setMessage(`Reset link sent to ${email}. It is valid for 30 minutes.`);
+      setSent(true);
+    } catch (err) {
+      setFailed(true);
+      setMessage(err instanceof Error ? err.message : 'Could not send the reset link.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t border-slate-200 pt-5">
+      <p className="text-sm text-slate-600">
+        Forgot your current password? We can email a reset link to <span className="font-medium">{email}</span>.
+      </p>
+      <button
+        type="button"
+        onClick={sendLink}
+        disabled={sending || sent}
+        className="mt-3 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+      >
+        {sending ? 'Sending...' : 'Email me a reset link'}
+      </button>
+      {message && (
+        <p className={`mt-2 text-sm ${failed ? 'text-red-600' : 'text-emerald-600'}`} role="status">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SettingsContent() {
   const { user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
@@ -135,6 +180,7 @@ function SettingsContent() {
               {saving ? 'Saving...' : 'Change Password'}
             </button>
           </form>
+          {user && <ResetLinkOption email={user.email} />}
         </Card>
       </div>
     </div>

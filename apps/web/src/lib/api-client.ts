@@ -17,16 +17,29 @@ export class ApiRequestError extends Error {
   }
 }
 
-// Requests that check a password or an invitation. A 401 from them means the details were
-// wrong, not that a session expired, so they must not trigger the refresh-and-redirect below
-// (that reloaded /login and wiped the error message before the user could see it).
-const CREDENTIAL_PATHS = ['/auth/login', '/auth/signup', '/auth/accept-invitation'];
+// Requests that check a password, an invitation or an emailed link. A 401 from them means the
+// details were wrong, not that a session expired, so they must not trigger the refresh-and-redirect
+// below (that reloaded /login and wiped the error message before the user could see it).
+const CREDENTIAL_PATHS = [
+  '/auth/login',
+  '/auth/signup',
+  '/auth/accept-invitation',
+  '/auth/verify-email',
+  '/auth/resend-verification',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+];
 
 /** The message the sign-in form shows for a failed attempt. */
 export function signInErrorMessage(err: unknown): string {
   if (err instanceof ApiRequestError && err.status === 401) return 'Incorrect email or password.';
   if (err instanceof TypeError) return 'Could not reach the server. Please try again in a moment.'; // fetch failed
   return err instanceof Error ? err.message : 'Sign-in failed. Please try again.';
+}
+
+/** True when sign-in was refused only because the account's email address isn't verified yet. */
+export function isUnverifiedEmailError(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.status === 403;
 }
 
 async function refreshAccessToken(): Promise<string | null> {

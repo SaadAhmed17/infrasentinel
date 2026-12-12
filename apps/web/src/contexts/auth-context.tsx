@@ -17,6 +17,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, organizationName: string) => Promise<void>;
   acceptInvitation: (token: string, password: string) => Promise<void>;
+  verifyEmail: (token: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -56,11 +57,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signup(email: string, password: string, organizationName: string) {
-    startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/signup', { email, password, organizationName }));
+    const data = await apiClient.post<
+      { accessToken: string; refreshToken: string } | { verificationRequired: true; email: string }
+    >('/auth/signup', { email, password, organizationName });
+    // With email verification switched on, the API sends a link instead of signing the user in.
+    if ('verificationRequired' in data) {
+      router.push(`/check-email?email=${encodeURIComponent(data.email)}`);
+      return;
+    }
+    startSession(data);
   }
 
   async function acceptInvitation(token: string, password: string) {
     startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/accept-invitation', { token, password }));
+  }
+
+  /** Opens an email verification link: the API confirms the address and signs the user in. */
+  async function verifyEmail(token: string) {
+    startSession(await apiClient.post<{ accessToken: string; refreshToken: string }>('/auth/verify-email', { token }));
   }
 
   function logout() {
@@ -71,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, acceptInvitation, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, signup, acceptInvitation, verifyEmail, logout }}>
       {children}
     </AuthContext.Provider>
   );
