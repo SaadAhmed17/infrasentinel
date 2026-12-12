@@ -12,6 +12,10 @@ load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+# The assistant's own connection: the restricted role infrasentinel_app, so the database itself
+# only shows the asking organization's rows (row-level security, D33). Without it the assistant
+# uses DATABASE_URL as before; deleting this line from .env switches it back.
+RAG_DATABASE_URL = os.getenv("RAG_DATABASE_URL")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -35,8 +39,18 @@ def get_groq_client():
     return _groq_client
 
 
-def get_connection():
-    return psycopg2.connect(DATABASE_URL)
+def get_connection(organization_id: str):
+    """A connection whose open transaction is scoped to one organization.
+
+    set_config(..., true) is local to the transaction: it ends at commit, so each function below
+    does all its work in one transaction and commits (or closes) once at the end. With the
+    restricted role (RAG_DATABASE_URL), every query then sees only this organization's rows, even
+    one that forgot its WHERE "organizationId" filter. With the owner role the setting is ignored.
+    """
+    conn = psycopg2.connect(RAG_DATABASE_URL or DATABASE_URL)
+    with conn.cursor() as cur:
+        cur.execute("SELECT set_config('app.current_org_id', %s, true)", (organization_id,))
+    return conn
 
 
 def embed_text(text: str) -> list[float]:
@@ -96,7 +110,7 @@ def reindex_organization(organization_id: str) -> dict:
     Pull every incident for this org, build a summary, embed it, and store/update
     it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates.
     """
-    conn = get_connection()
+    conn = get_connection(organization_id)
     cur = conn.cursor()
 
     cur.execute(
@@ -157,7 +171,7 @@ def reindex_organization(organization_id: str) -> dict:
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
     question_vector = embed_text(question)
 
-    conn = get_connection()
+    conn = get_connection(organization_id)
     cur = conn.cursor()
 
     cur.execute(
@@ -255,7 +269,7 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
     Embed (or re-embed) exactly one incident. Used for auto-indexing right
     after an incident is created, instead of a full org reindex every time.
     """
-    conn = get_connection()
+    conn = get_connection(organization_id)
     cur = conn.cursor()
 
     cur.execute(
