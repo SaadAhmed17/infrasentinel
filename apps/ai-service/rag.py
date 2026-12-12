@@ -45,9 +45,13 @@ def get_connection(organization_id: str):
     set_config(..., true) is local to the transaction: it ends at commit, so each function below
     does all its work in one transaction and commits (or closes) once at the end. With the
     restricted role (RAG_DATABASE_URL), every query then sees only this organization's rows, even
-    one that forgot its WHERE "organizationId" filter. With the owner role the setting is ignored.
+    one that forgot its WHERE "organizationId" filter. Without RAG_DATABASE_URL (the owner role,
+    which row-level security never applies to) the setting is skipped, so the assistant runs
+    exactly as it did before row-level security.
     """
-    conn = psycopg2.connect(RAG_DATABASE_URL or DATABASE_URL)
+    if not RAG_DATABASE_URL:
+        return psycopg2.connect(DATABASE_URL)
+    conn = psycopg2.connect(RAG_DATABASE_URL)
     with conn.cursor() as cur:
         cur.execute("SELECT set_config('app.current_org_id', %s, true)", (organization_id,))
     return conn

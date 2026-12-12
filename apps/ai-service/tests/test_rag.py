@@ -173,5 +173,30 @@ class TestPrompt(unittest.TestCase):
         self.assertTrue(messages[1]["content"].endswith("Question: Was VM1 busy?"))
 
 
+class TestConnection(unittest.TestCase):
+    """The organization setting is sent only with the restricted role (RAG_DATABASE_URL)."""
+
+    def connect(self, rag_url):
+        conn = mock.MagicMock()
+        cursor = conn.cursor.return_value.__enter__.return_value
+        with mock.patch.object(rag, "DATABASE_URL", "postgresql://owner@db/neondb"), \
+                mock.patch.object(rag, "RAG_DATABASE_URL", rag_url), \
+                mock.patch.object(rag.psycopg2, "connect", return_value=conn) as connect:
+            self.assertIs(rag.get_connection("org-1"), conn)
+        return connect, cursor
+
+    def test_with_the_restricted_role_the_transaction_is_scoped_to_the_organization(self):
+        connect, cursor = self.connect("postgresql://infrasentinel_app@db/neondb")
+        connect.assert_called_once_with("postgresql://infrasentinel_app@db/neondb")
+        cursor.execute.assert_called_once_with(
+            "SELECT set_config('app.current_org_id', %s, true)", ("org-1",))
+
+    def test_rolled_back_to_the_owner_no_extra_query_is_sent(self):
+        for rag_url in (None, ""):
+            connect, cursor = self.connect(rag_url)
+            connect.assert_called_once_with("postgresql://owner@db/neondb")
+            cursor.execute.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
