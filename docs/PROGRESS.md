@@ -18,9 +18,11 @@ Current status, verified results, known issues and next steps. Feature history l
 |---|---|---|
 | Signup (creates org + OWNER), login, JWT access/refresh, silent refresh in web client | Done | `apps/api/src/auth/`, `apps/web/src/lib/api-client.ts` |
 | Change password | Done | `POST /auth/change-password`, `settings/page.tsx` |
+| Email verification at signup (switch `EMAIL_VERIFICATION_REQUIRED`, off by default) | Done 2026-12-12 (see below) | `auth.service.ts`, `mail/`, `check-email/`, `verify-email/` |
+| Forgot / reset password by email (sign-in page and Settings) | Done 2026-12-12 (see below) | `auth.service.ts`, `forgot-password/`, `reset-password/` |
 | 6-role RBAC via `@Roles` + `RolesGuard` | Done | all controllers |
 | OWNER escalation guard + "last owner" protection | Done | `organizations.service.ts` |
-| Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually); accepting now signs the new member in (K16) | `organizations/`, `accept-invite/page.tsx` |
+| Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually; its address comes from `WEB_URL`); accepting signs the new member in (K16) and counts the email as verified | `organizations/`, `accept-invite/page.tsx` |
 | Tenant scoping by JWT `organizationId` | Done, see known issues K1 and K2 | services |
 | Agent API keys: shown once, regenerable | Partial: still returned by the metrics endpoint (K1) | `servers/` |
 | api ↔ ai-service shared secret | Done | `main.py` `verify_internal_secret` |
@@ -91,8 +93,8 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K6 | Low | The threshold (95th percentile) is calibrated on the same validation split used for early stopping. There is no independent test split. | `train.py` |
 | K7 | **Fixed (Stage 1)**: the inference cache reloads when `config.json` changes, and `ARTIFACTS_DIR` is absolute (`lstm_config.py`), with a test | Was: `inference.py` caches models in memory forever, so retrained models need an ai-service restart. `preprocess.py`/`train.py` use the relative path `artifacts/` and must run from `apps/ai-service`. | ai-service |
 | K8 | Low | `PATCH /incidents/:id/status` takes an unvalidated `status` string. An invalid value fails inside Prisma (500), not with a 400. | `incidents.controller.ts` |
-| K9 | Low | Refresh tokens are stateless: no revocation on logout or password change. Tokens live in `localStorage`. | `auth.service.ts`, web |
-| K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. `apps/api/.env.example` contains real-looking JWT secrets and `apps/agent/.env.example` a real-looking API key. README's "9 remaining" attack types lists only 8 names. | docs |
+| K9 | Low | Refresh tokens are stateless: no revocation on logout or change password. Tokens live in `localStorage`. **Partly addressed (2026-12-12):** a password *reset* by email now makes every older refresh token invalid (`passwordChangedAt`, D32); access tokens still last up to 15 minutes. | `auth.service.ts`, web |
+| K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. README's "9 remaining" attack types lists only 8 names. **Secrets part fixed (2026-12-12):** the `.env.example` files now hold placeholders only. They had held the real JWT secrets (the same as the API's local `.env`), the Neon host and user, and an agent key that no server uses. The repository is public, so the owner rotates the JWT secrets in the local `.env`. A real Neon password is still in git history (commit `ead8090`, July); it differs from the current one. | docs, `.env.example` |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
 | K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
 | K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
@@ -350,6 +352,38 @@ Frontend only: the same API calls, and no backend change. Each area was checked 
 - **Alert bell (2026-12-12):** in the top bar. The red number counts open alerts newer than the user's last "Mark all as seen" (saved in the browser, per user, as the newest alert's own time). The dropdown lists the newest 8 open alerts (rule, server, time, severity); clicking one opens its incident. It reuses `GET /incidents` and refreshes every 15 s. The Incidents page now also opens a linked incident when the link is clicked from the Incidents page itself.
 - **Checks:** `eslint`, `tsc --noEmit` and `next build` passed after every commit; every page returned 200 from the dev server. The owner checked each commit visually, in both themes from the theme commit on.
 - **Running the demo from production builds:** `pnpm --filter api build`, then `pnpm --filter api start:prod`. Start the ai-service with uvicorn on the port that the API's local `AI_SERVICE_URL` points to (8000 by default). Then run `pnpm --filter web build` and `pnpm --filter web start`.
+
+### Email verification and forgot password (2026-12-12)
+Owner decision, before the presentation. Design and reasons: D32 in TECHNICAL_DECISIONS.md.
+- **Database:** migration `20261212190000_add_email_verification_and_password_reset` (applied to Neon on 2026-12-12 with owner approval, after a Neon backup branch). It adds `User.emailVerifiedAt`, `User.passwordChangedAt` and an `EmailToken` table. Every account that existed then was marked verified (11 users, 0 left unverified), so nobody was locked out.
+- **Email:** `MailService` (nodemailer) sends through SMTP, for example Gmail with an App Password (`SMTP_*`, `MAIL_FROM` in the API's `.env`). Without SMTP settings it writes the email, link included, to the API log instead.
+- **API:** `POST /auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`. Resend and forgot give the same answer whether or not the account exists.
+- **Rules:**
+  - Verification links last 24 hours and reset links 30 minutes. Each works once, only the newest link of a kind works, and at most one link a minute is sent per account.
+  - Only a SHA-256 hash of each link token is stored.
+  - Invited members and anyone who resets a password count as verified.
+  - A reset signs out older sessions and emails a "password changed" notice.
+  - Events `AUTH_EMAIL_VERIFIED`, `PASSWORD_RESET_REQUESTED` and `PASSWORD_RESET_COMPLETED` are recorded.
+- **Switch:** `EMAIL_VERIFICATION_REQUIRED=false` (the default) lets signup sign in straight away, so a demo works even if the network blocks SMTP. Forgot password works either way.
+- **Web:** pages `/check-email`, `/verify-email`, `/forgot-password` and `/reset-password` use the shared sign-in layout.
+  - The sign-in page has a "Forgot password?" link and, when an unverified account is refused, a "Resend verification email" button (60 s wait between sends).
+  - After a reset it shows a "password changed" note.
+  - Settings has "Email me a reset link".
+  - Invitation links now use `WEB_URL`.
+- **Tests:**
+  - API auth tests: 21, up from 4 (signup with the switch on and off, the unverified sign-in refusal, link expiry, purpose and single use including two requests at once, the reset flow, the one-a-minute limit, and sessions signed out after a reset).
+  - Mail tests: 3. Web client tests: 8, up from 5.
+  - Mutation checks: removing the unverified check, the reset sign-out or the single-use condition each makes a test fail.
+  - `eslint`, `tsc` and `next build` pass.
+- **End-to-end test with real Gmail (owner, 2026-12-12):** SMTP through Gmail with an App Password, after rotating the JWT secrets in the API's local `.env`.
+  - Forgot password: the email arrived and the new password worked.
+  - Opening the same reset link again: shown as invalid or expired.
+  - Settings "Email me a reset link": the email arrived.
+  - Sign-up verification (switch on) with a `+test1` alias: clicking the emailed link landed on the dashboard, signed in.
+  - Signing in to an unverified `+test2` alias: showed "verify your email" with a resend button.
+  - These two test accounts (and their organizations) remain in the database.
+- **Email domain check (skipped, owner decision, 2026-12-12):** no Gmail-only or domain rule at signup. Verification already stops fake accounts from being activated, and a Gmail-only rule would block company addresses, which are the target customers.
+- **Note found while migrating:** the Neon database also has migration `20261006090000_add_rule_deleted_at` (`Rule.deletedAt`), applied from teammate commit `aaa41f6` on `team-dev`, which `develop` does not have yet. It is harmless to `develop`'s code; the history lines up again when `team-dev` is merged.
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.

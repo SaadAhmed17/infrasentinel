@@ -36,6 +36,17 @@ Important architecture, security and ML decisions, each with its reason and trad
 **D7. Shared secret for service-to-service calls.** The api sends `x-internal-secret` to the ai-service, which rejects the request if the secret is missing or wrong. The api checks server ownership before proxying an anomaly score.
 *Why:* the ai-service trusts the `organizationId` it receives, so only the api may call it.
 
+**D32. Email verification and password reset with one-time emailed links (2026-12-12).**
+- **Email:** sent through SMTP with nodemailer (Gmail with an App Password).
+  *Why:* free, no new service account, and one small library. Without SMTP settings the email is written to the API log, so development and tests need no mail server.
+- **Links:** a 32-byte random token, of which only its SHA-256 hash is stored in `EmailToken`. Verification lasts 24 h and reset 30 min. A link is single-use (an update guarded by `usedAt IS NULL`, so two clicks at once can't both succeed), and only the newest link of a kind works. At most one link a minute is sent per account.
+  *Why:* a database leak can't be turned into working links. A short reset window limits a link stolen from a mailbox.
+- **No account enumeration:** resend and forgot password give the same answer for unknown emails. The SMTP send doesn't hold up the response. Sign-in reports "verify your email" only after the password is correct.
+- **Switch, off by default:** `EMAIL_VERIFICATION_REQUIRED=false` signs new accounts in straight away and marks them verified.
+  *Why:* the presentation network might block SMTP, and signup must still work. Existing accounts were marked verified by the migration. Invitations and resets also prove the address, so they mark it verified.
+- **Reset signs out other sessions:** `User.passwordChangedAt`. A refresh token issued before it is refused.
+  *Trade-off:* access tokens stay valid for up to 15 minutes (D5). "Change password" in Settings does not sign out other sessions (unchanged).
+
 ## SIEM engine
 
 **D8. Polling rule engine on in-process crons** (`@nestjs/schedule`): rules are evaluated every 30 s, offline detection runs every 30 s, and correlation runs every 60 s.
