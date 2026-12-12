@@ -1,0 +1,194 @@
+"""
+Cross-tenant isolation of the RAG assistant (rag.py) against a real database: the Neon test
+branch used to build row-level security, never the main database. Organization A's questions
+and reindexing must never read or embed organization B's incidents.
+
+Needs apps/api/.env.rls-test (git-ignored), as for the API's cross-tenant suite:
+    SYSTEM_DATABASE_URL  trusted connection to the rls-test branch (used to add and remove test data)
+    DATABASE_URL         optional: the restricted role, once it exists (used by rag.py if set)
+    PROTECTED_DB_HOST    the main database's host; any URL pointing at it is refused
+The test is skipped when that file is missing. The embedding model and Groq are replaced by fakes,
+so it needs no model download and makes no LLM call.
+
+Run from apps/ai-service with the venv active:
+    python -m unittest tests.test_rag_tenant_isolation -v
+"""
+
+import os
+import re
+import sys
+import types
+import unittest
+import uuid
+from unittest import mock
+
+import psycopg2
+from psycopg2.extras import Json
+
+AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, AI_DIR)
+ENV_FILE = os.environ.get(
+    "RLS_TEST_ENV_FILE", os.path.join(AI_DIR, "..", "api", ".env.rls-test"))
+
+
+def _read_env_file(path):
+    values = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+            if match and not line.lstrip().startswith("#"):
+                values[match.group(1)] = re.sub(r"^(['\"])(.*)\1$", r"\2", match.group(2))
+    return values
+
+
+def _host(url):
+    match = re.search(r"@([^/?:]+)", url or "")
+    return match.group(1) if match else ""
+
+
+def _load_test_db():
+    """(system_url, rag_url) for the test branch, or None to skip. Raises if a URL is the main DB."""
+    if not os.path.exists(ENV_FILE):
+        return None
+    env = _read_env_file(ENV_FILE)
+    system_url, protected = env.get("SYSTEM_DATABASE_URL"), env.get("PROTECTED_DB_HOST")
+    if not system_url or not protected:
+        raise RuntimeError(".env.rls-test must set SYSTEM_DATABASE_URL and PROTECTED_DB_HOST")
+    rag_url = env.get("DATABASE_URL") or system_url
+    for url in (system_url, rag_url):
+        if not _host(url) or _host(url) == protected:
+            raise RuntimeError("Refusing to run: a URL in .env.rls-test points at the main database")
+    return system_url, rag_url
+
+
+def _import_rag():
+    """Import rag.py with a fake embedding model: every text maps to the same unit vector."""
+    fake = types.ModuleType("sentence_transformers")
+    vector = [1.0] + [0.0] * 383
+    fake.SentenceTransformer = lambda _name: mock.Mock(
+        encode=lambda _t: mock.Mock(tolist=lambda: list(vector)))
+    saved = sys.modules.get("sentence_transformers")
+    sys.modules["sentence_transformers"] = fake
+    try:
+        import rag
+    finally:
+        if saved is None:
+            del sys.modules["sentence_transformers"]
+        else:
+            sys.modules["sentence_transformers"] = saved
+    return rag
+
+
+TEST_DB = _load_test_db()
+
+
+@unittest.skipIf(TEST_DB is None, "apps/api/.env.rls-test not found (test-branch settings)")
+class RagTenantIsolationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.system_url, cls.rag_url = TEST_DB
+        cls.rag = _import_rag()
+        cls.run_id = uuid.uuid4().hex[:8]
+        cls.orgs = {}
+        conn = psycopg2.connect(cls.system_url)
+        try:
+            with conn, conn.cursor() as cur:
+                for label in ("A", "B"):
+                    cls.orgs[label] = cls._seed_org(cur, label)
+        finally:
+            conn.close()
+
+    @classmethod
+    def _seed_org(cls, cur, label):
+        """One org with a switched-off rule, a server, an incident and its alert."""
+        def insert(sql, params):
+            cur.execute(sql, params)
+            return cur.fetchone()[0]
+
+        org = insert('INSERT INTO "Organization" (id, name) VALUES (gen_random_uuid()::text, %s) RETURNING id',
+                     (f"RAG isolation {label} {cls.run_id}",))
+        server = insert('INSERT INTO "Server" (id, name, "apiKey", "organizationId") '
+                        'VALUES (gen_random_uuid()::text, %s, %s, %s) RETURNING id',
+                        (f"rag-server-{label}", f"isk_test_{uuid.uuid4().hex}", org))
+        rule = insert('INSERT INTO "Rule" (id, name, "ruleType", severity, "isActive", "organizationId") '
+                      "VALUES (gen_random_uuid()::text, %s, 'HEARTBEAT_MISSING', 'HIGH', false, %s) RETURNING id",
+                      (f"rag-rule-{label}", org))
+        incident = insert('INSERT INTO "Incident" (id, title, severity, "organizationId") '
+                          "VALUES (gen_random_uuid()::text, %s, 'HIGH', %s) RETURNING id",
+                          (f"Secret incident of {label} {cls.run_id}", org))
+        insert('INSERT INTO "Alert" (id, "ruleId", "serverId", "incidentId", details) '
+               "VALUES (gen_random_uuid()::text, %s, %s, %s, %s) RETURNING id",
+               (rule, server, incident, Json({"org": label})))
+        return {"org": org, "incident": incident}
+
+    @classmethod
+    def tearDownClass(cls):
+        org_ids = [o["org"] for o in cls.orgs.values()]
+        if not org_ids:
+            return
+        conn = psycopg2.connect(cls.system_url)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute('DELETE FROM "IncidentEmbedding" WHERE "organizationId" = ANY(%s)', (org_ids,))
+                cur.execute('DELETE FROM "Alert" a USING "Rule" r WHERE a."ruleId" = r.id '
+                            'AND r."organizationId" = ANY(%s)', (org_ids,))
+                for table in ("Incident", "Rule", "Server"):
+                    cur.execute(f'DELETE FROM "{table}" WHERE "organizationId" = ANY(%s)', (org_ids,))
+                cur.execute('DELETE FROM "Organization" WHERE id = ANY(%s)', (org_ids,))
+        finally:
+            conn.close()
+
+    def setUp(self):
+        # rag.py connects with RAG_DATABASE_URL when it is set (restricted role), else DATABASE_URL.
+        for name in ("DATABASE_URL", "RAG_DATABASE_URL"):
+            patcher = mock.patch.object(self.rag, name, self.rag_url, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _embedded(self):
+        """incidentId -> organizationId of the test orgs' stored embeddings (trusted read)."""
+        conn = psycopg2.connect(self.system_url)
+        try:
+            with conn.cursor() as cur:
+                cur.execute('SELECT "incidentId", "organizationId" FROM "IncidentEmbedding" '
+                            'WHERE "incidentId" = ANY(%s)',
+                            ([o["incident"] for o in self.orgs.values()],))
+                return dict(cur.fetchall())
+        finally:
+            conn.close()
+
+    def test_1_indexing_another_orgs_incident_is_refused(self):
+        a, b = self.orgs["A"], self.orgs["B"]
+        result = self.rag.index_single_incident(b["incident"], a["org"])
+        self.assertEqual(result["indexed"], False)
+        self.assertNotIn(b["incident"], self._embedded())
+
+    def test_2_reindexing_my_org_embeds_only_my_incidents(self):
+        a, b = self.orgs["A"], self.orgs["B"]
+        self.assertEqual(self.rag.reindex_organization(a["org"]), {"indexed": 1})
+        self.assertEqual(self.rag.index_single_incident(b["incident"], b["org"])["indexed"], True)
+        self.assertEqual(self._embedded(), {a["incident"]: a["org"], b["incident"]: b["org"]})
+
+    def test_3_questions_see_only_my_incidents(self):
+        a, b = self.orgs["A"], self.orgs["B"]
+        self.rag.reindex_organization(a["org"])
+        self.rag.index_single_incident(b["incident"], b["org"])
+
+        prompts = []
+
+        def fake_create(**kwargs):
+            prompts.append(kwargs["messages"][-1]["content"])
+            return mock.Mock(choices=[mock.Mock(message=mock.Mock(content="fake answer"))])
+
+        fake_groq = mock.Mock()
+        fake_groq.chat.completions.create.side_effect = fake_create
+        with mock.patch.object(self.rag, "get_groq_client", return_value=fake_groq):
+            result = self.rag.query_incidents(a["org"], "What happened?")
+
+        self.assertEqual([s["incidentId"] for s in result["sources"]], [a["incident"]])
+        self.assertIn(f"Secret incident of A {self.run_id}", prompts[0])
+        self.assertNotIn(f"Secret incident of B {self.run_id}", prompts[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
