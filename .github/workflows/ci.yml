@@ -174,7 +174,9 @@ jobs:
     name: Dependency audit (report only)
     runs-on: ubuntu-latest
     # Informational: lists known vulnerabilities in dependencies without failing
-    # the build (see docs/sqa/SECURITY_TESTING.md).
+    # the build (see docs/sqa/SECURITY_TESTING.md). Each audit runs on every push;
+    # findings are shown as warnings on the run and in the step log, and the job
+    # stays green. continue-on-error keeps a setup failure from blocking anything.
     continue-on-error: true
     steps:
       - name: Checkout code
@@ -189,15 +191,27 @@ jobs:
           node-version: '22.13.0'
 
       - name: Audit Node production dependencies
-        run: pnpm audit --prod --audit-level=high
+        run: |
+          if ! pnpm audit --prod --audit-level=high; then
+            echo "::warning title=Dependency audit (Node)::pnpm audit found high or critical vulnerabilities in production dependencies; see this step's log."
+          fi
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - name: Audit Python dependencies
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Audit AI service Python dependencies
         run: |
-          pip install pip-audit
-          pip-audit -r apps/ai-service/requirements.txt
-          pip-audit -r apps/agent/requirements.txt
+          if ! pip-audit -r apps/ai-service/requirements.txt; then
+            echo "::warning title=Dependency audit (AI service)::pip-audit found known vulnerabilities in apps/ai-service/requirements.txt; see this step's log."
+          fi
+
+      - name: Audit agent Python dependencies
+        run: |
+          if ! pip-audit -r apps/agent/requirements.txt; then
+            echo "::warning title=Dependency audit (agent)::pip-audit found known vulnerabilities in apps/agent/requirements.txt; see this step's log."
+          fi

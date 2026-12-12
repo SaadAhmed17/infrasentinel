@@ -83,7 +83,8 @@ large sources are `shadcn`, a CLI wrongly in production dependencies (DEF-39), a
 `@nestjs/platform-fastify` (`fastify`, `fast-uri`). The count grew because new advisories
 were published since cycle 1. The upgrades prepared in cycle 1 (Next 16.3.8, `shadcn` to
 devDependencies, NestJS 11.2.7, `anyio` 4.14.2) are waiting for approval; the CI job
-`dependency-audit` reports the current state on every push.
+`dependency-audit` reports the current state on every push. It is report-only: findings
+appear as warnings on the run (full list in the step log) and the job does not fail.
 
 ## Limitations
 
