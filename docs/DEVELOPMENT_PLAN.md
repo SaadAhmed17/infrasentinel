@@ -146,10 +146,15 @@ Dev parts 1–2 lost data to API outages and VM pauses (see PROGRESS.md). So tha
    - The protected frozen models (D28).
    - Settings locked on dev (D29, `eval/locked_settings.json`).
    - The sealed test is planned after the presentation on 2026-12-14.
-8. **After the presentation:**
-   - Fix K12 (a "for N s" rule can fire on a single reading) in `rule-engine.service.ts`.
-   - Add "engine v2" to the rule simulator and the real-alert cross-check, so they model the K12 fix and the auto-resolve of K13 (done live on 2026-12-11, D30) before the sealed test.
-9. **Done (2026-12-10, about 17:15 UTC):** the owner resolved all open incidents and alerts in the UI, including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`), after the dev snapshot and the alert file were saved. Test-data collection starts with no open alerts.
+8. **K12 is fixed in the live engine (owner decision, 2026-12-12).** The fix came with the team-dev merge (DEF-15): a "for N s" rule fires only when the breaching readings cover the whole duration (give or take 15 s). It goes live when `team-dev` is brought into `develop` and the API restarts.
+9. **After the presentation, before the sealed test: "engine v2" in the evaluation.**
+   - Update the static-rule simulator (`eval/baseline_rules.py`) to the live engine as it now runs:
+     - the K12 fix (full-duration check);
+     - auto-resolve after 10 minutes clear (K13, D30);
+     - the 10-minute pause after an API start (K15).
+   - Update the real-alert cross-check (`eval/cross_check.py`) the same way. Re-run it on the dev period and check that the verdict is still "match" before any test data is used.
+   - These are new evaluation-tool versions, written and tested on synthetic data first. The dev results already measured (engine v1) stay as they are and are labelled as such.
+10. **Done (2026-12-10, about 17:15 UTC):** the owner resolved all open incidents and alerts in the UI, including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`), after the dev snapshot and the alert file were saved. Test-data collection starts with no open alerts.
 
 ## Stage 3: Remaining attack categories
 
