@@ -24,6 +24,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | OWNER escalation guard + "last owner" protection | Done | `organizations.service.ts` |
 | Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually; its address comes from `WEB_URL`); accepting signs the new member in (K16) and counts the email as verified | `organizations/`, `accept-invite/page.tsx` |
 | Tenant scoping by JWT `organizationId` | Done, see known issues K1 and K2 | services |
+| PostgreSQL row-level security (second isolation layer, restricted role `infrasentinel_app`) | Done 2026-12-12, live on main (see below; D33; rollback card [RLS_ROLLBACK.md](RLS_ROLLBACK.md)) | `prisma/migrations/20261212200100_*`, `src/prisma/tenant-prisma.service.ts`, `rag.py` |
 | Agent API keys: shown once, regenerable | Partial: still returned by the metrics endpoint (K1) | `servers/` |
 | api ↔ ai-service shared secret | Done | `main.py` `verify_internal_secret` |
 
@@ -102,6 +103,7 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K15 | **Fixed (2026-12-11)**, with tests | After the API had been stopped for more than 10 minutes, auto-resolve (D30) ran before any rule had refreshed `lastSeenAt` and closed alerts whose condition was still true. Seen at 06:40: the heartbeat alerts of the two offline servers were closed and opened again 11 s later as new incidents. Now auto-resolve does nothing in the first 10 minutes after the API starts. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
 | K16 | **Fixed (2026-12-12)** | Accepting an invitation saved the tokens but did not tell the web app's auth state, so the new member was sent to the sign-in page instead of the dashboard. Now accept-invite signs in through the same `startSession` step as login and signup. | `auth-context.tsx`, `accept-invite/page.tsx` |
 | K17 | **Fixed (2026-12-12)** | CI `Lint (ai-service)` failed with ruff EXE001: `eval/inject_faults.py` has a shebang but was stored in git as not executable. Fixed by marking it executable in git (mode 100755); the file content, and so its sha256 recorded by the evaluation reports, is unchanged. Ruff skips this check on Windows, which is why the local lint passed. | `apps/ai-service/eval/inject_faults.py` |
+| K18 | **Fixed (2026-12-12)**, with tests | Found by the row-level security audit: `PATCH /rules/:id` took `Partial<CreateRuleDto>`, which the validation pipe can't check (a generic type compiles to `Object`). So a body with `organizationId` could move a rule into another organization. Now `UpdateRuleDto` validates and strips unknown fields. RLS would also block it now (D33). | `rules.controller.ts`, `dto/update-rule.dto.ts` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -384,6 +386,54 @@ Owner decision, before the presentation. Design and reasons: D32 in TECHNICAL_DE
   - These two test accounts (and their organizations) remain in the database.
 - **Email domain check (skipped, owner decision, 2026-12-12):** no Gmail-only or domain rule at signup. Verification already stops fake accounts from being activated, and a Gmail-only rule would block company addresses, which are the target customers.
 - **Note found while migrating:** the Neon database also has migration `20261006090000_add_rule_deleted_at` (`Rule.deletedAt`), applied from teammate commit `aaa41f6` on `team-dev`, which `develop` does not have yet. It is harmless to `develop`'s code; the history lines up again when `team-dev` is merged.
+
+### Row-level security for tenant isolation (2026-12-12)
+Owner decision: RLS live on the real database before the presentation. Design and reasons: D33. Rollback: [RLS_ROLLBACK.md](RLS_ROLLBACK.md).
+
+- **Baseline audit first:** every database query in the API, ai-service, RAG and evaluation tools was checked for an organization filter.
+  - One real gap: a rule could be moved to another organization through `PATCH /rules/:id`, because the body wasn't validated. Fixed with `UpdateRuleDto` and tests (K18).
+  - The other findings are listed under K1 and K2, or are trusted by design (D7).
+- **Cross-tenant suite** (`pnpm --filter api test:cross-tenant`, Neon test branch only; it refuses the main host):
+  - **What it covers:** two organizations, signed up through the API. Org A tries to read and change org B's servers, metrics, rules, alerts, incidents, members, invitations and assistant data through every endpoint.
+  - **API tests:** 16. **Database policy tests:** 8, raw SQL as the restricted role:
+    - with no organization set, every table looks empty;
+    - writes into another organization are refused;
+    - RLS can't be switched off by that role;
+    - the setting ends with its transaction.
+  - **ai-service:** 3 assistant isolation tests.
+  - **Mutation checks:** removing an organization filter makes the suite fail.
+- **Order of work:**
+  1. Baseline on the branch before RLS: 16/16 API and 3/3 assistant.
+  2. Migrations `20261212200000_add_tenant_and_link_indexes` (8 indexes) and `20261212200100_enable_row_level_security`, on the branch first.
+  3. As the owner with RLS installed: 16/16, which proves the rollback path.
+  4. As the restricted role: 16/16 + 8/8 + 3/3.
+  5. API unit tests: 55/55.
+- **Speed:**
+
+  | Page | Owner (median) | RLS (median) | RLS slowest of 7 rounds |
+  |---|---|---|---|
+  | Dashboard | 2.09 s | 2.74 s | 3.37 s |
+  | Incidents | 0.86 s | 1.56 s | 2.09 s |
+  | Server detail | 1.98 s | 2.67 s | 3.04 s |
+  | Servers | 0.43 s | 1.10 s | 1.27 s |
+  | Assistant (1 question) | 3.67 s | 4.57 s | 5.06 s |
+
+  - Measured on the branch with the demo organization's data (5 servers, about 200k metrics, 110 incidents), from the laptop.
+  - Database time is unchanged; the difference is network round trips.
+  - Rolled back to the owner, the cross-tenant suite took 46 s, the same as before RLS. With the organization setting on every query it took 67 s.
+- **Owner click-through on the branch:** all pages worked and showed the owner's data. Speed felt acceptable (about 2.9–3.5 s).
+- **Main (2026-12-12, owner approval, after the Neon backup branch `backup-before-rls`):**
+  - **Migrations:** `migrate deploy` applied both; `migrate status` is up to date.
+  - **Role and policies:** the role has no BYPASSRLS, isn't a superuser, is a member of nothing and owns no tables. RLS is on for 11 tables with the planned grants, and the 8 indexes are present.
+  - **Switch:** the owner set the role's password and switched `DATABASE_URL`, `SYSTEM_DATABASE_URL` and `RAG_DATABASE_URL`. The API logs `Row-level security: ON`.
+- **Read-only checks on main after the switch:**
+  - The app connects as `infrasentinel_app`; the trusted connection as `neondb_owner`.
+  - With no organization set, all 9 tenant tables count 0. `EmailToken`, `Event` and `_prisma_migrations`: permission denied.
+  - With the demo organization set and no WHERE clause, every count matches the owner's count for that organization only (for example 1 of 13 organizations, 5 of 14 users, 6 of 10 invitations).
+  - The next query on the same pool sees no setting and 0 servers.
+  - The owner's browser check showed their data on the dashboard, server detail, incidents and assistant.
+- **Lesson from the switch:** on the first restart both `DATABASE_URL` lines were active, and the last one (the owner) won, so the log said OFF. Only one line may be active; the rollback card warns about this.
+- **Unchanged:** K1 (`apiKey` in the metrics response) and K2 (events without an organization reach every organization's rules). The rule engine runs on the trusted connection, so RLS doesn't change K2.
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.

@@ -47,6 +47,32 @@ Important architecture, security and ML decisions, each with its reason and trad
 - **Reset signs out other sessions:** `User.passwordChangedAt`. A refresh token issued before it is refused.
   *Trade-off:* access tokens stay valid for up to 15 minutes (D5). "Change password" in Settings does not sign out other sessions (unchanged).
 
+**D33. PostgreSQL row-level security as a second tenant-isolation layer (2026-12-12, owner decision; live on main before the presentation).**
+- **What:** each tenant table has a `tenant_isolation` policy for the restricted role `infrasentinel_app`:
+  - `"organizationId" = app_current_org_id()`;
+  - `Organization` by `id`;
+  - `Metric` through its `Server`;
+  - `Alert` through its `Rule`, and its `Server` if set.
+
+  `EmailToken`, `Event` and `_prisma_migrations` have no grants for that role.
+  *Why:* D4 depends on every query remembering its `organizationId` filter. With RLS, the database itself hides other organizations' rows even if one query forgets it.
+- **Two connections:**
+  - **Tenant connection:** signed-in requests use `TenantPrismaService.forOrg(orgId)` on `DATABASE_URL` (the restricted role).
+  - **Trusted connection:** system work uses `PrismaService` on `SYSTEM_DATABASE_URL` (the owner). That covers the rule-engine cron, the agent API-key lookup, sign-in, signup, invitations, email links and events.
+  - **ai-service:** the assistant uses `RAG_DATABASE_URL` (the restricted role). Training, scoring and the evaluation tools keep `DATABASE_URL` (the owner) and are unchanged.
+  - Agent metrics are written under the organization of the server found by its key.
+- **Organization per request:** `set_config('app.current_org_id', <id>, true)` runs in the same transaction as each query.
+  *Why:* `true` makes it local to the transaction, so it is gone before Neon's pooler (PgBouncer, transaction mode) hands the connection to someone else. A session-level `SET` could leak one tenant's setting into another's query.
+  Without a setting, `app_current_org_id()` is NULL and every policy matches no rows (fail closed).
+- **Rollback without a migration:** point `DATABASE_URL` back at the owner, comment out `RAG_DATABASE_URL`, and restart. The owner (BYPASSRLS) never sees RLS. When both URLs log in as the same user, the per-query setting is skipped, so speed is back to normal too. Card: [RLS_ROLLBACK.md](RLS_ROLLBACK.md).
+- **Cost:** 3 extra round trips per query (BEGIN, set_config, COMMIT). Measured from the laptop to Neon us-east-1 (about 0.22 s round trip):
+  - about +0.7 s per page;
+  - medians: dashboard 2.09 → 2.74 s, server detail 1.98 → 2.67 s;
+  - database time per query: unchanged (0.1–0.4 ms in EXPLAIN ANALYZE).
+
+  The owner judged the speed acceptable in a click-through. An API deployed in the same region as the database would pay about 1 ms.
+- **Not chosen:** one interactive transaction per request (it barely helps, because each page waits on one single call), and a session-level `SET` (unsafe with the pooler).
+
 ## SIEM engine
 
 **D8. Polling rule engine on in-process crons** (`@nestjs/schedule`): rules are evaluated every 30 s, offline detection runs every 30 s, and correlation runs every 60 s.
