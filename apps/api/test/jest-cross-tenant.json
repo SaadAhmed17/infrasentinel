@@ -1,0 +1,11 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": "(cross-tenant|rls-policies).e2e-spec.ts$",
+  "setupFiles": ["<rootDir>/rls-test-env.ts"],
+  "testTimeout": 120000,
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  }
+}

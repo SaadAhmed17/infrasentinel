@@ -15,6 +15,11 @@ apps/agent/.env.server1
 apps/agent/.env.server2
 apps/agent/.env.server3
 apps/ai-service/artifacts/
+.claude/settings.local.json
+apps/ai-service/artifacts_backup*/
+apps/ai-service/eval/snapshots/
+apps/ai-service/eval/frozen_models/
+apps/ai-service/artifacts_candidate/
 # Python test coverage data
 .coverage
 htmlcov/

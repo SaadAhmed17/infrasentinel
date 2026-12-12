@@ -3,13 +3,9 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Loader2, Lock } from 'lucide-react';
+import { LinkIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
-import { AuthShell, PasswordRule, authButtonClassName, authLinkClassName } from '@/components/auth-shell';
-import { friendlyError } from '@/lib/errors';
-import { IconInput, PasswordVisibilityToggle } from '@/components/ui/icon-input';
-import { Label } from '@/components/ui/label';
-import { Notice } from '@/components/ui/notice';
+import { AUTH_BUTTON, AUTH_ERROR, AUTH_INPUT, AUTH_LABEL, AuthLayout } from '@/components/auth-layout';
 
 function AcceptInviteForm() {
   const searchParams = useSearchParams();
@@ -17,7 +13,6 @@ function AcceptInviteForm() {
   const token = searchParams.get('token');
 
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -26,91 +21,80 @@ function AcceptInviteForm() {
     setError('');
 
     if (!token) {
-      setError('This invitation link is incomplete.');
+      setError('Invalid invitation link — no token found.');
       return;
     }
 
     setLoading(true);
 
     try {
-      // Signs the new member in, like login and signup, and opens the dashboard.
+      // signs the new member in and opens the dashboard, like a normal sign-in
       await acceptInvitation(token, password);
     } catch (err) {
-      const message = friendlyError(err, "Couldn't accept the invitation. Try again.");
-      setError(/expired|invalid|not found|already/i.test(message) ? 'This invitation has expired or was already used. Ask your admin for a new link.' : message);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to accept invitation',
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  const signInInstead = (
-    <>
-      Already joined?{' '}
-      <Link href="/login" className={authLinkClassName}>
-        Sign in
-      </Link>
-    </>
-  );
-
   if (!token) {
     return (
-      <AuthShell
-        title="This invitation link is incomplete"
-        description="Open the link exactly as you received it, or ask your admin for a new one."
-        footer={signInInstead}
-      >
-        {null}
-      </AuthShell>
+      <AuthLayout title="Invitation link incomplete">
+        <div className="flex flex-col items-center text-center">
+          <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+            <LinkIcon className="size-6" aria-hidden />
+          </span>
+          <p className="text-sm text-slate-700">
+            This invitation link is missing a token. Please check the link you were sent.
+          </p>
+          <Link href="/login" className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-700">
+            Go to sign in
+          </Link>
+        </div>
+      </AuthLayout>
     );
   }
 
-  const passwordValid = password.length >= 8;
-
   return (
-    <AuthShell
-      title="Join your team"
-      description="Choose a password to accept your invitation to InfraSentinel."
-      footer={signInInstead}
-    >
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <IconInput
-            icon={Lock}
-            id="password"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password"
-            placeholder="At least 8 characters"
+    <AuthLayout title="Join your team on InfraSentinel" subtitle="Set a password to accept this invitation.">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={AUTH_LABEL}>Password</label>
+          <input
+            type="password"
             required
             minLength={8}
-            autoFocus
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            trailing={<PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />}
+            className={AUTH_INPUT}
           />
-          <PasswordRule met={passwordValid} />
+          <p className="mt-1 text-xs text-slate-500">At least 8 characters.</p>
         </div>
 
-        {error && <Notice tone="error">{error}</Notice>}
+        {error && <p className={AUTH_ERROR}>{error}</p>}
 
-        <button type="submit" disabled={loading} className={authButtonClassName}>
-          {loading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Joining...
-            </>
-          ) : (
-            'Accept invitation'
-          )}
+        <button type="submit" disabled={loading} className={AUTH_BUTTON}>
+          {loading ? 'Joining...' : 'Accept & Join'}
         </button>
       </form>
-    </AuthShell>
+    </AuthLayout>
   );
 }
 
 export default function AcceptInvitePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+          Loading...
+        </div>
+      }
+    >
       <AcceptInviteForm />
     </Suspense>
   );

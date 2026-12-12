@@ -2,12 +2,12 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  Max,
-  MaxLength,
   IsNotEmpty,
   IsNumber,
   IsString,
   IsOptional,
+  Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import {
@@ -63,23 +63,23 @@ export class CreateRuleDto {
   @Min(1)
   windowSeconds?: number;
 
-  // Unusual-access fields (only used when ruleType = UNUSUAL_ACCESS)
+  // Unusual-access fields (optional — only used when ruleType = UNUSUAL_ACCESS)
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  approvedUsernames?: string;
+  approvedUsernames?: string; // comma-separated, e.g. "saad,hashim"
 
   @IsOptional()
   @IsInt()
   @Min(0)
   @Max(23)
-  businessHourStartUTC?: number;
+  businessHourStartUTC?: number | null;
 
   @IsOptional()
   @IsInt()
   @Min(0)
   @Max(23)
-  businessHourEndUTC?: number;
+  businessHourEndUTC?: number | null;
 
   @IsEnum(Severity)
   severity: Severity;

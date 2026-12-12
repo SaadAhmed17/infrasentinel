@@ -1,0 +1,14 @@
+[2026-12-07T18:00:36.305 VM-UTC] run for InfraServer02 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T18:00:36.306 VM-UTC] schedule dev-s42-p2of2: 7 events for InfraServer02; T0 2026-12-05T19:16:18.206000
+[2026-12-07T18:00:44.954 VM-UTC] clock offset API-VM +6.046 s (+/-0.002)
+[2026-12-07T22:29:54.005 VM-UTC] START dev-s42-022 benign_busy benign_compile : /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker benign --type benign_compile --dir /home/saad/infrasentinel-eval/dev2
+[2026-12-07T22:30:04.980 VM-UTC] END   dev-s42-022 status=completed (2s); label written
+[2026-12-07T23:44:53.947 VM-UTC] START dev-s42-027 fault network low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker net --mbps 1 --duration 283
+[2026-12-07T23:49:46.960 VM-UTC] END   dev-s42-027 status=completed (284s); label written
+[2026-12-08T00:14:53.949 VM-UTC] START dev-s42-029 fault memory_ramp low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker ramp --bytes 306204672 --duration 283
+[2026-12-08T00:19:46.962 VM-UTC] END   dev-s42-029 status=completed (284s); label written
+[2026-12-08T00:59:53.954 VM-UTC] START dev-s42-032 fault combined high: stress-ng --cpu 2 --cpu-load 70 --timeout 234s + stress-ng --vm 1 --vm-bytes 438M --vm-hang 0 --timeout 234s + /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker net --mbps 10 --duration 234
+[2026-12-08T01:03:57.955 VM-UTC] END   dev-s42-032 status=completed (235s); label written
+[2026-12-08T01:29:53.952 VM-UTC] START dev-s42-034 fault cpu low: stress-ng --cpu 2 --cpu-load 40 --timeout 208s
+[2026-12-08T01:33:30.954 VM-UTC] END   dev-s42-034 status=completed (208s); label written
+[2026-12-08T02:29:53.955 VM-UTC] START dev-s42-038 fault disk high: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker disk --mbps 40 --duration 277 --dir /home/saad/infrasentinel-eval/dev2

@@ -1,11 +1,45 @@
-import { loginUrlWithNext } from './next-path';
-
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface ApiError {
   message: string | string[];
   error: string;
   statusCode: number;
+}
+
+/** An error response from the API, with its HTTP status (401, 409, ...). */
+export class ApiRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+  }
+}
+
+// Requests that check a password, an invitation or an emailed link. A 401 from them means the
+// details were wrong, not that a session expired, so they must not trigger the refresh-and-redirect
+// below (that reloaded /login and wiped the error message before the user could see it).
+const CREDENTIAL_PATHS = [
+  '/auth/login',
+  '/auth/signup',
+  '/auth/accept-invitation',
+  '/auth/verify-email',
+  '/auth/resend-verification',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+];
+
+/** The message the sign-in form shows for a failed attempt. */
+export function signInErrorMessage(err: unknown): string {
+  if (err instanceof ApiRequestError && err.status === 401) return 'Incorrect email or password.';
+  if (err instanceof TypeError) return 'Could not reach the server. Please try again in a moment.'; // fetch failed
+  return err instanceof Error ? err.message : 'Sign-in failed. Please try again.';
+}
+
+/** True when sign-in was refused only because the account's email address isn't verified yet. */
+export function isUnverifiedEmailError(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.status === 403;
 }
 
 async function refreshAccessToken(): Promise<string | null> {
@@ -41,12 +75,8 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
     },
   });
 
-  // A 401 from the auth endpoints themselves (wrong password, invalid invitation)
-  // is an error to show the user, not an expired session to refresh.
-  const isAuthRequest = path.startsWith('/auth/');
-
   // If unauthorized and we haven't already retried, try refreshing once, then retry the original request
-  if (res.status === 401 && !isRetry && !isAuthRequest) {
+  if (res.status === 401 && !isRetry && !CREDENTIAL_PATHS.includes(path)) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       return apiFetch<T>(path, options, true);
@@ -54,17 +84,16 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
     // Refresh failed too — clear tokens and force a real re-login
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
-    // back to this page after signing in again
-    window.location.href = loginUrlWithNext();
+    window.location.href = '/login';
     throw new Error('Session expired, please log in again');
   }
 
   if (!res.ok) {
-    // Not every error response is JSON (e.g. a proxy's HTML error page).
-    const errorBody: Partial<ApiError> = await res.json().catch(() => ({}));
-    const message = errorBody.message ?? `Request failed (${res.status} ${res.statusText})`;
-    // the status travels with the error, so pages can tell "not found" from "failed"
-    throw Object.assign(new Error(Array.isArray(message) ? message.join(', ') : message), { status: res.status });
+    const errorBody: ApiError = await res.json();
+    throw new ApiRequestError(
+      Array.isArray(errorBody.message) ? errorBody.message.join(', ') : errorBody.message,
+      res.status,
+    );
   }
 
   return res.json();

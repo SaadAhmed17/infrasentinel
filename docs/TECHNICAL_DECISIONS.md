@@ -1,0 +1,292 @@
+# Technical Decisions
+
+Important architecture, security and ML decisions, each with its reason and trade-off. Verified against the code on 2026-12-05. When you change a decision, add or update the entry rather than deleting history.
+
+## Architecture
+
+**D1. pnpm monorepo with four apps.** `web` (Next.js), `api` (NestJS), `ai-service` (FastAPI), `agent` (Python).
+*Why:* one repo and one CI for a small team; ML and NLP libraries are Python-only, so the AI work is a separate service.
+*Trade-off:* two languages and two runtimes to set up locally.
+
+**D2. NestJS on Fastify, with Prisma on Neon Postgres.**
+*Why:* modules, guards and DI give a clear structure for auth and RBAC. Prisma provides typed queries and migrations. Neon is hosted Postgres that also supports pgvector.
+*Rule:* Controller → Service → Prisma; logic stays in services.
+
+**D3. A Python agent pushes data; the server does not pull.** The agent POSTs metrics every `PUSH_INTERVAL_SECONDS` and authenticates with a per-server `x-api-key`.
+*Why:* works behind NAT and firewalls, and needs no inbound ports on monitored servers.
+*Trade-off:* keys are stored in plaintext in `Server.apiKey` (looked up by unique index), are shown once and can be regenerated.
+
+## Security & multi-tenancy
+
+**D4. Shared-schema multi-tenancy.** Every tenant record has an `organizationId`, which is always taken from the JWT and never from the request body.
+*Why:* simplest model to build and explain. Isolation depends on every query filtering by org, which is why services take `organizationId` as their first argument.
+*Exception:* pre-auth events have no org yet; see K2 in PROGRESS.md.
+
+**D5. Stateless JWTs**: 15-minute access token and 7-day refresh token with separate secrets. The web client stores them in `localStorage` and refreshes once on a 401.
+*Why:* no session store needed. On refresh, the API re-reads the user's role and org from the DB, so role changes take effect.
+*Trade-off:* no token revocation, and `localStorage` is readable by injected scripts (XSS).
+
+**D6. Six-role RBAC using `@Roles` + `RolesGuard`.**
+- OWNER/ADMIN: org settings, members, invites.
+- OWNER/ADMIN/DEVOPS_ENGINEER: servers.
+- OWNER/ADMIN/SECURITY_ANALYST: rules and incident status.
+- Every authenticated member: read endpoints.
+- Only an OWNER can grant or change the OWNER role, and the last OWNER cannot be demoted. This was a privilege-escalation fix (commit `81c3a4b`).
+
+**D7. Shared secret for service-to-service calls.** The api sends `x-internal-secret` to the ai-service, which rejects the request if the secret is missing or wrong. The api checks server ownership before proxying an anomaly score.
+*Why:* the ai-service trusts the `organizationId` it receives, so only the api may call it.
+
+**D32. Email verification and password reset with one-time emailed links (2026-12-12).**
+- **Email:** sent through SMTP with nodemailer (Gmail with an App Password).
+  *Why:* free, no new service account, and one small library. Without SMTP settings the email is written to the API log, so development and tests need no mail server.
+- **Links:** a 32-byte random token, of which only its SHA-256 hash is stored in `EmailToken`. Verification lasts 24 h and reset 30 min. A link is single-use (an update guarded by `usedAt IS NULL`, so two clicks at once can't both succeed), and only the newest link of a kind works. At most one link a minute is sent per account.
+  *Why:* a database leak can't be turned into working links. A short reset window limits a link stolen from a mailbox.
+- **No account enumeration:** resend and forgot password give the same answer for unknown emails. The SMTP send doesn't hold up the response. Sign-in reports "verify your email" only after the password is correct.
+- **Switch, off by default:** `EMAIL_VERIFICATION_REQUIRED=false` signs new accounts in straight away and marks them verified.
+  *Why:* the presentation network might block SMTP, and signup must still work. Existing accounts were marked verified by the migration. Invitations and resets also prove the address, so they mark it verified.
+- **Reset signs out other sessions:** `User.passwordChangedAt`. A refresh token issued before it is refused.
+  *Trade-off:* access tokens stay valid for up to 15 minutes (D5). "Change password" in Settings does not sign out other sessions (unchanged).
+
+**D33. PostgreSQL row-level security as a second tenant-isolation layer (2026-12-12, owner decision; live on main before the presentation).**
+- **What:** each tenant table has a `tenant_isolation` policy for the restricted role `infrasentinel_app`:
+  - `"organizationId" = app_current_org_id()`;
+  - `Organization` by `id`;
+  - `Metric` through its `Server`;
+  - `Alert` through its `Rule`, and its `Server` if set.
+
+  `EmailToken`, `Event` and `_prisma_migrations` have no grants for that role.
+  *Why:* D4 depends on every query remembering its `organizationId` filter. With RLS, the database itself hides other organizations' rows even if one query forgets it.
+- **Two connections:**
+  - **Tenant connection:** signed-in requests use `TenantPrismaService.forOrg(orgId)` on `DATABASE_URL` (the restricted role).
+  - **Trusted connection:** system work uses `PrismaService` on `SYSTEM_DATABASE_URL` (the owner). That covers the rule-engine cron, the agent API-key lookup, sign-in, signup, invitations, email links and events.
+  - **ai-service:** the assistant uses `RAG_DATABASE_URL` (the restricted role). Training, scoring and the evaluation tools keep `DATABASE_URL` (the owner) and are unchanged.
+  - Agent metrics are written under the organization of the server found by its key.
+- **Organization per request:** `set_config('app.current_org_id', <id>, true)` runs in the same transaction as each query.
+  *Why:* `true` makes it local to the transaction, so it is gone before Neon's pooler (PgBouncer, transaction mode) hands the connection to someone else. A session-level `SET` could leak one tenant's setting into another's query.
+  Without a setting, `app_current_org_id()` is NULL and every policy matches no rows (fail closed).
+- **Rollback without a migration:** point `DATABASE_URL` back at the owner, comment out `RAG_DATABASE_URL`, and restart. The owner (BYPASSRLS) never sees RLS. When both URLs log in as the same user, the per-query setting is skipped, so speed is back to normal too. Card: [RLS_ROLLBACK.md](RLS_ROLLBACK.md).
+- **Cost:** 3 extra round trips per query (BEGIN, set_config, COMMIT). Measured from the laptop to Neon us-east-1 (about 0.22 s round trip):
+  - about +0.7 s per page;
+  - medians: dashboard 2.09 → 2.74 s, server detail 1.98 → 2.67 s;
+  - database time per query: unchanged (0.1–0.4 ms in EXPLAIN ANALYZE).
+
+  The owner judged the speed acceptable in a click-through. An API deployed in the same region as the database would pay about 1 ms.
+- **Not chosen:** one interactive transaction per request (it barely helps, because each page waits on one single call), and a session-level `SET` (unsafe with the pooler).
+
+## SIEM engine
+
+**D8. Polling rule engine on in-process crons** (`@nestjs/schedule`): rules are evaluated every 30 s, offline detection runs every 30 s, and correlation runs every 60 s.
+*Why:* simple and easy to debug, and fast enough for a few servers.
+*Trade-off:* detection is up to about 30 s late, every rule runs a DB query on each tick, and it does not scale out to multiple api instances without duplicate alerts.
+
+**D9. One generic `Event` model with JSON `metadata`.** Auth events, SSH logins, sudo commands and API requests all share it.
+*Why:* new detections can reuse `EVENT_FREQUENCY` (group by a metadata field, count within a window). For example, SSH brute-force and API abuse needed no new rule type.
+
+**D10. Alert deduplication and lifecycle.** A rule creates no new alert while one is OPEN for the same rule and server (or group or event). Resolving an incident also resolves its alerts, so the attack can be detected again; reopening the incident reopens them (commit `575d456`).
+
+**D11. LSTM anomalies are a rule type (`ANOMALY_DETECTION`)**, not a separate alert path.
+*Why:* ML and rule-based detections share one Alert → Incident pipeline and UI.
+
+## Machine learning
+
+**D12. One LSTM-Autoencoder per server.**
+*Why:* each server has a different normal baseline, and an autoencoder needs no labelled attacks, only normal history.
+*Configuration:*
+- All settings live in `lstm_config.py`, which preprocessing, training and inference all import.
+- Up to 9 features (`FEATURE_COLUMNS`). Each server uses the features that are present in at least 95 % of its rows; cpu, memory and disk usage are always required. The chosen list is saved in `config.json`. `log1p` is applied to network and disk I/O.
+- `MinMaxScaler` fitted on the training portion only, to avoid leakage.
+- Windows never cross a data gap longer than 30 s.
+- Chronological split: a 10 % validation tail per segment, with a purge gap of 60 rows before it. Window of 20 readings (about 200 s at a 10 s interval).
+- Encoder and decoder: one layer each, hidden size 32. Loss: MSE. Optimizer: Adam (lr 1e-3), batch size 32, up to 50 epochs, early stopping with patience 5. The best weights are deep-copied (K3 fix).
+- Threshold: P95 × 1.0 of validation reconstruction error, saved in `config.json` (see D20).
+- Inference reloads a model when its `config.json` changes.
+*Rule:* changing the window, hidden size, features, loss or threshold strategy needs evidence and approval.
+*Known limitation:* there is no labelled test set yet (K6). Stage 2 adds one.
+
+**D13. Artifacts on local disk** (`apps/ai-service/artifacts/<serverId>/`, gitignored).
+*Why:* simple for the FYP.
+*Trade-off:* models are not versioned, and they would be lost on an ephemeral host.
+
+**D20. Anomaly threshold kept at P95 × 1.0 (decided 2026-12-05, Stage 1).** The Stage 1 package proposed P99 × 1.5. The owner kept the existing P95 strategy (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0` in `lstm_config.py`).
+*Why:* CLAUDE.md requires evidence before a threshold change, and no labelled data existed to show P99 × 1.5 was better. The threshold will be tuned on Stage 2 dev data only (grid P95/P99 × margin 1.0–2.0), and any change to the live value needs separate approval (Stage 2, M9).
+*Effect of Stage 1 retraining (same P95 rule, trained 2026-12-05):*
+
+| Server | Old threshold | New threshold |
+|---|---|---|
+| `7a46cf07` (InfraServer01) | 0.015036 | 0.013440 |
+| `1015919d` (InfraServer02) | 0.018650 | 0.011954 |
+| `b7a48c13` (InfraServer03) | 0.025856 | 0.013004 |
+
+The thresholds fell mainly because of gap-aware windows and the best-weights fix.
+
+**D21. Calibrated stress-detection rule for cleaning training data (2026-12-05).** The rule finds stress-ng periods in the metrics. It is implemented in `detect_all()` in `apps/ai-service/eval/analysis/final_analysis.py`.
+- **Setup.** Data gaps over 30 s split the series into segments, and the first 3 readings of each segment are ignored (start-up spikes).
+- **Memory rise.** Memory rise = memUsage minus a trailing 40-minute 5th percentile of memUsage.
+
+| Signature | Condition | Min readings | Dips allowed |
+|---|---|---|---|
+| `vm` (one core busy + memory step) | mem rise ≥ 10 points and CPU 40–65 % | 6 | 2 |
+| `combined` (`--cpu 2 --vm 1 --vm-bytes 800M`) | mem rise ≥ 15 and CPU ≥ 90 % | 3 | 1 |
+| `hdd` | disk write ≥ 50 MB/s | 6 | 2 |
+| `cpu2` | CPU ≥ 90 % and mem rise < 10 | 6 | 1 |
+
+A plateau may not cross a data gap. A fifth signature (`cpu1`, single core ~50 %) is computed but **not used**, because normal activity matches it too often.
+- **Matching.** Logged shell-history commands are matched to plateaus in history order. The match must be the same kind, the duration within max(30 s, 15 %), and a 512M `vm` run must have a memory rise ≥ 18. No matches are forced.
+- **Calibration.**
+  - Against the one timestamped `load_variation.sh` run (Aug 15–16), the rule finds 137 / 132 / 124 bursts on VM1 / VM2 / VM3. The earlier strict rule (CPU ≥ 80 % | processes ≥ 340 | disk ≥ 100 MB/s) caught only 92 / 82 / 66 of them.
+  - Disk bursts ≥ 50 MB/s never occur after Aug 16.
+- **Result.** This produced exclusion list A (`apps/ai-service/eval/exclusions.json`). List B, which also removed every other rule hit, was rejected because it removes VM3's real normal workload.
+
+**D22. Training-data limitation statement (2026-12-05).** To be used as written in the report and defence:
+
+> The training data for each server's LSTM-Autoencoder were collected between 8 August and 12 October 2026 on three VMware virtual machines hosted on a single laptop. During this period, synthetic load was deliberately generated with stress-ng, both by a background script (load_variation.sh) and by manual commands. The commands themselves are known exactly from each VM's shell history and the script's source code. However, shell history timestamps were not enabled, so the exact times of most manual runs are not recorded. Only the final run of the background script has a timestamped log (15–16 August), and stress-ng's installation date (2 August) is the only other recorded anchor. The excluded periods were therefore determined by matching the logged commands to their distinctive signatures in the collected metrics: sustained disk writes, memory steps with one fully used CPU core, and combined CPU-and-memory saturation. All periods that could be attributed to the background script or to logged manual tests in this way (about 20 hours per server) were removed, leaving about 70 hours of training data per server. Most logged manual runs, including all long memory and disk runs, could not be found in the collected metrics and are believed to have taken place before metric collection began on 8 August. This cannot be verified, and some unlogged synthetic load may remain in the training data, so the exclusion is a best-effort reconstruction rather than an exact record.
+
+**D23. Missing data is not normal data (2026-12-08, Stage 2).** In the evaluation, time without metrics is not counted as normal. This covers agent or API down, VM paused, and fault load that ran without a label.
+- Events whose window touches missing data are reported as unscorable, not as misses.
+- False-alarm rates are computed over covered time only.
+
+*Why:* in dev parts 1–2 the API stopped several times and two VMs were paused by VMware because the host disk was full.
+- Counting those hours as normal would understate false alarms per server-day.
+- Counting the affected events as misses would understate recall.
+
+Event validity comes from labels and run logs, not from whether the fault is visible in the metrics, so hard-to-detect faults are not filtered out. Details: DEVELOPMENT_PLAN.md, "M3 requirements".
+
+**D24. Evaluation periods never reach training (2026-12-09, Stage 2 M2).** `preprocess.py` (`load_training_exclusions`) removes these from training data, on top of exclusion list A, each with a 10-minute buffer on both sides:
+- every label row in `eval/labels/*.jsonl` (fault, benign-busy and normal; dev and test);
+- every period in `eval/labels/*unlabelled_load*.json`.
+
+The removed periods also cut the timeline, so no training or validation window spans one. `clock_checks.jsonl` is the only file in that folder that isn't a label file. A malformed row stops preprocessing; it is never skipped.
+
+*Why:* labels are evaluation data. A model that trained on them would later be scored on its own training data (leakage), and fault load would be learned as normal.
+- **All label kinds, not only faults:** the M7 candidate gate scores false alarms on the dev normal and benign periods. That only means something if the candidate never trained on them.
+- **10 minutes:** the same buffer as list A and the protocol's cooldown. It covers after-effects (memory being released, disk flushes) and the ±0.3 s difference between label and metric clocks.
+
+*Scope:* this only affects future retrains. The frozen evaluation models are not retrained until Stage 2 is finished.
+
+**D25. Benign-busy events last 180–300 s (approved 2026-12-09).** The 6 dev benign events ran each task once and lasted 2–12 s. That is shorter than one model window (20 readings ≈ 200 s), so they hardly test false alarms.
+- **The redo part (`dev-s42-b1`) repeats each one** on the same VM, with the same type, for 180–300 s.
+- **Repeats overwrite the same files**, so the VM disks don't grow on the laptop. The compile task recompiles in memory after its first pass.
+- **The old rows stay in `dev.jsonl`,** unchanged. The new rows name the old ones in `supersedes`.
+
+**For M3 (approved):** only the new events are scored as benign-busy events. The windows of the superseded events still count as ordinary normal time, because benign work is normal (decision 1b). Training still leaves them out (D24).
+- **The benign copy stays unthrottled,** like a real backup job. It may write faster than the disk-high fault (40 MB/s), so it is a deliberately hard false-alarm test.
+
+**D26. The evaluation simulates the live rule engine (2026-12-10, Stage 2 M3).** `eval/evaluate.py` scores the frozen models the way the running system would have used them, so the numbers describe real alerts, not model output alone.
+- **Main result: one check every 30 s,** at :00 and :30 of the API clock, as the NestJS rule engine runs (`@Cron(EVERY_30_SECONDS)`). Each check gets exactly the score `inference.score_server` would have returned then: no score if the newest reading is over 60 s old, or if the newest 20 good readings are not gap-free inside the newest 60 rows. A test compares every check with `score_server`.
+- **k = consecutive 30 s checks** above the threshold (decision 3 was about rule-engine ticks). A check without a score breaks the run. The per-reading result (every ~12 s) is kept as a secondary table.
+- **Duplicate suppression:** no new alert while one is open for the server, as in `rule-engine.service.ts`.
+- **Stated assumption (owner-approved): a simulated alert closes after more than 5 minutes with no alarm.** Live alerts close only when someone resolves the incident, which cannot be replayed from data. The 5 minutes match the false-alarm definition. A false alarm is an alert raised in normal time; the raw number of alarms is reported next to it.
+- **Covered time is scorable time only** (owner decision): time where a score exists. The warm-up after a data gap does not count, and an event with no score in its window is unscorable. This tightens D23.
+- **Detection:** at least one alarm in [fault start, end + 200 s]. Delay is measured from the fault start.
+- **Thresholds for the grid** are recomputed from each model's `prepared/val_sequences.npy`. The run refuses unless they reproduce the stored P95 threshold and window count exactly. The older top-level `val_sequences.npy` files are leftovers from an earlier training run and give different values, so they are not used.
+- **Reproducible:** the metric snapshot, labels, model files and code are hashed into the report. A rerun must produce a byte-identical `report.json`, and a different one is refused. `--split test` needs `--final` with the locked setting, and a lock file allows only one final run.
+
+*Why:* a model score that never becomes an alert, or an alert that the open-alert rule would have swallowed, would make the measured recall and false-alarm rate differ from what an operator sees.
+
+*Check timing (seen 2026-12-10 in the real-alert cross-check):* each check is simulated exactly at its tick, but a live check runs its queries one after another and can read the data up to ~25 s later. Live and simulated alerts can therefore differ by one check (30 s). This is stated in the report's limitations.
+
+*Known limitation (accepted):* live also needs a heartbeat within 120 s (server `ONLINE`). The simulation treats a server as online whenever its data is fresh (60 s), so it misses only heartbeats arriving while metrics stop.
+
+**D27. Baselines: a z-score and the static rules, scored like the LSTM (2026-12-10, Stage 2 M4).** The LSTM has to beat two simple detectors, measured with the same harness (decision 9).
+- **Same checks for every detector (owner decision 4).** The z-score and the rules are scored only on the checks (and, in the secondary view, the readings) where the LSTM has a score. All three share the events, normal time, simulated alerts and scoring code (`eval/scoring.py`).
+- **z-score (`eval/baseline_zscore.py`; owner decision 2).** Score = the largest |z| over the features of the newest reading of the LSTM's window.
+  - Mean and std come from the model's own training rows. They are rebuilt exactly from `prepared/train_sequences.npy` (consecutive windows overlap by 19 rows), and the rebuild must match the row and segment counts in `prepared/meta.json`.
+  - Those rows are already log-transformed and min-max scaled. That scaling is linear per feature, so the z-score equals the z-score after the log step.
+  - Thresholds are percentiles of the same validation windows' scores × margin, over the same grid as the LSTM.
+- **Every detector is locked on dev and run once on test (owner decision, 2026-12-10).** The LSTM and each z-score variant are locked at their own setting chosen on dev (each variant's own dev candidate, never the LSTM's setting), and nothing is tuned on test. `--final` needs `--setting` for the LSTM and `--zscore-setting floor=P,M,K` and `--zscore-setting min_std=P,M,K`. The static rules have no setting to tune.
+- **Two std variants, fixed before any result was seen (owner decision 3):**
+  - (a) std floored at 1e-12 only, to avoid dividing by zero;
+  - (b) a minimum std per feature, in its own units: 1 percentage point for CPU, memory and disk, 5 processes, 0.1 load, and 0.1 log1p units (about a 10 % change) for the byte rates. These are the smallest spreads still treated as real variation.
+
+  On the three frozen models every training std is above these minimums (the closest is process count at 6.3–7.0), so (a) and (b) give the same results there. Both are still reported.
+- **Static rules (`eval/baseline_rules.py`; owner decision 1).** These are the owner-approved `METRIC_THRESHOLD` rules in `eval/static_rules.json`:
+  - CPU > 80 % for 100 s;
+  - memory > 90 % for 60 s;
+  - disk > 85 % for 60 s;
+  - process count > 360 for 60 s;
+  - load > 4.0 for 60 s.
+
+  The test rule "process count > 400" was deleted, and the load rule was raised from 1.0 to 4.0 (2 × the 2 vCPUs) on 2026-12-10. Each rule is evaluated exactly as `evaluateMetricRule` does: every reading in [t − durationSeconds, t] breaches strictly, and a null or no reading skips the rule. A test compares it with a line-by-line copy of that loop. The rule set is one detector per server that alarms when any rule fires (k = 1).
+- **Rules are checked twice.** The snapshot step reads the active rules (SELECT only) and refuses, before reading any metric, unless they equal the approved file, then records them in the snapshot sidecar. The run refuses a snapshot whose recorded rules differ.
+- **Real-alert cross-check (approved for M5):** compare simulated rule alerts with the real `Alert` rows of the dev period. Only the CPU, memory, disk and process > 360 rules are used, because the load rule changed during the dev period. The Rule table keeps no edit history.
+
+*Why:* a detector that cannot beat a z-score or the existing rules on the same events and the same normal time adds no value, and comparing on different checks or different covered time would not be fair.
+
+*Known live-engine weakness, copied on purpose (owner decision):* a rule "for 60 s" fires when every reading in the window breaches, even when the window holds only one reading (for example right after a data gap). The simulation keeps this, because the evaluation must match what ran. It is listed in the report's limitations and as K12, to be fixed after the evaluation.
+
+**D28. The evaluation reads a protected copy of the frozen models (2026-12-10, owner decision).** The evaluated models (trained 2026-12-05, T0 per server in D26) were copied file by file from `artifacts/` to `apps/ai-service/eval/frozen_models/` (29 files, all equal by sha256). The copy is git-ignored and read-only. `eval/frozen_models.json` (committed) lists every file's sha256.
+- `evaluate.py` (run and snapshot), `cross_check.py` and the `inject_faults.py plan/validate` T0 lookup read that folder by default, never `artifacts/`.
+- `evaluate.py` and `cross_check.py` refuse to read it if any file is missing, changed or extra.
+- Proof: before the code change, a dev rerun from the copy gave a byte-identical `report.json` and `report.md` (sha256 `267d61e6…`). After it, the reports differ only in the code hashes of the edited files.
+
+*Why:* the live models in `artifacts/` may be replaced by a retrained candidate for the presentation. The evaluation, and the sealed test run after it, must keep using exactly the models that were evaluated on dev.
+
+**D29. Settings locked on dev (2026-12-11, owner-approved).**
+- **The settings:**
+  - LSTM: P99 × 1.5, k = 1.
+  - z-score, both variants: P95 × 1, k = 3.
+  - Static rules: as approved.
+- **How they were chosen:** each is its detector's candidate under the decision-2 rule written before any result, applied to the r2 dev report (`0d6d5b9c…`). Nothing was re-tuned.
+- **On dev, no detector met all three lock criteria.** The LSTM candidate recalled 47.2 % (61.1 % of high-intensity faults), with 0.34 false alarms per server-day and a 60 s median delay.
+- **Recorded in `eval/locked_settings.json`.** The final test run refuses any other setting for any detector, and refuses to run without that file.
+- **Sealed test:** planned after the presentation on 2026-12-14, on a new fault round with fresh data, using the protected frozen models (D28). Until then every number is a dev number, used to choose settings, so it is optimistic.
+
+*Why:* writing the settings down and enforcing them in code means the test split cannot be tuned, even by accident.
+
+**D30. Alerts auto-resolve after their condition has been clear for 10 minutes (2026-12-11, owner decision; fixes K13).**
+- **How it works:**
+  - While an alert is OPEN and its rule finds the condition still true, the engine records `lastSeenAt` in the alert's `details` JSON. No schema change.
+  - A job runs every minute and resolves any OPEN alert whose `lastSeenAt` (or creation time, if it has none) is 10 minutes or more in the past.
+  - It then resolves each affected incident that is still OPEN and has no unresolved alert left.
+- **Scope:**
+  - Covered: `METRIC_THRESHOLD`, `ANOMALY_DETECTION` and `HEARTBEAT_MISSING`, whose condition is re-checked every tick.
+  - Not covered: security alerts (event-frequency, credential stuffing, unusual access). They stay open until a person resolves them, because their evidence does not "clear".
+  - An INVESTIGATING incident is left to the person working on it.
+- **Start-up pause (added 2026-12-11, owner-approved; fixes K15):** nothing is auto-resolved in the first 10 minutes after the API starts. While the API is stopped no rule refreshes `lastSeenAt`, so without the pause a still-true alert (for example an offline server's heartbeat) was closed and immediately opened again as a new incident.
+- **Effect on the evaluation:**
+  - None on dev: it reads the saved snapshot and alert file.
+  - Before the sealed test, the rule simulator and the real-alert cross-check must model this behaviour ("engine v2", planned after the presentation). Until then the simulator models the old engine, as the dev data requires.
+
+*Why:* one stale OPEN alert silently blocked every later alert of its rule and server. During the dev period that hid 6 of 8 rule firings, and in a live demo it would hide repeated scenarios.
+
+**D31. The live LSTM stays; the retrained candidate is not promoted (2026-12-11, by the rule fixed in advance).**
+- **The candidate:** trained on quiet data from 2026-12-07 to 2026-12-10 06:47 (normal period and benign windows kept; faults, unlabelled load and list A excluded with buffers), up to 150 epochs, in `artifacts_candidate/` (git-ignored). `artifacts/` was never changed.
+- **Dev sanity check (biased for the candidate, which trained on the dev quiet days):** at P99 × 1.25 it matched the live model's recall (80.6 %) with fewer false alarms (2.68 vs 7.04 per server-day). That could not prove it better.
+- **Fresh-data check (new to both models), with the promote rule written down before the data existed:** promote the candidate at P99 × 1.25 only if it raises no more alerts than the live model (P95 × 1, k = 1) in the quiet and admin windows and catches every demo fault the live model catches.
+  - Quiet night (2026-12-10 20:40 → 2026-12-11 05:02, three VMs): live 3 alerts, candidate 4 (all on VM3, where the live model stayed silent).
+  - Admin session (SSH, `ls`, `df -h`, `top`, `apt list`, `nano`): 2 alerts each.
+  - Demo faults on VM1 (network 20 MB/s, CPU 90 %, combined): both caught all three.
+  - Result: 6 alerts vs 5, so the rule says keep the live model.
+- **Evidence:** `eval/analysis/output/candidate_vs_live_dev.txt` and `eval/analysis/output/fresh_data_check_2026-12-11.txt`.
+
+*Why:* promotion needed clear evidence of improvement on data neither model had seen. The candidate's tighter fit on three quiet days made it more sensitive to small changes on VM3, so it was not clearly better.
+
+## RAG assistant
+
+**D14. pgvector in the same Postgres database, not a separate vector DB.**
+*Why:* one database, and tenant filtering can sit in the same SQL query as the similarity search, so isolation is enforced by the database query. Prisma cannot type `vector(384)`, so `rag.py` uses raw psycopg2 SQL.
+
+**D15. Embeddings and retrieval.** Embeddings use `all-MiniLM-L6-v2` (384 dimensions, runs locally, free). Retrieval is hybrid, with duplicates removed:
+- the top 5 incidents by cosine distance;
+- every unresolved incident (newest first, up to 10);
+- every incident from the last 24 hours (newest first, up to 20).
+
+*Why:* pure semantic search failed on questions like "what happened today?" (commits `f2a7169`, `c1949ac`). The earlier "3 most recent" was too few: on 2026-12-11 it answered only 2 of 6 demo questions correctly, and the open/24-hour sets answer all 6 (PROGRESS, 2026-12-11).
+*Trade-off:*
+- The prompt holds up to 35 summaries (about 300 characters each), well within the model's context.
+- Incidents added for being open or recent have no similarity score. The API returns `relevance: null` and the UI labels them "(recent or open)" (before 2026-12-11 they showed a made-up 0.5).
+- The status the LLM sees is read live from the Incident table at query time (it replaces the stored summary's status line), so it is never stale.
+
+**D16. Groq (`openai/gpt-oss-120b`, temperature 0.2) with a grounded prompt.** The prompt tells the model to answer only from the retrieved incidents (or say the data is not enough), gives it the current UTC date and time, and returns the sources.
+- **Answer style (2026-12-11):** plain text with no markdown. One sentence saying how many incidents match, then up to 10 bullets, newest first, each with server, date and time as `YYYY-MM-DD HH:MM UTC`, rule and status. Under 200 words unless the user asks for more.
+- **Errors:** if the ai-service or Groq fails, the API returns 503 with one clear message instead of a generic error.
+
+*Why:* free tier, fast. The Groq client is created lazily so CI can import the module without an API key. Short, dated plain-text answers are readable in the chat box and can be checked against the Incidents page.
+
+**D17. Incidents are indexed automatically when created** (fire-and-forget from the correlation job, after the incident's alerts are linked), plus a manual "Reindex" button.
+*Trade-off:* apart from the status, which is read live (D15), the stored summary is not rebuilt when an incident changes. Alerts are linked once, at creation, so in practice it stays complete. "Reindex" rebuilds every summary.
+
+## Process
+
+**D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.
+**D19. Git workflow.** Feature branches from `develop` and Conventional Commits (`feat:`, `fix:`, `docs:` …), as in CONTRIBUTING.md.

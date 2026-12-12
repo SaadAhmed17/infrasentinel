@@ -1,0 +1,10 @@
+[2026-12-08T17:00:55.557 VM-UTC] run for InfraServer02 using API http://192.168.247.1:3001/health for the clock
+[2026-12-08T17:00:55.559 VM-UTC] schedule dev-s42-p3: 3 events for InfraServer02; T0 2026-12-05T19:16:18.206000
+[2026-12-08T17:01:03.608 VM-UTC] clock offset API-VM -0.605 s (+/-0.003)
+[2026-12-08T19:35:00.613 VM-UTC] START dev-s42-004 fault memory high: stress-ng --vm 1 --vm-bytes 584M --vm-hang 0 --timeout 215s
+[2026-12-08T19:38:46.621 VM-UTC] END   dev-s42-004 status=completed (217s); label written
+[2026-12-08T20:35:00.618 VM-UTC] START dev-s42-042 benign_busy benign_archive : /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker benign --type benign_archive --dir /home/saad/infrasentinel-eval/dev3
+[2026-12-08T20:35:20.615 VM-UTC] END   dev-s42-042 status=completed (12s); label written
+[2026-12-08T21:35:00.612 VM-UTC] START dev-s42-038 fault disk high: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker disk --mbps 40 --duration 277 --dir /home/saad/infrasentinel-eval/dev3
+[2026-12-08T21:39:48.611 VM-UTC] END   dev-s42-038 status=completed (278s); label written
+[2026-12-08T21:39:48.611 VM-UTC] done: 3 labels written to /home/saad/infrasentinel-eval/dev3/labels/dev-InfraServer02.jsonl

@@ -2,12 +2,12 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  Max,
-  MaxLength,
   IsNotEmpty,
   IsNumber,
   IsString,
   IsOptional,
+  Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import {
@@ -18,9 +18,12 @@ import {
 } from '@prisma/client';
 import { GROUPABLE_EVENT_FIELDS, KNOWN_EVENT_TYPES } from '../rule-config';
 
-// A real class (not the TypeScript type `Partial<CreateRuleDto>`) so the global
-// ValidationPipe validates every field and strips anything else, such as
-// organizationId. Same rules as CreateRuleDto, but every field is optional.
+/**
+ * Body of PATCH /rules/:id: the same fields as CreateRuleDto, all optional.
+ * It must be a real class (not `Partial<CreateRuleDto>`, which compiles to plain Object and so
+ * skips validation): the global ValidationPipe then removes every field not listed here, such as
+ * organizationId, so a rule can't be moved to another organization.
+ */
 export class UpdateRuleDto {
   @IsOptional()
   @IsString()
@@ -76,13 +79,13 @@ export class UpdateRuleDto {
   @IsInt()
   @Min(0)
   @Max(23)
-  businessHourStartUTC?: number;
+  businessHourStartUTC?: number | null;
 
   @IsOptional()
   @IsInt()
   @Min(0)
   @Max(23)
-  businessHourEndUTC?: number;
+  businessHourEndUTC?: number | null;
 
   @IsOptional()
   @IsEnum(Severity)

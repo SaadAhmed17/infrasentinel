@@ -1,0 +1,14 @@
+﻿dev-s42-002 memory      low  InfraServer02: readings over z thr before start 0/14, during/after 28/37; top features while over: {'memUsage': np.int64(21), 'diskReadRate': np.int64(7)}
+dev-s42-005 cpu         high InfraServer03: readings over z thr before start 15/15, during/after 32/32; top features while over: {'memUsage': np.int64(32)}
+dev-s42-007 cpu         low  InfraServer03: readings over z thr before start 15/15, during/after 38/38; top features while over: {'memUsage': np.int64(38)}
+dev-s42-009 memory_ramp high InfraServer02: readings over z thr before start 14/14, during/after 22/41; top features while over: {'memUsage': np.int64(19), 'diskReadRate': np.int64(3)}
+dev-s42-011 cpu         high InfraServer02: readings over z thr before start 15/15, during/after 36/36; top features while over: {'cpuUsage': np.int64(20), 'memUsage': np.int64(16)}
+dev-s42-014 cpu         high InfraServer01: readings over z thr before start 0/15, during/after 15/33; top features while over: {'cpuUsage': np.int64(15)}
+dev-s42-015 memory      high InfraServer03: readings over z thr before start 14/14, during/after 18/36; top features while over: {'memUsage': np.int64(18)}
+dev-s42-016 disk        low  InfraServer02: readings over z thr before start 15/15, during/after 32/32; top features while over: {'memUsage': np.int64(32)}
+dev-s42-018 memory_ramp low  InfraServer03: readings over z thr before start 15/15, during/after 29/33; top features while over: {'memUsage': np.int64(29)}
+dev-s42-023 disk        low  InfraServer03: readings over z thr before start 15/15, during/after 35/35; top features while over: {'memUsage': np.int64(35)}
+dev-s42-029 memory_ramp low  InfraServer02: readings over z thr before start 15/15, during/after 28/41; top features while over: {'memUsage': np.int64(28)}
+dev-s42-034 cpu         low  InfraServer02: readings over z thr before start 15/15, during/after 34/34; top features while over: {'memUsage': np.int64(34)}
+dev-s42-039 disk        high InfraServer01: readings over z thr before start 0/15, during/after 17/34; top features while over: {'diskWriteRate': np.int64(17)}
+dev-s42-025 disk        high InfraServer03: readings over z thr before start 0/15, during/after 41/41; top features while over: {'memUsage': np.int64(41)}

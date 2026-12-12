@@ -1,400 +1,228 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { Ellipsis, MessageSquarePlus, RefreshCw, RotateCcw, Send } from 'lucide-react';
-import { useAuth } from '@/contexts/auth-context';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, ChevronRight, MessageSquareText, RefreshCw, SendHorizontal, User } from 'lucide-react';
 import { ProtectedRoute } from '@/components/protected-route';
-import { AppShell } from '@/components/app-shell';
-import { LogoMark } from '@/components/brand/logo';
-import { Button } from '@/components/ui/button';
-import { CopyIconButton } from '@/components/ui/copy-button';
-import { PixelArt } from '@/components/ui/empty-state';
-import { DropdownMenu, MenuItem } from '@/components/ui/menu';
-import { SeverityBadge } from '@/components/ui/status';
-import { useToast } from '@/components/ui/toast';
 import { apiClient } from '@/lib/api-client';
-import { friendlyError } from '@/lib/errors';
-import { plural } from '@/lib/format';
-import { incidentTitle } from '@/lib/incidents';
-import { canManageSecurity } from '@/lib/permissions';
-import { cn } from '@/lib/utils';
+import { SeverityBadge, StatusBadge } from '@/components/ui/badges';
+import { PageHeader } from '@/components/ui/states';
 
 interface Source {
   incidentId: string;
   title: string;
   severity: string;
   status: string;
-  relevance: number;
+  relevance: number | null; // null: included because it is recent or unresolved, not found by similarity
 }
+
 interface RagResponse {
   answer: string;
   sources: Source[];
 }
+
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   sources?: Source[];
-  /** The question failed; it can be sent again. */
-  failed?: string;
 }
 
-const SUGGESTIONS = [
-  'Which incidents are still open?',
-  'What happened in the last 24 hours?',
-  'Summarize the critical incidents',
-  'Which server has the most incidents?',
+// Example questions, each checked against the database (docs/PROGRESS.md, 2026-12-11).
+const EXAMPLE_QUESTIONS = [
+  'Which incidents are still open right now?',
+  'What happened on InfraServer01 in the last hour?',
+  'Which servers are not sending heartbeats right now?',
+  'Summarize the LSTM anomaly detections from today.',
+  'Have there been any SSH brute-force attacks?',
 ];
-const STATUS_WORD: Record<string, string> = { OPEN: 'Open', INVESTIGATING: 'Investigating', RESOLVED: 'Resolved' };
 
-// The conversation survives page changes and reloads in this tab only.
-const historyKey = (orgId: string | undefined) => (orgId ? `assistantChat:${orgId}` : null);
-
-function readHistory(key: string | null): ChatMessage[] {
-  if (!key) return [];
-  try {
-    const raw = sessionStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Bold (**text**), bullet lists and simple pipe tables from the model's markdown. */
-function FormattedAnswer({ text }: { text: string }) {
-  function inline(line: string) {
-    return line.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-      part.startsWith('**') && part.endsWith('**') ? (
-        <strong key={i} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
-        </strong>
-      ) : (
-        <span key={i}>{part}</span>
-      ),
-    );
-  }
-
-  const lines = text.split('\n');
-  const blocks: ReactNode[] = [];
-  let i = 0;
-  let key = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.trim().startsWith('|') && lines[i + 1]?.trim().match(/^\|?[\s:|-]+\|?$/)) {
-      const cells = (row: string) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-      const header = cells(line);
-      const rows: string[][] = [];
-      let j = i + 2;
-      while (j < lines.length && lines[j].trim().startsWith('|')) rows.push(cells(lines[j++]));
-      blocks.push(
-        <div key={key++} className="my-3 overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-[13px]">
-            <thead>
-              <tr className="bg-surface-2">
-                {header.map((h, hi) => (
-                  <th key={hi} className="border-b border-border px-3 py-2 text-left text-[12.5px] font-medium text-muted-foreground">
-                    {inline(h)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, ri) => (
-                <tr key={ri} className={ri !== rows.length - 1 ? 'border-b border-border' : ''}>
-                  {row.map((cell, ci) => (
-                    <td key={ci} className="px-3 py-2 align-top">
-                      {inline(cell)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>,
-      );
-      i = j;
-      continue;
-    }
-    if (/^\s*([-•*]|\d+\.)\s+/.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
-      const items: string[] = [];
-      let j = i;
-      while (j < lines.length && /^\s*([-•*]|\d+\.)\s+/.test(lines[j])) items.push(lines[j++].replace(/^\s*([-•*]|\d+\.)\s+/, ''));
-      const List = ordered ? 'ol' : 'ul';
-      blocks.push(
-        <List key={key++} className={cn('my-2 space-y-1 pl-5', ordered ? 'list-decimal' : 'list-disc marker:text-muted-foreground')}>
-          {items.map((item, ii) => (
-            <li key={ii}>{inline(item)}</li>
-          ))}
-        </List>,
-      );
-      i = j;
-      continue;
-    }
-    if (line.trim()) {
-      blocks.push(
-        <p key={key++} className="my-2 first:mt-0">
-          {inline(line)}
-        </p>,
-      );
-    }
-    i++;
-  }
-  return <div className="max-w-[68ch] text-[14.5px] leading-relaxed text-foreground/90">{blocks}</div>;
-}
-
-function AssistantMark() {
-  return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-2" aria-hidden>
-      <LogoMark className="w-[15px]" />
+function Avatar({ role }: { role: ChatMessage['role'] }) {
+  return role === 'assistant' ? (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-sm">
+      <Bot className="size-4" aria-hidden />
+    </span>
+  ) : (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-600">
+      <User className="size-4" aria-hidden />
     </span>
   );
 }
 
-function Sources({ sources }: { sources: Source[] }) {
-  return (
-    <div className="mt-4">
-      <p className="text-label mb-1.5">Sources</p>
-      <ul className="divide-y divide-border rounded-lg border border-border">
-        {sources.map((s) => (
-          <li key={s.incidentId}>
-            <Link
-              href={`/incidents?open=${s.incidentId}`}
-              className="flex items-center gap-3 px-3 py-2 text-[13px] transition-colors duration-[120ms] hover:bg-accent/40"
-            >
-              <SeverityBadge severity={s.severity} compact />
-              <span className="min-w-0 flex-1 truncate font-medium text-foreground">{incidentTitle(s.title)}</span>
-              <span className="hidden shrink-0 text-muted-foreground sm:inline">{STATUS_WORD[s.status] ?? s.status}</span>
-              <span className="shrink-0 text-[12.5px] text-muted-foreground">{s.relevance >= 0.8 ? 'Strong match' : 'Partial match'}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function AssistantContent() {
-  const { user } = useAuth();
-  const toast = useToast();
-  const router = useRouter();
-  const question = useSearchParams().get('q');
-  const key = historyKey(user?.organizationId);
-  const [messages, setMessages] = useState<ChatMessage[]>(() => readHistory(key));
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [reindexing, setReindexing] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const askedFromLink = useRef(false);
-  const canReindex = canManageSecurity(user?.role);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  // keep the conversation for this tab
+  // Keep the newest message in view.
   useEffect(() => {
-    if (!key) return;
-    try {
-      sessionStorage.setItem(key, JSON.stringify(messages.slice(-40)));
-    } catch {
-      // storage full or blocked: the chat still works, it just won't survive a reload
-    }
-  }, [key, messages]);
-
-  // follow new messages only when the reader is already at the bottom
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    const list = listRef.current;
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  async function send(text: string) {
-    const q = text.trim();
-    if (!q || loading) return;
-    atBottom.current = true;
-    setMessages((prev) => [...prev.filter((m) => !(m.role === 'user' && m.failed === q)), { role: 'user', content: q }]);
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    await ask(input);
+  }
+
+  async function ask(question: string) {
+    if (!question.trim() || loading) return;
+
+    setMessages((prev) => [...prev, { role: 'user', content: question }]);
     setInput('');
     setLoading(true);
+    setError('');
+
     try {
-      const result = await apiClient.post<RagResponse>('/rag/query', { question: q });
+      const result = await apiClient.post<RagResponse>('/rag/query', { question });
       setMessages((prev) => [...prev, { role: 'assistant', content: result.answer, sources: result.sources }]);
     } catch (err) {
-      const reason = friendlyError(err, "The assistant couldn't answer. Try again.");
-      setMessages((prev) => prev.map((m, i) => (i === prev.length - 1 && m.role === 'user' ? { ...m, failed: reason } : m)));
+      setError(err instanceof Error ? err.message : 'Failed to get an answer');
     } finally {
       setLoading(false);
-      inputRef.current?.focus();
     }
   }
 
-  // /assistant?q=… (from an incident): ask once, then drop the question from the address
-  useEffect(() => {
-    if (!question || askedFromLink.current) return;
-    askedFromLink.current = true;
-    router.replace('/assistant');
-    void Promise.resolve().then(() => send(question));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the link's question
-  }, [question]);
-
-  async function reindex() {
+  async function handleReindex() {
     setReindexing(true);
+    setError('');
     try {
       const result = await apiClient.post<{ indexed: number }>('/rag/reindex', {});
-      toast.success('Search index rebuilt', `Indexed ${plural(result.indexed, 'incident')}.`);
+      setMessages((prev) => [...prev, { role: 'assistant', content: `Reindexed ${result.indexed} incident(s). You can now ask questions about them.` }]);
     } catch (err) {
-      toast.error("Couldn't rebuild the index", friendlyError(err));
+      setError(err instanceof Error ? err.message : 'Failed to reindex');
     } finally {
       setReindexing(false);
     }
   }
 
-  function newChat() {
-    setMessages([]);
-    inputRef.current?.focus();
-  }
-
   return (
-    <AppShell
-      title="AI assistant"
-      meta="Answers come from your organization's incident history."
-      inlineActions
-      actions={
-        <DropdownMenu
-          trigger={
-            <Button variant="ghost" size="icon" aria-label="Assistant options">
-              <Ellipsis />
-            </Button>
+    // fills the content area below the top bar; the message list scrolls inside it
+    <div className="flex h-full flex-col p-6 lg:p-8">
+      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+        <PageHeader
+          title="AI Incident Assistant"
+          description="Answers from your own incident history (RAG over pgvector, answered by the Groq LLM)."
+          actions={
+            <button
+              onClick={handleReindex}
+              disabled={reindexing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
+              {reindexing ? 'Reindexing...' : 'Reindex incidents'}
+            </button>
           }
-        >
-          <MenuItem icon={MessageSquarePlus} onClick={newChat}>
-            New chat
-          </MenuItem>
-          {canReindex && (
-            <MenuItem icon={RefreshCw} onClick={reindex}>
-              {reindexing ? 'Rebuilding search index…' : 'Rebuild search index'}
-            </MenuItem>
-          )}
-        </DropdownMenu>
-      }
-    >
-      <section className="flex h-[calc(100dvh-19rem)] min-h-[22rem] flex-col md:h-[calc(100dvh-14rem)] md:rounded-xl md:border md:border-border md:bg-card md:shadow-[var(--shadow-panel)]">
+        />
+
         <div
-          ref={scrollRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-          }}
-          className="flex-1 overflow-y-auto py-4 md:px-6 md:py-6"
-          aria-live="polite"
+          ref={listRef}
+          className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
         >
-          {messages.length === 0 && !loading ? (
+          {messages.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center text-center">
-              <div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-surface-3/70">
-                <PixelArt name="chat" className="size-11" />
-              </div>
-              <p className="text-[16px] font-semibold text-foreground">Ask about your incidents</p>
-              <p className="mt-1 max-w-sm text-[14px] text-muted-foreground">Pick a question to start, or write your own below.</p>
-              <div className="mt-5 grid w-full max-w-lg gap-2 sm:grid-cols-2">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => send(s)}
-                    className="rounded-lg border border-border-strong bg-surface-2 px-3.5 py-2.5 text-left text-[13.5px] text-foreground transition-colors duration-[120ms] hover:border-primary/50 hover:bg-primary/8"
-                  >
-                    {s}
-                  </button>
-                ))}
+              <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+                <MessageSquareText className="size-6" aria-hidden />
+              </span>
+              <p className="text-sm font-medium text-slate-700">Ask about your incidents</p>
+              <p className="mt-1 max-w-sm text-sm text-slate-500">
+                Type a question below, or pick one of the example questions.
+              </p>
+            </div>
+          )}
+          {messages.map((m, i) => (
+            <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
+              <Avatar role={m.role} />
+              <div className={`flex max-w-[85%] flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                <div
+                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    m.role === 'user'
+                      ? 'rounded-tr-sm bg-indigo-600 text-white'
+                      : 'rounded-tl-sm bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap">{m.content}</p>
+                </div>
+                {m.sources && m.sources.length > 0 && (
+                  <details className="group mt-2 w-full">
+                    <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
+                      <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+                      Sources ({m.sources.length} incidents read)
+                    </summary>
+                    <ul className="mt-2 space-y-1.5">
+                      {m.sources.map((s) => (
+                        <li
+                          key={s.incidentId}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                        >
+                          <SeverityBadge severity={s.severity} />
+                          <StatusBadge status={s.status} />
+                          <span className="min-w-0 flex-1 text-slate-800">{s.title}</span>
+                          <span className="text-slate-400">
+                            {s.relevance === null ? 'recent or open' : `${(s.relevance * 100).toFixed(0)}% relevant`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </div>
             </div>
-          ) : (
-            <div className="mx-auto max-w-[760px] space-y-6">
-              {messages.map((m, i) =>
-                m.role === 'user' ? (
-                  <div key={i} className="animate-fade-up">
-                    <div className="flex justify-end">
-                      <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[14.5px] text-primary-foreground sm:max-w-[75%]">
-                        {m.content}
-                      </p>
-                    </div>
-                    {m.failed && (
-                      <p role="alert" className="mt-2 flex flex-wrap items-center justify-end gap-2 text-[13px] text-destructive">
-                        {m.failed}
-                        <Button size="xs" variant="outline" onClick={() => send(m.content)} disabled={loading}>
-                          <RotateCcw />
-                          Try again
-                        </Button>
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div key={i} className="group flex animate-fade-up items-start gap-3">
-                    <AssistantMark />
-                    <div className="min-w-0 flex-1 pt-1">
-                      <FormattedAnswer text={m.content} />
-                      {m.sources && m.sources.length > 0 && <Sources sources={m.sources} />}
-                      <div className="mt-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-                        <CopyIconButton value={m.content} label="Copy answer" />
-                      </div>
-                    </div>
-                  </div>
-                ),
-              )}
-              {loading && (
-                <div className="flex items-center gap-3" role="status">
-                  <AssistantMark />
-                  <span className="flex items-center gap-1" aria-hidden>
-                    {[0, 1, 2].map((n) => (
-                      <span key={n} className="size-1.5 animate-rack-blink rounded-[1px] bg-primary-bright" style={{ animationDelay: `${n * 0.2}s` }} />
-                    ))}
-                  </span>
-                  <span className="text-[13.5px] text-muted-foreground">Searching your incidents…</span>
-                </div>
-              )}
+          ))}
+          {loading && (
+            <div className="flex gap-3">
+              <Avatar role="assistant" />
+              <div className="flex items-center gap-1 rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3" aria-label="Thinking">
+                <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
+                <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
+                <span className="size-1.5 animate-bounce rounded-full bg-slate-400" />
+              </div>
             </div>
           )}
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(input);
-          }}
-          className="border-t border-border pt-3 md:p-4"
-        >
-          <div className="mx-auto flex max-w-[760px] items-end gap-2">
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  send(input);
-                }
-              }}
-              rows={1}
-              placeholder="Ask about your incidents"
-              aria-label="Your question"
-              className="max-h-36 min-h-11 flex-1 resize-none rounded-lg border border-input bg-surface-2 px-3.5 py-2.5 text-[14.5px] leading-snug text-foreground outline-none transition-[border-color,box-shadow] duration-[120ms] [field-sizing:content] placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-primary/20"
-            />
-            <Button type="submit" size="icon" disabled={loading || !input.trim()} aria-label="Send" className="size-11">
-              <Send />
-            </Button>
-          </div>
-          <p className="mx-auto mt-1.5 hidden max-w-[760px] text-[12px] text-muted-foreground md:block">Enter sends, Shift+Enter adds a line.</p>
+        {error && <p className="mt-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {EXAMPLE_QUESTIONS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => ask(q)}
+              disabled={loading}
+              className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ask about your incidents..."
+            className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <SendHorizontal className="size-4" aria-hidden />
+            Send
+          </button>
         </form>
-      </section>
-    </AppShell>
+      </div>
+    </div>
   );
 }
 
 export default function AssistantPage() {
   return (
     <ProtectedRoute>
-      {/* useSearchParams (?q= from an incident) needs a Suspense boundary */}
-      <Suspense fallback={null}>
-        <AssistantContent />
-      </Suspense>
+      <AssistantContent />
     </ProtectedRoute>
   );
 }

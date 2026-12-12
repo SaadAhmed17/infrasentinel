@@ -1,14 +1,16 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Rule, RuleType } from '@prisma/client';
 
-// Event types the platform actually records (auth-service and the SSH agent).
+// Event types the platform actually records (auth-service, the SSH agent and
+// the API request log).
 // A rule on any other type could never fire, so it is rejected. Add new types
 // here when a new event source is added.
 export const KNOWN_EVENT_TYPES = [
   'AUTH_LOGIN_FAILURE',
   'AUTH_LOGIN_SUCCESS',
-  'AUTH_PASSWORD_RESET_REQUESTED',
-  'AUTH_PASSWORD_RESET_COMPLETED',
+  'AUTH_EMAIL_VERIFIED',
+  'PASSWORD_RESET_REQUESTED',
+  'PASSWORD_RESET_COMPLETED',
   'SSH_LOGIN_FAILURE',
   'SSH_LOGIN_SUCCESS',
   'SUDO_COMMAND',

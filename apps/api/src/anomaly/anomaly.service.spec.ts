@@ -1,5 +1,4 @@
-import { Logger, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Logger } from '@nestjs/common';
 import { AnomalyService } from './anomaly.service';
 import { knownDefect } from '../../test/helpers/known-defect';
 
@@ -8,15 +7,12 @@ import { knownDefect } from '../../test/helpers/known-defect';
 describe('AnomalyService (AI service client)', () => {
   let service: AnomalyService;
   let fetchSpy: jest.SpyInstance;
-  const findServer = jest.fn();
   const savedSecret = process.env.AI_SERVICE_SHARED_SECRET;
 
   beforeEach(() => {
-    findServer.mockReset();
     process.env.AI_SERVICE_SHARED_SECRET = 'test-shared-secret';
-    service = new AnomalyService({
-      server: { findFirst: findServer },
-    } as unknown as PrismaService);
+    // Server ownership is checked by AnomalyController through the tenant connection.
+    service = new AnomalyService();
     fetchSpy = jest.spyOn(global, 'fetch');
     for (const level of ['error', 'warn', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
@@ -120,18 +116,4 @@ describe('AnomalyService (AI service client)', () => {
     },
     10_000,
   );
-
-  it('refuses to score a server outside the caller’s organization (404)', async () => {
-    findServer.mockResolvedValue(null);
-
-    await expect(
-      service.getAnomalyScoreForOrganization('org-A', 'server-of-B'),
-    ).rejects.toThrow(NotFoundException);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(findServer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'server-of-B', organizationId: 'org-A' },
-      }),
-    );
-  });
 });

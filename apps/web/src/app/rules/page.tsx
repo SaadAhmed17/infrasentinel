@@ -1,343 +1,540 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertCircle, Ellipsis, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useAuth } from '@/contexts/auth-context';
+import {
+  Activity,
+  BrainCircuit,
+  Gauge,
+  HeartPulse,
+  Pencil,
+  Plus,
+  Repeat,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { ProtectedRoute } from '@/components/protected-route';
-import { AppShell } from '@/components/app-shell';
-import { RuleForm, TemplateCard } from '@/components/rules/rule-form';
-import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { EmptyState } from '@/components/ui/empty-state';
-import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/menu';
-import { Panel } from '@/components/ui/panel';
-import { SkeletonRows } from '@/components/ui/skeleton';
-import { SeverityBadge } from '@/components/ui/status';
-import { Switch } from '@/components/ui/switch';
-import { useToast } from '@/components/ui/toast';
 import { apiClient } from '@/lib/api-client';
-import { friendlyError } from '@/lib/errors';
-import { canManageSecurity } from '@/lib/permissions';
-import { RULE_TYPES, byRuleOrder, describeCondition, labelOf, type Rule } from '@/lib/rule-format';
-import { RULE_TEMPLATES, templatePayload } from '@/lib/rule-templates';
-import { cn } from '@/lib/utils';
+import { SeverityBadge } from '@/components/ui/badges';
+import { Card, EmptyState, PageHeader, SkeletonRows } from '@/components/ui/states';
 
-function RuleMenu({ rule, onEdit, onDelete }: { rule: Rule; onEdit: () => void; onDelete: () => void }) {
-  return (
-    <DropdownMenu
-      trigger={
-        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${rule.name}`}>
-          <Ellipsis />
-        </Button>
-      }
-    >
-      <MenuItem icon={Pencil} onClick={onEdit}>
-        Edit
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem icon={Trash2} onClick={onDelete} destructive>
-        Delete rule
-      </MenuItem>
-    </DropdownMenu>
-  );
+interface Rule {
+  id: string;
+  name: string;
+  ruleType: string;
+  metricField: string | null;
+  operator: string | null;
+  threshold: number | null;
+  durationSeconds: number;
+  eventType: string | null;
+  groupByField: string | null;
+  maxCount: number | null;
+  windowSeconds: number | null;
+  severity: string;
+  isActive: boolean;
+  approvedUsernames: string | null;
+  businessHourStartUTC: number | null;
+  businessHourEndUTC: number | null;
 }
 
-/** On/off: a switch for managers, plain text for everyone else. */
-function RuleState({ rule, canEdit, onToggle }: { rule: Rule; canEdit: boolean; onToggle: () => void }) {
-  if (!canEdit) {
-    return <span className={cn('text-[13px] font-medium', rule.isActive ? 'text-foreground' : 'text-muted-foreground')}>{rule.isActive ? 'On' : 'Off'}</span>;
-  }
-  return <Switch checked={rule.isActive} onChange={onToggle} label={`${rule.name} on`} />;
-}
+const RULE_TYPES = [
+  { value: 'METRIC_THRESHOLD', label: 'Metric Threshold (e.g. high CPU)' },
+  { value: 'EVENT_FREQUENCY', label: 'Event Frequency (e.g. brute-force login)' },
+  { value: 'HEARTBEAT_MISSING', label: 'Heartbeat Missing (e.g. service crash)' },
+  { value: 'CREDENTIAL_STUFFING', label: 'Credential Stuffing (multi-IP failures then success)' },
+  { value: 'ANOMALY_DETECTION', label: 'AI Anomaly Detection (LSTM-Autoencoder)' },
+  { value: 'UNUSUAL_ACCESS', label: 'Unauthorized Root Access (sudo, unknown user or off-hours)' },
+];
 
-// First run: the six templates, each addable on its own or all at once.
-function TemplatesEmptyState({
-  canEdit,
-  onAdded,
-  onNew,
-}: {
-  canEdit: boolean;
-  onAdded: (rules: Rule[]) => void;
-  onNew: () => void;
-}) {
-  const toast = useToast();
-  const [busy, setBusy] = useState<string | null>(null);
+// One icon per rule type, shown next to the rule name.
+const RULE_ICONS: Record<string, LucideIcon> = {
+  METRIC_THRESHOLD: Gauge,
+  EVENT_FREQUENCY: Repeat,
+  HEARTBEAT_MISSING: HeartPulse,
+  CREDENTIAL_STUFFING: Users,
+  ANOMALY_DETECTION: BrainCircuit,
+  UNUSUAL_ACCESS: ShieldAlert,
+};
 
-  async function add(names: string[]) {
-    setBusy(names.length > 1 ? 'all' : names[0]);
-    const results = await Promise.allSettled(
-      RULE_TEMPLATES.filter((t) => names.includes(t.name)).map((t) => apiClient.post<Rule>('/rules', templatePayload(t))),
-    );
-    const added = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
-    const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failure) toast.error(added.length ? `Added ${added.length} of ${names.length} rules` : "Couldn't add the rule", friendlyError(failure.reason));
-    else toast.success(added.length === 1 ? `${added[0].name} added` : `Added ${added.length} rules`, 'They are checked every 30 seconds.');
-    onAdded(added);
-    setBusy(null);
-  }
+const METRIC_FIELDS = [
+  { value: 'CPU_USAGE', label: 'CPU Usage (%)' },
+  { value: 'MEM_USAGE', label: 'Memory Usage (%)' },
+  { value: 'DISK_USAGE', label: 'Disk Usage (%)' },
+  { value: 'NETWORK_IN', label: 'Network In (bytes/sec)' },
+  { value: 'NETWORK_OUT', label: 'Network Out (bytes/sec)' },
+  { value: 'DISK_READ_RATE', label: 'Disk Read Rate (bytes/sec)' },
+  { value: 'DISK_WRITE_RATE', label: 'Disk Write Rate (bytes/sec)' },
+  { value: 'PROCESS_COUNT', label: 'Process Count' },
+  { value: 'LOAD_AVERAGE', label: 'Load Average' },
+];
 
-  if (!canEdit) {
-    return <EmptyState art="rules" title="No rules yet" description="Rules your team creates appear here." />;
+const FIELD =
+  'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
+const LABEL = 'block text-sm font-medium text-slate-700';
+const NOTE = 'rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800';
+const ROW_BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors';
+
+function describeCondition(r: Rule) {
+  switch (r.ruleType) {
+    case 'METRIC_THRESHOLD':
+      return `${r.metricField} ${r.operator === 'GREATER_THAN' ? '>' : '<'} ${r.threshold}, sustained ${r.durationSeconds}s`;
+    case 'EVENT_FREQUENCY':
+      return `${r.maxCount}+ ${r.eventType} per ${r.groupByField} in ${r.windowSeconds}s`;
+    case 'HEARTBEAT_MISSING':
+      return `No heartbeat for ${r.durationSeconds}s`;
+    case 'CREDENTIAL_STUFFING':
+      return `${r.maxCount}+ distinct IPs failing then succeeding, within ${r.windowSeconds}s`;
+    case 'ANOMALY_DETECTION':
+      return 'LSTM reconstruction error exceeds per-server threshold';
+    case 'UNUSUAL_ACCESS':
+      return `sudo by unapproved user, or outside business hours`;
+    default:
+      return '—';
   }
-  return (
-    <div className="p-4 sm:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-[15px] font-semibold text-foreground">No rules yet</p>
-          <p className="mt-1 max-w-xl text-[14px] leading-relaxed text-muted-foreground">
-            Start with the recommended rules. You can change or turn off each one later.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" onClick={onNew} disabled={!!busy}>
-            Write your own
-          </Button>
-          <Button onClick={() => add(RULE_TEMPLATES.map((t) => t.name))} disabled={!!busy}>
-            {busy === 'all' ? 'Adding…' : 'Add all six'}
-          </Button>
-        </div>
-      </div>
-      <div className="mt-5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-        {RULE_TEMPLATES.map((t) => (
-          <TemplateCard
-            key={t.name}
-            template={t}
-            action={
-              <Button size="xs" variant="outline" onClick={() => add([t.name])} disabled={!!busy}>
-                <Plus />
-                {busy === t.name ? 'Adding…' : 'Add'}
-              </Button>
-            }
-          />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function RulesContent() {
-  const { user } = useAuth();
-  const toast = useToast();
-  const canEdit = canManageSecurity(user?.role);
-  const [rules, setRules] = useState<Rule[] | null>(null);
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const [form, setForm] = useState<{ rule: Rule | null } | null>(null);
-  const [deleting, setDeleting] = useState<Rule | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [ruleType, setRuleType] = useState('METRIC_THRESHOLD');
+  const [name, setName] = useState('');
+  const [metricField, setMetricField] = useState('CPU_USAGE');
+  const [operator, setOperator] = useState('GREATER_THAN');
+  const [threshold, setThreshold] = useState('80');
+  const [durationSeconds, setDurationSeconds] = useState('60');
+  const [eventType, setEventType] = useState('AUTH_LOGIN_FAILURE');
+  const [groupByField, setGroupByField] = useState('ipAddress');
+  const [maxCount, setMaxCount] = useState('5');
+  const [windowSeconds, setWindowSeconds] = useState('600');
+  const [severity, setSeverity] = useState('MEDIUM');
+  const [saving, setSaving] = useState(false);
+  const [approvedUsernames, setApprovedUsernames] = useState('saad');
+  const [businessHourStartUTC, setBusinessHourStartUTC] = useState('9');
+  const [businessHourEndUTC, setBusinessHourEndUTC] = useState('18');
 
-  useEffect(() => {
-    let cancelled = false;
+  function loadRules() {
     apiClient
       .get<Rule[]>('/rules')
-      .then((list) => {
-        if (cancelled) return;
-        setRules(list);
-        setError('');
-      })
-      .catch((err) => !cancelled && setError(friendlyError(err)));
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
-  function openForm(rule: Rule | null) {
-    setForm({ rule });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+      .then(setRules)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoaded(true));
   }
+  const PRESETS = [
+    { label: 'SSH Brute-Force', ruleType: 'EVENT_FREQUENCY', eventType: 'SSH_LOGIN_FAILURE', groupByField: 'ipAddress', maxCount: '5', windowSeconds: '60', severity: 'CRITICAL' },
+    { label: 'Web Login Brute-Force', ruleType: 'EVENT_FREQUENCY', eventType: 'AUTH_LOGIN_FAILURE', groupByField: 'ipAddress', maxCount: '10', windowSeconds: '300', severity: 'HIGH' },
+    { label: 'High CPU', ruleType: 'METRIC_THRESHOLD', metricField: 'CPU_USAGE', operator: 'GREATER_THAN', threshold: '85', durationSeconds: '60', severity: 'HIGH' },
+    { label: 'Service Crash', ruleType: 'HEARTBEAT_MISSING', durationSeconds: '30', severity: 'CRITICAL' },
+    { label: 'Unauthorized Root Access', ruleType: 'UNUSUAL_ACCESS', severity: 'HIGH' },
+  ];
 
-  function saved(rule: Rule) {
-    const editing = !!form?.rule;
-    setRules((list) => (editing ? (list ?? []).map((r) => (r.id === rule.id ? rule : r)) : [...(list ?? []), rule]));
-    setForm(null);
-    toast.success(editing ? 'Rule saved' : `${rule.name} created`, editing ? undefined : 'It is checked every 30 seconds.');
-  }
+  useEffect(() => {
+    loadRules();
+  }, []);
 
-  async function toggle(rule: Rule) {
-    const isActive = !rule.isActive;
-    setTogglingId(rule.id);
-    setRules((list) => list?.map((r) => (r.id === rule.id ? { ...r, isActive } : r)) ?? null);
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
     try {
-      await apiClient.patch(`/rules/${rule.id}/toggle`, { isActive });
-      toast.success(`${rule.name} turned ${isActive ? 'on' : 'off'}`);
+      let payload: Record<string, unknown> = { name, ruleType, severity };
+
+      if (ruleType === 'METRIC_THRESHOLD') {
+        payload = { ...payload, metricField, operator, threshold: Number(threshold), durationSeconds: Number(durationSeconds) };
+      } else if (ruleType === 'EVENT_FREQUENCY') {
+        payload = { ...payload, eventType, groupByField, maxCount: Number(maxCount), windowSeconds: Number(windowSeconds) };
+      } else if (ruleType === 'HEARTBEAT_MISSING') {
+        payload = { ...payload, durationSeconds: Number(durationSeconds) };
+      } else if (ruleType === 'CREDENTIAL_STUFFING') {
+        payload = { ...payload, windowSeconds: Number(windowSeconds), maxCount: Number(maxCount) };
+      } else if (ruleType === 'UNUSUAL_ACCESS') {
+        payload = {
+          ...payload,
+          approvedUsernames,
+          businessHourStartUTC: businessHourStartUTC ? Number(businessHourStartUTC) : null,
+          businessHourEndUTC: businessHourEndUTC ? Number(businessHourEndUTC) : null,
+        };
+      }
+
+      if (editingRuleId) {
+        await apiClient.patch(`/rules/${editingRuleId}`, payload);
+      } else {
+        await apiClient.post('/rules', payload);
+      }
+      resetForm();
+      loadRules();
     } catch (err) {
-      setRules((list) => list?.map((r) => (r.id === rule.id ? { ...r, isActive: !isActive } : r)) ?? null);
-      toast.error(`Couldn't turn ${rule.name} ${isActive ? 'on' : 'off'}`, friendlyError(err));
+      setError(err instanceof Error ? err.message : 'Failed to save rule');
     } finally {
-      setTogglingId(null);
+      setSaving(false);
     }
   }
 
-  async function confirmDelete() {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    setDeleteError('');
-    try {
-      await apiClient.delete(`/rules/${deleting.id}`);
-      setRules((list) => list?.filter((r) => r.id !== deleting.id) ?? null);
-      if (form?.rule?.id === deleting.id) setForm(null);
-      toast.success(`${deleting.name} deleted`);
-      setDeleteOpen(false);
-    } catch (err) {
-      setDeleteError(friendlyError(err));
-    } finally {
-      setDeleteBusy(false);
+  async function handleToggle(rule: Rule) {
+    await apiClient.patch(`/rules/${rule.id}/toggle`, { isActive: !rule.isActive });
+    loadRules();
+  }
+
+  async function handleDelete(rule: Rule) {
+    if (confirm(`Delete rule "${rule.name}"? This also removes its alert history.`)) {
+      await apiClient.delete(`/rules/${rule.id}`);
+      loadRules();
     }
   }
 
-  const sorted = [...(rules ?? [])].sort(byRuleOrder);
-  const activeCount = sorted.filter((r) => r.isActive).length;
-  const menuFor = (rule: Rule) =>
-    canEdit && (
-      <RuleMenu
-        rule={rule}
-        onEdit={() => openForm(rule)}
-        onDelete={() => {
-          setDeleting(rule);
-          setDeleteError('');
-          setDeleteOpen(true);
-        }}
-      />
-    );
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+
+  function startEdit(r: Rule) {
+    setEditingRuleId(r.id);
+    setName(r.name);
+    setRuleType(r.ruleType);
+    setMetricField(r.metricField ?? 'CPU_USAGE');
+    setOperator(r.operator ?? 'GREATER_THAN');
+    setThreshold(String(r.threshold ?? '80'));
+    setDurationSeconds(String(r.durationSeconds ?? '60'));
+    setEventType(r.eventType ?? 'AUTH_LOGIN_FAILURE');
+    setGroupByField(r.groupByField ?? 'ipAddress');
+    setMaxCount(String(r.maxCount ?? '5'));
+    setWindowSeconds(String(r.windowSeconds ?? '600'));
+    setSeverity(r.severity);
+    setShowForm(true);
+    setApprovedUsernames(r.approvedUsernames ?? 'saad');
+    setBusinessHourStartUTC(String(r.businessHourStartUTC ?? '9'));
+    setBusinessHourEndUTC(String(r.businessHourEndUTC ?? '18'));
+  }
+
+  function resetForm() {
+    setEditingRuleId(null);
+    setName('');
+    setShowForm(false);
+  }
+
+  function applyPreset(p: (typeof PRESETS)[number]) {
+    setName(p.label);
+    setRuleType(p.ruleType);
+    if (p.metricField) setMetricField(p.metricField);
+    if (p.operator) setOperator(p.operator);
+    if (p.threshold) setThreshold(p.threshold);
+    if (p.durationSeconds) setDurationSeconds(p.durationSeconds);
+    if (p.eventType) setEventType(p.eventType);
+    if (p.groupByField) setGroupByField(p.groupByField);
+    if (p.maxCount) setMaxCount(p.maxCount);
+    if (p.windowSeconds) setWindowSeconds(p.windowSeconds);
+    setSeverity(p.severity);
+  }
+
+  const activeCount = rules.filter((r) => r.isActive).length;
 
   return (
-    <AppShell
-      title="Rules"
-      meta={rules && rules.length > 0 ? `${activeCount} of ${rules.length} on · checked every 30 s` : undefined}
-      actions={
-        canEdit &&
-        !form &&
-        rules &&
-        rules.length > 0 && (
-          <Button className="flex-1 sm:flex-none" onClick={() => openForm(null)}>
-            <Plus />
-            New rule
-          </Button>
-        )
-      }
-    >
-      <div className="space-y-5 sm:space-y-6">
-        {form && <RuleForm key={form.rule?.id ?? 'new'} rule={form.rule} onSaved={saved} onCancel={() => setForm(null)} />}
+    <div className="p-6 lg:p-8">
+      <div className="mx-auto max-w-6xl">
+        <PageHeader
+          title="Detection Rules"
+          description={
+            loaded
+              ? `${activeCount} of ${rules.length} rules active. SIEM-style rules and the LSTM model are checked every evaluation cycle.`
+              : 'SIEM-style rules and the LSTM model are checked every evaluation cycle.'
+          }
+          actions={
+            <button
+              onClick={() => { if (editingRuleId) resetForm(); else setShowForm(!showForm); }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+            >
+              <Plus className="size-4" aria-hidden />
+              New Rule
+            </button>
+          }
+        />
 
-        <Panel flush>
-          {!rules ? (
-            error ? (
-              <EmptyState
-                icon={AlertCircle}
-                tone="error"
-                title="Couldn't load the rules"
-                description={error}
-                action={
-                  <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-                    Try again
-                  </Button>
-                }
-              />
-            ) : (
-              <SkeletonRows rows={5} />
-            )
+        {error && !showForm && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+
+        {showForm && (
+          <Card className="mb-6 overflow-hidden">
+            <div className="border-b border-slate-100 px-5 py-4">
+              <h2 className="text-base font-semibold text-slate-900">{editingRuleId ? 'Edit rule' : 'New rule'}</h2>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                  <Sparkles className="size-3.5" aria-hidden />
+                  Quick presets:
+                </span>
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => applyPreset(p)}
+                    className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form onSubmit={handleCreate} className="space-y-4 p-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className={LABEL}>Rule name</label>
+                  <input value={name} onChange={(e) => setName(e.target.value)} required className={FIELD} />
+                </div>
+                <div>
+                  <label className={LABEL}>Rule type</label>
+                  <select value={ruleType} onChange={(e) => setRuleType(e.target.value)} className={FIELD}>
+                    {RULE_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {ruleType === 'METRIC_THRESHOLD' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className={LABEL}>Metric</label>
+                    <select value={metricField} onChange={(e) => setMetricField(e.target.value)} className={FIELD}>
+                      {METRIC_FIELDS.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={LABEL}>Operator</label>
+                    <select value={operator} onChange={(e) => setOperator(e.target.value)} className={FIELD}>
+                      <option value="GREATER_THAN">Greater than</option>
+                      <option value="LESS_THAN">Less than</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={LABEL}>Threshold</label>
+                    <input type="number" value={threshold} onChange={(e) => setThreshold(e.target.value)} className={FIELD} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Sustained for (seconds)</label>
+                    <input type="number" value={durationSeconds} onChange={(e) => setDurationSeconds(e.target.value)} className={FIELD} />
+                  </div>
+                </div>
+              )}
+
+              {ruleType === 'EVENT_FREQUENCY' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className={LABEL}>Event type</label>
+                    <input value={eventType} onChange={(e) => setEventType(e.target.value)} className={FIELD} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Group by field</label>
+                    <input value={groupByField} onChange={(e) => setGroupByField(e.target.value)} className={FIELD} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Max count</label>
+                    <input type="number" value={maxCount} onChange={(e) => setMaxCount(e.target.value)} className={FIELD} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Window (seconds)</label>
+                    <input type="number" value={windowSeconds} onChange={(e) => setWindowSeconds(e.target.value)} className={FIELD} />
+                  </div>
+                </div>
+              )}
+
+              {ruleType === 'HEARTBEAT_MISSING' && (
+                <div className="max-w-xs">
+                  <label className={LABEL}>Missing for at least (seconds)</label>
+                  <input type="number" value={durationSeconds} onChange={(e) => setDurationSeconds(e.target.value)} className={FIELD} />
+                </div>
+              )}
+
+              {ruleType === 'CREDENTIAL_STUFFING' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className={LABEL}>Min distinct IPs</label>
+                    <input type="number" value={maxCount} onChange={(e) => setMaxCount(e.target.value)} className={FIELD} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Window (seconds)</label>
+                    <input type="number" value={windowSeconds} onChange={(e) => setWindowSeconds(e.target.value)} className={FIELD} />
+                  </div>
+                </div>
+              )}
+
+              {ruleType === 'ANOMALY_DETECTION' && (
+                <p className={NOTE}>
+                  No extra configuration needed — this rule checks every server against its own trained LSTM-Autoencoder model on each evaluation cycle.
+                </p>
+              )}
+
+              {ruleType === 'UNUSUAL_ACCESS' && (
+                <div className="space-y-4">
+                  <div>
+                    <label className={LABEL}>Approved usernames (comma-separated)</label>
+                    <input
+                      value={approvedUsernames}
+                      onChange={(e) => setApprovedUsernames(e.target.value)}
+                      placeholder="saad, hashim"
+                      className={FIELD}
+                    />
+                    <p className="mt-1 text-xs text-slate-500">
+                      Leave blank to skip the unapproved-user check and only flag off-hours access.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className={LABEL}>Business hours start (UTC)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="23"
+                        value={businessHourStartUTC}
+                        onChange={(e) => setBusinessHourStartUTC(e.target.value)}
+                        className={FIELD}
+                      />
+                    </div>
+                    <div>
+                      <label className={LABEL}>Business hours end (UTC)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="23"
+                        value={businessHourEndUTC}
+                        onChange={(e) => setBusinessHourEndUTC(e.target.value)}
+                        className={FIELD}
+                      />
+                    </div>
+                  </div>
+                  <p className={NOTE}>
+                    Watches real <code>sudo</code> commands shipped from your VMs&apos; auth logs. Flags any command run by a user not on the approved list, or run outside the configured business-hour window (UTC).
+                  </p>
+                </div>
+              )}
+
+              <div className="max-w-xs">
+                <label className={LABEL}>Severity</label>
+                <select value={severity} onChange={(e) => setSeverity(e.target.value)} className={FIELD}>
+                  <option value="LOW">Low</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="HIGH">High</option>
+                  <option value="CRITICAL">Critical</option>
+                </select>
+              </div>
+
+              {error && <p className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+              <div className="flex gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {saving ? 'Saving...' : editingRuleId ? 'Update rule' : 'Create rule'}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </Card>
+        )}
+
+        <Card className="overflow-hidden">
+          {!loaded ? (
+            <SkeletonRows rows={5} />
           ) : rules.length === 0 ? (
-            <TemplatesEmptyState
-              canEdit={canEdit}
-              onAdded={(added) => setRules((list) => [...(list ?? []), ...added])}
-              onNew={() => openForm(null)}
-            />
+            <EmptyState icon={ShieldCheck} title="No rules yet" hint="Click New Rule and pick a quick preset to get started." />
           ) : (
-            <>
-              {/* desktop: a table */}
-              <table className="hidden w-full text-[14px] lg:table">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border text-left">
-                    <th scope="col" className="text-label w-[26%] px-5 py-3 font-medium">
-                      Rule
-                    </th>
-                    <th scope="col" className="text-label px-5 py-3 font-medium">
-                      Condition
-                    </th>
-                    <th scope="col" className="text-label w-36 px-5 py-3 font-medium">
-                      Severity
-                    </th>
-                    <th scope="col" className="text-label w-20 px-5 py-3 font-medium">
-                      On
-                    </th>
-                    {canEdit && (
-                      <th scope="col" className="w-14 px-3 py-3">
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    )}
+                  <tr className="border-b border-slate-100 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <th className="px-5 py-3">Rule</th>
+                    <th className="px-5 py-3">Condition</th>
+                    <th className="px-5 py-3">Severity</th>
+                    <th className="px-5 py-3">Active</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {sorted.map((rule) => (
-                    <tr key={rule.id} className="border-b border-border transition-colors duration-[120ms] last:border-0 hover:bg-accent/30">
-                      <td className="px-5 py-3.5 align-top">
-                        <p className={cn('font-semibold', rule.isActive ? 'text-foreground' : 'text-muted-foreground')}>{rule.name}</p>
-                        <p className="mt-0.5 text-[13px] text-muted-foreground">{labelOf(RULE_TYPES, rule.ruleType)}</p>
-                      </td>
-                      <td className={cn('px-5 py-3.5 align-top text-[13.5px] leading-relaxed', rule.isActive ? 'text-foreground/85' : 'text-muted-foreground')}>
-                        {describeCondition(rule)}
-                      </td>
-                      <td className="px-5 py-3.5 align-top">
-                        <SeverityBadge severity={rule.severity} className={cn(!rule.isActive && 'opacity-60')} />
-                      </td>
-                      <td className="px-5 py-3.5 align-top">
-                        <span className={cn('inline-flex h-6 items-center', togglingId === rule.id && 'opacity-70')}>
-                          <RuleState rule={rule} canEdit={canEdit} onToggle={() => toggle(rule)} />
-                        </span>
-                      </td>
-                      {canEdit && <td className="px-3 py-2.5 text-right align-top">{menuFor(rule)}</td>}
-                    </tr>
-                  ))}
+                <tbody className="divide-y divide-slate-100">
+                  {rules.map((r) => {
+                    const Icon = RULE_ICONS[r.ruleType] ?? Activity;
+                    return (
+                      <tr key={r.id} className={`hover:bg-slate-50 ${r.isActive ? '' : 'text-slate-400'}`}>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
+                                r.isActive ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              <Icon className="size-4" aria-hidden />
+                            </span>
+                            <div>
+                              <p className={`font-medium ${r.isActive ? 'text-slate-900' : 'text-slate-500'}`}>{r.name}</p>
+                              <p className="text-xs text-slate-500">
+                                {RULE_TYPES.find((t) => t.value === r.ruleType)?.label.split(' (')[0] ?? r.ruleType}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3 text-slate-600">{describeCondition(r)}</td>
+                        <td className="px-5 py-3">
+                          <SeverityBadge severity={r.severity} />
+                        </td>
+                        <td className="px-5 py-3">
+                          <button
+                            onClick={() => handleToggle(r)}
+                            role="switch"
+                            aria-checked={r.isActive}
+                            title={r.isActive ? 'Active: click to turn off' : 'Inactive: click to turn on'}
+                            className="flex items-center gap-2"
+                          >
+                            <span
+                              className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
+                                r.isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                              }`}
+                            >
+                              <span
+                                className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform ${
+                                  r.isActive ? 'translate-x-4' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
+                            <span className={`text-xs font-medium ${r.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
+                              {r.isActive ? 'Active' : 'Inactive'}
+                            </span>
+                          </button>
+                        </td>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => startEdit(r)}
+                              className={`${ROW_BUTTON} border-slate-200 text-slate-700 hover:bg-slate-100`}
+                            >
+                              <Pencil className="size-3" aria-hidden />
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleDelete(r)}
+                              className={`${ROW_BUTTON} border-red-200 text-red-600 hover:bg-red-50`}
+                            >
+                              <Trash2 className="size-3" aria-hidden />
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
-
-              {/* phones and tablets: a list */}
-              <ul className="divide-y divide-border lg:hidden">
-                {sorted.map((rule) => (
-                  <li key={rule.id} className="flex items-start gap-2 py-3.5 pl-4 pr-2 sm:pl-5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className={cn('truncate text-[14.5px] font-semibold', rule.isActive ? 'text-foreground' : 'text-muted-foreground')}>
-                          {rule.name}
-                        </p>
-                        <RuleState rule={rule} canEdit={canEdit} onToggle={() => toggle(rule)} />
-                      </div>
-                      <p className={cn('mt-1 text-[13.5px] leading-relaxed', rule.isActive ? 'text-foreground/85' : 'text-muted-foreground')}>
-                        {describeCondition(rule)}
-                      </p>
-                      <p className="mt-2 flex items-center gap-2.5 text-[12.5px] text-muted-foreground">
-                        <SeverityBadge severity={rule.severity} compact />
-                        {labelOf(RULE_TYPES, rule.ruleType)}
-                      </p>
-                    </div>
-                    {canEdit && <div className="-my-1">{menuFor(rule)}</div>}
-                  </li>
-                ))}
-              </ul>
-            </>
+            </div>
           )}
-          {rules && rules.length > 0 && !canEdit && (
-            <p className="border-t border-border px-4 py-3.5 text-[13.5px] text-muted-foreground sm:px-5">
-              View only. Owners, admins and security analysts can change rules.
-            </p>
-          )}
-        </Panel>
+        </Card>
       </div>
-
-      <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        busy={deleteBusy}
-        error={deleteError}
-        title={`Delete ${deleting?.name ?? 'rule'}?`}
-        description="Its past alerts and incidents stay."
-        confirmLabel="Delete rule"
-        onConfirm={confirmDelete}
-      />
-    </AppShell>
+    </div>
   );
 }
 

@@ -1,34 +1,43 @@
-import { Logger } from '@nestjs/common';
-import { RagService } from './rag.service';
-import { knownDefect } from '../../test/helpers/known-defect';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ASSISTANT_UNAVAILABLE,
+  RagService,
+  REINDEX_UNAVAILABLE,
+} from './rag.service';
 
-describe('RagService (AI service client)', () => {
+describe('RagService', () => {
+  const realFetch = global.fetch;
+  let fetchMock: jest.Mock;
   let service: RagService;
-  let fetchSpy: jest.SpiedFunction<typeof fetch>;
-  const savedSecret = process.env.AI_SERVICE_SHARED_SECRET;
 
   beforeEach(() => {
-    process.env.AI_SERVICE_SHARED_SECRET = 'test-shared-secret';
+    process.env.AI_SERVICE_SHARED_SECRET = 'test-secret';
+    fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ answer: 'a', sources: [], indexed: 1 }),
+    });
+    global.fetch = fetchMock;
     service = new RagService();
-    fetchSpy = jest.spyOn(global, 'fetch');
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
+    global.fetch = realFetch;
+    delete process.env.AI_SERVICE_SHARED_SECRET;
     jest.restoreAllMocks();
-    process.env.AI_SERVICE_SHARED_SECRET = savedSecret;
   });
 
-  const sentBody = () =>
-    JSON.parse(fetchSpy.mock.calls[0][1]?.body as string) as Record<
-      string,
-      unknown
-    >;
-  const sentHeaders = () => new Headers(fetchSpy.mock.calls[0][1]?.headers);
+  function sentHeaders(): Record<string, string> {
+    const init = (fetchMock.mock.calls[0] as [string, RequestInit])[1];
+    return init.headers as Record<string, string>;
+  }
+
+  function sentBody(): Record<string, unknown> {
+    const init = (fetchMock.mock.calls[0] as [string, RequestInit])[1];
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
 
   it('forwards exactly the organization it was given with the question', async () => {
-    fetchSpy.mockResolvedValue(Response.json({ answer: 'a', sources: [] }));
-
     await service.query('org-A', 'why is cpu high?');
 
     expect(sentBody()).toEqual({
@@ -37,48 +46,70 @@ describe('RagService (AI service client)', () => {
     });
   });
 
-  it.each([
-    ['query', (s: RagService) => s.query('org-A', 'q?')],
-    ['reindex', (s: RagService) => s.reindex('org-A')],
-  ])(
-    '%s sends JSON and the shared secret',
-    async (_, call: (s: RagService) => Promise<unknown>) => {
-      fetchSpy.mockResolvedValue(
-        Response.json({ answer: 'a', sources: [], indexed: 0 }),
-      );
+  it('reindex is scoped to the given organization', async () => {
+    await service.reindex('org-A');
 
-      await call(service);
-
-      expect(sentHeaders().get('x-internal-secret')).toBe('test-shared-secret');
-      expect(sentHeaders().get('content-type')).toBe('application/json');
-    },
-  );
-
-  it('surfaces an AI-service failure as an error instead of an empty answer', async () => {
-    fetchSpy.mockResolvedValue(new Response('down', { status: 503 }));
-
-    await expect(service.query('org-A', 'q?')).rejects.toThrow(
-      'Failed to process query',
-    );
+    expect(sentBody()).toEqual({ organizationId: 'org-A' });
   });
 
-  knownDefect(
-    'DEF-27',
-    'an unreachable AI service becomes a 503 with a clear message',
-    async () => {
-      fetchSpy.mockRejectedValue(new TypeError('fetch failed'));
+  // Regression: without Content-Type the AI service (FastAPI) answers 422,
+  // so the assistant, reindex and auto-indexing all failed.
+  it.each([
+    ['query', (s: RagService) => s.query('org-1', 'what happened?')],
+    ['reindex', (s: RagService) => s.reindex('org-1')],
+    ['indexIncident', (s: RagService) => s.indexIncident('inc-1', 'org-1')],
+  ])(
+    '%s sends a JSON content type and the shared secret',
+    async (_name, call) => {
+      await call(service);
 
-      await expect(service.query('org-A', 'q?')).rejects.toMatchObject({
-        status: 503,
-        message: expect.stringContaining('temporarily unavailable') as unknown,
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sentHeaders()).toEqual({
+        'Content-Type': 'application/json',
+        'x-internal-secret': 'test-secret',
       });
     },
   );
 
-  it('reindex is scoped to the given organization', async () => {
-    fetchSpy.mockResolvedValue(Response.json({ indexed: 3 }));
+  it('logs a failed auto-index response instead of ignoring it', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 422 });
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
 
-    await expect(service.reindex('org-A')).resolves.toEqual({ indexed: 3 });
-    expect(sentBody()).toEqual({ organizationId: 'org-A' });
+    await expect(
+      service.indexIncident('inc-1', 'org-1'),
+    ).resolves.toBeUndefined();
+
+    expect(logError).toHaveBeenCalledWith(
+      expect.stringContaining('inc-1: status 422'),
+    );
+  });
+
+  describe('when the AI service fails, the user gets one clear 503 message', () => {
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    it('query: the service answers with an error (e.g. the LLM is down)', async () => {
+      fetchMock.mockResolvedValue({ ok: false, status: 500 });
+      const call = service.query('org-1', 'what happened?');
+      await expect(call).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(call).rejects.toThrow(ASSISTANT_UNAVAILABLE);
+    });
+
+    it('query: the service cannot be reached at all', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
+        ASSISTANT_UNAVAILABLE,
+      );
+    });
+
+    it('reindex: the service answers with an error', async () => {
+      fetchMock.mockResolvedValue({ ok: false, status: 500 });
+      await expect(service.reindex('org-1')).rejects.toThrow(
+        REINDEX_UNAVAILABLE,
+      );
+    });
   });
 });

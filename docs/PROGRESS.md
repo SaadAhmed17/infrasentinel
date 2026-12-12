@@ -1,0 +1,452 @@
+# Progress
+
+Current status, verified results, known issues and next steps. Feature history lives in [CHANGELOG.md](../CHANGELOG.md); planned work in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md); rationale in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
+
+**Last updated:** 2026-12-12 · **Branch:** `develop`
+
+## Legend
+
+- **Done**: implemented, and the code was read to confirm it.
+- **Partial**: exists but is incomplete or has known gaps.
+- **Claimed**: reported in README/CHANGELOG but not re-checked this session (needs live VMs/DB).
+
+## Feature status
+
+### Platform & security
+
+| Feature | Status | Where |
+|---|---|---|
+| Signup (creates org + OWNER), login, JWT access/refresh, silent refresh in web client | Done | `apps/api/src/auth/`, `apps/web/src/lib/api-client.ts` |
+| Change password | Done | `POST /auth/change-password`, `settings/page.tsx` |
+| Email verification at signup (switch `EMAIL_VERIFICATION_REQUIRED`, off by default) | Done 2026-12-12 (see below) | `auth.service.ts`, `mail/`, `check-email/`, `verify-email/` |
+| Forgot / reset password by email (sign-in page and Settings) | Done 2026-12-12 (see below) | `auth.service.ts`, `forgot-password/`, `reset-password/` |
+| 6-role RBAC via `@Roles` + `RolesGuard` | Done | all controllers |
+| OWNER escalation guard + "last owner" protection | Done | `organizations.service.ts` |
+| Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually; its address comes from `WEB_URL`); accepting signs the new member in (K16) and counts the email as verified | `organizations/`, `accept-invite/page.tsx` |
+| Tenant scoping by JWT `organizationId` | Done, see known issues K1 and K2 | services |
+| PostgreSQL row-level security (second isolation layer, restricted role `infrasentinel_app`) | Done 2026-12-12, live on main (see below; D33; rollback card [RLS_ROLLBACK.md](RLS_ROLLBACK.md)) | `prisma/migrations/20261212200100_*`, `src/prisma/tenant-prisma.service.ts`, `rag.py` |
+| Agent API keys: shown once, regenerable | Partial: still returned by the metrics endpoint (K1) | `servers/` |
+| api ↔ ai-service shared secret | Done | `main.py` `verify_internal_secret` |
+
+### Monitoring & SIEM
+
+| Feature | Status | Notes |
+|---|---|---|
+| Metrics agent (9 features, psutil) | Done | `apps/agent/agent.py` |
+| SSH auth-log + sudo agent | Done | `ssh_log_agent.py` tails `/var/log/auth.log` → `SSH_LOGIN_FAILURE/SUCCESS`, `SUDO_COMMAND` |
+| Server CRUD, live dashboards, status | Done | offline after 120 s without a heartbeat (`markStaleServersOffline`) |
+| Rule types: `METRIC_THRESHOLD`, `EVENT_FREQUENCY`, `HEARTBEAT_MISSING`, `CREDENTIAL_STUFFING`, `ANOMALY_DETECTION`, `UNUSUAL_ACCESS` | Done | `rule-engine.service.ts`, evaluated every 30 s |
+| API-abuse detection (`API_REQUEST` events → `EVENT_FREQUENCY`) | Done | `api-usage.middleware.ts` |
+| Alert dedup (one OPEN alert per rule + server or group) | Done | |
+| Alert → incident correlation | Partial: groups all uncorrelated alerts per org + server each minute; the comment mentions a 5-minute window, but no window is applied | `correlateAlertsIntoIncidents` |
+| Incident status (Open/Investigating/Resolved) with alert cascade | Done | `incidents.service.ts` |
+| Rules UI (create/edit/delete/toggle/presets), Incidents UI, Dashboard | Done; restyled 2026-12-11/12 (see below) | `apps/web/src/app/*` |
+| Public home, About and Contact pages | Done 2026-12-12; home rebuilt the same day as a one-page product site (see below) | `app/page.tsx`, `app/about/`, `app/contact/`, `components/landing/` |
+| In-app alert bell (new open alerts, refreshed every 15 s) | Done 2026-12-12 | `components/notification-bell.tsx` |
+| Light and dark theme | Done 2026-12-12 | `app/globals.css`, `components/theme-toggle.tsx` |
+| Notifications (email) | Not started | |
+| Remaining attack categories (9 of 15) | Not started | see Development Plan, Stage 3 |
+
+### AI / ML
+
+| Feature | Status | Notes |
+|---|---|---|
+| Per-server LSTM-Autoencoder pipeline (`preprocess.py` → `train.py` → `inference.py`) | Done; Stage 1 reliability fixes applied (gap-aware windows, per-server features, K3, K7) | 24 tests in `apps/ai-service/tests/` |
+| Trained models | 3 servers, retrained 2026-12-05 with Stage 1 (P95 × 1.0); thresholds 0.0134 / 0.0120 / 0.0130 (InfraServer01/02/03) | not in git; see D20 |
+| Anomaly → Alert via `ANOMALY_DETECTION` rule; live badge on server page | Done | |
+| Quantitative model evaluation (precision/recall, labelled attacks, held-out test set) | In progress (Stage 2) | M1 done (see below); dev labels complete (51: 36 faults, 12 benign, 3 × 24 h normal); M2 implemented 2026-12-09; M3 done 2026-12-10 (not yet run on real data); M4–M9 pending |
+| Stage 2 M1: labelling tool `eval/inject_faults.py`, `eval/clock_check.py`, `eval/PROTOCOL.md` | Done 2026-12-05 | Dry runs on all 3 VMs passed; dev faults collected 2026-12-07/08 in 3 parts (below) |
+| RAG assistant: embeddings in pgvector, hybrid retrieval, org-filtered SQL, Groq answer with sources | Done; reworked 2026-12-11 (live status, retrieval of open and last-24-h incidents, plain-text answers; D15, D16) | `rag.py`, `assistant/page.tsx`; 9 tests in `tests/test_rag.py` |
+| Auto-index on incident creation | Done: indexed after its alerts are linked (K4 fixed); status read live at query time (K5 fixed) | |
+
+### Attack detections reported (Claimed)
+
+README/CHANGELOG report real-data detection of SSH brute-force, web-login brute-force, credential stuffing, service crash, unauthorized root access and API abuse. These were not re-run in this session. Capture evidence (screenshots/logs) before the defence.
+
+## Verification run this session (2026-12-05)
+
+| Check | Command | Result |
+|---|---|---|
+| API unit tests | `npx jest` in `apps/api` | **3 suites, 7 tests passed** |
+| API lint (no `--fix`) | `npx eslint "{src,apps,libs,test}/**/*.ts"` | no errors reported |
+| Web lint | `npx eslint` in `apps/web` | no errors reported |
+| AI-service lint | `ruff check .` (venv) | **All checks passed** |
+| Builds, e2e test, `python -c "import main"`, runtime/DB checks | — | **not run** |
+
+### Test coverage reality
+- `auth.service.spec.ts`: 4 tests (duplicate signup, unknown email, wrong password, success).
+- `rule-engine.service.spec.ts`: 2 tests (no rules; duplicate-alert suppression).
+- `app.controller.spec.ts` and `test/app.e2e-spec.ts` are the default Nest "Hello World" scaffolds.
+- No tests for ai-service, web, organizations, incidents or RAG isolation.
+- **CI does not run tests.** It only runs lint, build and the Python import check.
+
+## Known issues
+
+Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12. The rest are open.
+
+| ID | Severity | Issue | Location |
+|---|---|---|---|
+| K1 | High (security) | `GET /servers/:id/metrics` returns the full `server` row, **including `apiKey`**, to any org member (including VIEWER). The web UI does not display it, but the JSON response contains it. | `servers.service.ts` `getServerMetrics` |
+| K2 | Medium (tenancy) | Events with `organizationId = null` (login failures for unknown emails, unauthenticated API requests) are matched by **every** org's `EVENT_FREQUENCY` / `CREDENTIAL_STUFFING` / `UNUSUAL_ACCESS` rules (`OR: [{organizationId}, {organizationId: null}]`). One tenant's alerts can contain other tenants' attempted emails and IPs. | `rule-engine.service.ts` |
+| K3 | **Fixed (Stage 1)**: `train.py` now uses `copy.deepcopy(model.state_dict())`, with a test | Was: `best_model_state = model.state_dict()` stores references, not a copy, so later epochs overwrite it. The "restore best model" step therefore keeps the **last** epoch's weights. `best_val_loss` in `config.json` does not match the saved weights. | `train.py` |
+| K4 | **Fixed (2026-12-11)**: indexing now runs after `alert.updateMany`, with a test | Was: the incident was indexed for RAG (`void ragService.indexIncident`) **before** its alerts were linked, so the embedded summary could miss its alerts. On 2026-12-11, 6 of 95 stored summaries had no alert; after a Reindex all 98 match their linked alerts. | `correlateAlertsIntoIncidents` |
+| K5 | **Fixed (2026-12-11)**: at query time the summary's status line is replaced with the incident's current status, with tests | Was: incident status changes were not re-embedded, so the RAG reported stale status (for example OPEN for auto-resolved incidents) until a manual "Reindex". | `rag.py` `with_live_status` |
+| K6 | Low | The threshold (95th percentile) is calibrated on the same validation split used for early stopping. There is no independent test split. | `train.py` |
+| K7 | **Fixed (Stage 1)**: the inference cache reloads when `config.json` changes, and `ARTIFACTS_DIR` is absolute (`lstm_config.py`), with a test | Was: `inference.py` caches models in memory forever, so retrained models need an ai-service restart. `preprocess.py`/`train.py` use the relative path `artifacts/` and must run from `apps/ai-service`. | ai-service |
+| K8 | Low | `PATCH /incidents/:id/status` takes an unvalidated `status` string. An invalid value fails inside Prisma (500), not with a 400. | `incidents.controller.ts` |
+| K9 | Low | Refresh tokens are stateless: no revocation on logout or change password. Tokens live in `localStorage`. **Partly addressed (2026-12-12):** a password *reset* by email now makes every older refresh token invalid (`passwordChangedAt`, D32); access tokens still last up to 15 minutes. | `auth.service.ts`, web |
+| K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. README's "9 remaining" attack types lists only 8 names. **Secrets part fixed (2026-12-12):** the `.env.example` files now hold placeholders only. They had held the real JWT secrets (the same as the API's local `.env`), the Neon host and user, and an agent key that no server uses. The repository is public, so the owner rotates the JWT secrets in the local `.env`. A real Neon password is still in git history (commit `ead8090`, July); it differs from the current one. | docs, `.env.example` |
+| K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
+| K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
+| K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
+| K14 | **Fixed (2026-12-11)**, with tests | The AI assistant was down: commit `81c3a4b` replaced the API's request headers to the ai-service and dropped `Content-Type: application/json`, so FastAPI rejected every query and reindex with 422. Auto-indexing failed silently too. Now one helper sends both headers, and a failed auto-index is logged. | `rag.service.ts` |
+| K15 | **Fixed (2026-12-11)**, with tests | After the API had been stopped for more than 10 minutes, auto-resolve (D30) ran before any rule had refreshed `lastSeenAt` and closed alerts whose condition was still true. Seen at 06:40: the heartbeat alerts of the two offline servers were closed and opened again 11 s later as new incidents. Now auto-resolve does nothing in the first 10 minutes after the API starts. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
+| K16 | **Fixed (2026-12-12)** | Accepting an invitation saved the tokens but did not tell the web app's auth state, so the new member was sent to the sign-in page instead of the dashboard. Now accept-invite signs in through the same `startSession` step as login and signup. | `auth-context.tsx`, `accept-invite/page.tsx` |
+| K17 | **Fixed (2026-12-12)** | CI `Lint (ai-service)` failed with ruff EXE001: `eval/inject_faults.py` has a shebang but was stored in git as not executable. Fixed by marking it executable in git (mode 100755); the file content, and so its sha256 recorded by the evaluation reports, is unchanged. Ruff skips this check on Windows, which is why the local lint passed. | `apps/ai-service/eval/inject_faults.py` |
+| K18 | **Fixed (2026-12-12)**, with tests | Found by the row-level security audit: `PATCH /rules/:id` took `Partial<CreateRuleDto>`, which the validation pipe can't check (a generic type compiles to `Object`). So a body with `organizationId` could move a rule into another organization. Now `UpdateRuleDto` validates and strips unknown fields. RLS would also block it now (D33). | `rules.controller.ts`, `dto/update-rule.dto.ts` |
+
+## Stage 2 M1 dry run (2026-12-05, InfraServer01)
+
+| Check | Result |
+|---|---|
+| Script copied intact | sha256 `dcf94c22…` matches commit `d026832` |
+| VM | hostname `server1`, Python 3.12.3, stress-ng 0.17.06, 10.4 GiB free disk, loopback present |
+| Env guard | `--server InfraServer02` with `.env.server1` → `REFUSED`, exit 2 |
+| Clock (VM → API at the VMware host address, port 3001) | API − VM = −0.915 s ± 0.002 s over 3 measurements, RTT 2.5 ms |
+| Label | 1 dry-run row written; passes `inject_faults.py validate` |
+| `Metric.timestamp` − API time (`clock_check.py`) | +0.231 / +0.233 / +0.236 s on all 3 servers, about one DB round trip (224 ms). Verdict OK, no correction needed |
+| Memory on VM1 | 1,915 MiB total, 714 MiB available: memory and memory_ramp **high** (30 % = 575 MiB) would be refused by the 200 MiB floor. Resolved: memory sizes lowered (below) |
+
+### VM2 and VM3 dry runs (2026-12-05)
+| Check | VM2 (InfraServer02) | VM3 (InfraServer03) |
+|---|---|---|
+| Script | sha256 `dcf94c22…`, same as VM1 | same |
+| VM | `server2`, Python 3.12.3, stress-ng 0.17.06, 5.0 GiB free disk, loopback present | `server3`, same versions, 10.7 GiB free disk, loopback present |
+| Memory | 2,920 MiB total, 1,576 MiB available | 1,915 MiB total, 524 MiB available at first. 20 % (383 MiB) would still have been refused. After the owner freed memory, the owner reported 767 MiB available (184 MiB above the floor at 20 %) |
+| Clock API − VM | −0.689 s ± 0.002 s, RTT 2.0–2.3 ms | −1.049 s ± 0.002 s, RTT 2.1 ms |
+| Label | dry-run row, `status: completed`, `dry_run: true` | same |
+| `clock_check.py` (laptop) | Metric − API +0.23 to +0.27 s, verdict OK | +0.22 to +0.24 s, verdict OK |
+
+### Dev schedule ready (2026-12-06)
+- **Catalogue updated** (decisions a and b): memory and memory_ramp are now 10 % / 20 % of RAM. Combined high is now CPU 70 % + memory 15 % + network 10 MB/s (before, it was a copy of low). Commit `df6fdb4`.
+- **Fix:** `plan` now writes schedules with LF line endings. On Windows it wrote CRLF, so the `schedule_sha256` recorded on the VMs would not have matched the committed file. Commit `bbca87a`.
+- **Tests:** 61 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
+- **Schedule:** `eval/schedules/dev-s42-p1of2.json` and `dev-s42-p2of2.json` together hold 42 slots, 14 per VM, with no VM stressed twice in a row. First generated for 2026-12-06 (commit `55c69c8`).
+  - **2026-12-07: re-timed.** Session 1 wasn't started in time, so none of the 12-06 slots ran.
+  - **New times:** part 1 runs 2026-12-07 17:00–22:15 UTC (22:00–03:15 PKT), and part 2 runs 2026-12-08 05:00–10:15 UTC (10:00–15:15 PKT).
+  - **Same events:** seed 42, and the events and their order are identical. Only the slot times changed.
+  - **Hashes:** sha256 `39fb1c5f…` (part 1) and `7fe8ecd8…` (part 2). Script sha256 `5c5027e7…`.
+- **2026-12-07, session 1 running** (owner report).
+  - VM1 started late, so `dev-s42-001` (network high, 17:00 UTC) was skipped with no label.
+  - VM2 completed `dev-s42-002` (memory low, 255 s, label written). VM3 was waiting for its first slot.
+- **Part 2 moved to start right after part 1:** 2026-12-07 22:30 UTC → 2026-12-08 04:00 UTC, 22 slots.
+  - New `plan --extra` option, commit `41ff280`. It repeats `dev-s42-001` unchanged at the end (03:45 UTC, marked `"rescheduled": true`), so no VM is stressed twice in a row.
+  - The other 21 events are identical to the previous part 2. sha256 `e24d1860…`.
+- **Script on the VMs stays `5c5027e7…` for both parts.** `run` is unchanged since then; only `plan` changed (sha256 `e7c889cd…`).
+  - The script must not be replaced while `run` is active. It re-reads its own file for each label's `script_sha256`, and it starts its load workers from that file.
+- **Part 2 is started early in a second tmux session with its own `--workdir ~/infrasentinel-eval/dev2`**, so its logs, labels and temp files stay separate from part 1's.
+
+### Dev parts 1 and 2 results (2026-12-07/08)
+- **Labels:** `eval/labels/dev.jsonl` holds 24 rows, and `validate` reports 0 errors. The raw files and run logs from the VMs are in `eval/labels/raw-2026-12-07/`.
+- **Script and clock:** every row has script `5c5027e7…`, the right schedule hash, and clock bounds ≤ 4 ms.
+- **Coverage:** checked against the Metric table (read-only). All 24 events have complete metrics for the event plus 200 s (no gap over 30 s), and the load shows in the metrics for all 22 faults.
+- **API outages** (metric gaps on all 3 VMs at once):
+  - Dec 7 16:49–16:52, 17:29–17:47 and 22:15 (0.5 min);
+  - from about Dec 8 03:41 until it was restarted at 04:11.
+- **18 events have no label:**
+  - **001, 003, 004:** late start, and the API was down (the run refused).
+  - **VM1's whole part 2** (024, 026, 028, 031, 036, 039, 041) never ran. Its dev2 log stops after the first clock reading, with no START, SKIP or REFUSED line, because refusals and crashes were printed only to the terminal. The cause can't be recovered.
+  - **VM3's 025, 030, 033, 035, 037 and 040.** VM3 froze 2.5 min into `025` (disk high, 23:15 UTC).
+  - **VM2's 038 and 042.** VM2 froze 2 s into `038` (disk high, 02:30 UTC).
+- **Cause of the freezes (confirmed by the owner from VM3's `vmware.log`):** the host disk ran out of space.
+  - The log shows "not enough space on the disk … failed to grow disk", followed by an error message box (`Msg_Post`). VMware paused the VM.
+  - The disk worker emptied its file every 512 MB, so every disk-high event kept writing to fresh blocks, and the growable virtual disks kept growing.
+  - The guest journals show no OOM or I/O errors. Memory was flat at about 43 %, so the memory sizes stay as they are.
+  - The VMs live under OneDrive (`Documents\Virtual Machines`). Host free space afterwards: C: 21.5 GB, D: 10 GB.
+- **Load without a label:** VM3 23:15:00–23:17:35 (`025` ran, no label) and VM2 from 02:30:00 (`038`). M3 must not treat these periods as normal.
+- **Later decision:** the benign events last only 2–11 s.
+
+### Dev part 3 make-up (prepared 2026-12-08)
+- **Fixes, 70 tests passing and `ruff check .` clean:**
+  - refusals, crashes and SIGTERM/SIGHUP now go to the run log (`0eb1d4b`);
+  - the disk fault overwrites one 512 MB file in place (`bcbd801`);
+  - new `plan --only/--last/--name` option (`68fe9ca`);
+  - the M3 missing-data rules and `dev_unlabelled_load.json` (`dd2fafe`).
+- **Schedule:** `eval/schedules/dev-s42-p3.json` runs 2026-12-08 17:20–21:50 UTC (22:20–02:50 PKT).
+  - It holds the 18 unlabelled events with their original ids, marked `rescheduled`.
+  - No VM is stressed twice in a row, and the disk-high events (039, 025, 038) are last.
+  - sha256 `c1acd999…`. The script on the VMs must be `c71fcd8f…`.
+
+### Dev part 3 results (2026-12-08)
+- **All 18 events completed** (VM1 8, VM2 3, VM3 7). The run logs have no SKIP, REFUSED, CRASHED, failed, timeout or aborted lines.
+- **Labels:** added to `eval/labels/dev.jsonl` (`598e4da`). It now holds 42 rows, and `validate` reports 0 errors. The raw files and run logs are in `eval/labels/raw-2026-12-08-p3/`.
+  - Every part 3 row has script `c71fcd8f…` and schedule `c1acd999…`.
+  - Clock offsets API − VM were −1.45 s (VM1), −0.61 s (VM2) and −0.55 s (VM3). They moved by ≤ 15 ms from start to end. Before the restart they were +6.05 s; each label stores its own offset.
+- **Coverage (Metric table, read-only):** all 18 events have complete metrics for the event plus 200 s (largest gap 17 s), and the load shows for all 15 faults.
+- **The disk-high events no longer freeze the VMs.**
+  - 039 (VM1), 025 (VM3) and 038 (VM2) ran their full 198–287 s at about 40 MB/s, and each ended with `completed`.
+  - The largest metric gap during each event and the 200 s after it was 12–14 s, and all 3 VMs kept reporting afterwards.
+  - The owner reported 6 GB free on the laptop's C: drive during the disk-high slots, below the 15 GB guideline. The in-place file limits each disk event to about 512 MB of growth.
+- **Short gaps outside any event window:** VM1 18:09:59–18:10:29 (30 s), VM3 18:09:48–18:10:20 (32 s) and 20:30:03–20:30:46 (44 s). M3 treats them as no-data.
+- **End clock check:** VM2 showed "not paired", but its 21:47:11 metric row exists. The check read the heartbeat before that push's metric insert had committed, so it was a timing race, not lost data.
+
+### Dev fault set complete (2026-12-08)
+- **42 labelled events:** 36 faults and 6 benign-busy, 14 per VM. Every VM × fault type × intensity cell (3 × 6 × 2) appears exactly once, and every event is `completed` with complete coverage.
+  - Decision 1 says 30 faults (5 types). The catalogue has 6 types, including `memory_ramp`, so there are 36.
+- **No normal periods have been recorded yet.** There are 0 of the 24 h per VM, because `inject_faults.py normal` has not been run.
+- **Covered time after T0 outside fault windows (+10 min):** VM1 28.8 h, VM2 27.5 h, VM3 24.2 h, up to Dec 8 21:53 UTC.
+  - It isn't labelled `normal` and includes setup, dry runs and owner activity on the VMs. Under the protocol it doesn't count toward the target.
+
+### Normal run, M2 and the benign redo part (2026-12-09)
+- **Normal run (owner report).** One 24 h `normal` run started on all 3 VMs at about 2026-12-08 22:42 UTC. The API runs from the build, and the start clock check is recorded in `clock_checks.jsonl`.
+- **Owner decisions (2026-12-09):**
+  - M2 also leaves out benign and normal labels;
+  - D25 is approved;
+  - the benign copy stays unthrottled;
+  - Windows Update is paused for a week, so no automatic restart can interrupt a session.
+- **M2** (D24): `preprocess.py` now leaves out every label period and the unlabelled load, each with a 10-minute buffer, in addition to list A.
+  - 5 new tests in `TestLabelExclusions`, including that no training or validation window overlaps any label.
+  - Nothing was retrained or written to `artifacts/`.
+- **Benign redo** (D25):
+  - benign tasks repeat for their planned duration, overwriting their files in place;
+  - new `plan --redo-benign`;
+  - schedule `dev-s42-b1.json` covers 2026-12-10 05:00–06:30 UTC (10:00–11:30 PKT), sha256 `e8b591f3…`. It was first generated for 23:30 UTC Dec 9, then re-timed so the owner is present; the events are unchanged;
+  - script sha256 `8d4da11b…`.
+- **Tests:** 78 passed (`python -m unittest discover -s tests`), and `ruff check .` reports all checks passed.
+
+### Dev normal period and benign part b1 results (2026-12-10)
+- **Labels:** 3 normal rows (one 24.0 h period per VM, `completed`) and 6 benign rows (`dev-s42-b1-01`…`06`, all `completed`, exit 0, each with `supersedes`) were added to `dev.jsonl`, which now has 51 rows. `validate` reports 0 errors.
+  - The raw files are in `eval/labels/raw-2026-12-09-normal/` and `raw-2026-12-10-b1/`. Four clock checks were recorded: normal start and end, b1 start and end. All are "no correction needed".
+  - The normal rows carry script sha256 `c71fcd8f…`, which is the committed `68fe9ca` version (the part 3 script). Their `schedule_sha256` is empty by design: `normal` uses the schedule only for its overlap check.
+  - The b1 rows carry script `8d4da11b…` and schedule `e8b591f3…`, both matching the commits.
+- **Normal coverage** (gaps > 30 s don't count, M3 rule 5):
+
+  | VM | Normal period (UTC) | Covered | Gaps > 30 s |
+  |---|---|---|---|
+  | VM1 | 12-08 22:41:58 → 12-09 22:42:02 | 23.91 h | 6, max 94 s |
+  | VM2 | 12-08 22:42:43 → 12-09 22:42:47 | 23.91 h | 5, max 94 s |
+  | VM3 | 12-08 22:43:17 → 12-09 22:43:21 | 23.87 h | 9, max 92 s |
+
+  - The larger gaps happen on all 3 VMs at the same moments: 12-08 22:54–22:59, 12-09 15:31, 18:54 and 21:05. That points to the API, laptop or network side, not the agents. The cause was not found.
+  - The labelled normal time alone is 5–8 min short of 24 h. Benign-busy time also counts as normal (decision 1b). The 2 b1 events per VM add 0.13–0.14 h, which brings each VM to about 24.0 h.
+- **Background activity inside the normal period:** short CPU bursts (≤ about 80 s, up to 98 %) and disk writes appear on all VMs around 12-09 01:00 and 01:51–01:58 UTC, plus a few single readings later.
+  - **Likely cause: Ubuntu's daily automatic updates.** The VM1 journal (VM clocks are in PKT, UTC+5) shows `apt-daily-upgrade.service` (unattended-upgrades) finishing at 06:52:49 PKT, which is 01:52:49 UTC. It "consumed 1min 25.756s CPU time, 538.4M memory peak". That matches VM1's burst at 01:51:28–01:52:50 UTC.
+  - The same timer probably explains the bursts on VM2 and VM3 around 01:53–01:58 UTC, and `apt-daily.service` may explain the 01:00 UTC ones. Only VM1's 01:51 burst was checked against the journal.
+  - These readings stay labelled normal. They are real background activity on a production-like server and may show up as false alarms in M5.
+- **No NTP on the VMs:** the same journal shows `systemd-timesyncd` timing out on `ntp.ubuntu.com`. The VM clocks are therefore not synced, which likely explains the API − VM drift below. The labels are unaffected.
+- **Benign b1 coverage** ([start, end + 200 s]): all 6 windows are complete, with a max gap of 13–30 s. Each shows the expected load:
+  - compile and archive raise CPU from under 1 % to about 50 %;
+  - copy runs at about 18–20 % CPU, with disk read and write around 220–250 MB/s.
+- **Clock offsets:** API − VM moved from about −1.4 s at the normal start to about +2.9 s by its end (VM clocks drift). Each label measures the offset at both ends, so the labels stay in API time.
+- **Tests:** 78 passed. M2 label exclusions now cover 17 (VM1) and 18 (VM2, VM3) ranges, about 31 h per server.
+
+### M3 evaluation harness (2026-12-10)
+- **Built and tested on synthetic data only.** It has not been run on the real dev data; that is M5.
+- **M3a** (`f8fda66`): `inference.model_input` and `inference.window_error` were moved out of `score_server` unchanged.
+  - The golden test and all old tests pass.
+  - The 3 frozen models give bit-identical errors before and after (200/200 random windows each, read-only).
+  - `eval/evaluate.py` takes a hashed metric snapshot (local, git-ignored) and replays every reading exactly as live scoring would.
+- **M3b** (`c3def14`): `eval/scoring.py` applies M3 rules 1–8 and produces recall, delay and false alarms, with Wilson and exact Poisson 95 % intervals. It also runs the decision-2 grid and lock criteria.
+- **Live checks** (`ca0b82f`): the main result simulates the 30 s rule-engine checks, with k = consecutive checks and open-alert suppression. Covered time is scorable time only (D26). It matches `score_server` check by check.
+- **M3c:** the `snapshot` and `run` commands, and the report (`report.json` and `report.md`) with input, model and code hashes, assumptions and known limitations.
+  - Validation errors reproduce each frozen model's stored P95 exactly, from `prepared/val_sequences.npy` (602–744 windows per server). The top-level `val_sequences.npy` files are older and do not match.
+  - A rerun gives a byte-identical report, and a changed one is refused. The `--final` lock allows one test run.
+- **Tests:** 124 pass (`python -m unittest discover -s tests`), and `ruff check .` passes. Mutation checks confirmed the replay and live-check tests catch a wrong gap rule, stale limit, fetch limit and tick time.
+
+### M4 baselines (2026-12-10)
+- **Built and tested on synthetic data only.** Nothing has run on the real dev data; that is M5. See D27.
+- **Static rules approved.** A read-only query listed the organization's `METRIC_THRESHOLD` rules. The owner deleted "process count > 400" and raised load from > 1.0 to > 4.0 in the UI. A second read-only query confirmed the 5 approved rules, now in `eval/static_rules.json`. Load > 1.0 had been above its threshold in 29–47 % of normal training readings on these 2-vCPU VMs.
+- **z-score** (`7611437`): built from each frozen model's own training rows.
+  - On the three real models (read-only): 19263, 19787 and 18745 rows, matching `prepared/meta.json`; identical live and prepared scaler. The artifacts folder was unchanged afterwards (hash compared).
+  - Every training std is above the variant-(b) minimum, so the two variants agree on these models.
+- **Static rules** (`aa8cfaf`): a simulation of `evaluateMetricRule`, checked against a line-by-line copy of the live loop on random data with gaps and nulls.
+- **Harness integration:** the z-scores are computed in the same replay as the LSTM. The rules are scored on the LSTM's checks, and the report has a "Baselines" section: a comparison table, z-score grids per variant, the training std table, and the static rules with a per-rule breakdown.
+  - The snapshot step refuses unless the live rules equal the approved file, and the run refuses a snapshot with other rules.
+  - Known answers on synthetic data: an injected CPU fault is caught by the rule set 60 s after it starts (memory > 90 % for 60 s), and by the CPU rule alone after 120 s (100 s, then the next 30 s check). An event with no load is not caught.
+- **Tests:** 173 pass, and `ruff check .` passes.
+
+### Dev snapshot and real-alert cross-check (2026-12-10)
+- **Snapshot:** `eval/snapshots/dev-20261210T070000.csv`, 56312 rows, 2026-12-05 18:56 → 2026-12-10 07:00 UTC, sha256 `5e38c397…69e74fe`, taken with the 5 approved rules. The owner backed it up to `C:\InfraSentinel-backup` and Google Drive (hash verified), along with the alert file `dev-20261210T070000-alerts.json` (sha256 `4367ecbb…faab60d`).
+- **Cross-check verdict: match** (`eval/results/dev-20261210T070000-alert-check/`; CPU, memory, disk and process > 360 rules).
+  - Both real alerts of the period (VM2 CPU, VM3 process count) are explained by the simulation: same rule, server, threshold and check.
+  - The simulation started firing 8 times: 2 raised those alerts, and 6 were blocked by alerts still OPEN, as the live code does (K13). Memory and disk fired neither live nor in the simulation.
+  - The evidence is thin, because stale open alerts blocked most new ones.
+- **Check timing:** one alert was created 25 s after its check started, the other 3 s after. A live check runs its queries one after another and can read the data up to ~25 s late, so live and simulated alerts can differ by one check. This is now a known limitation in the report.
+- **Stale incidents resolved (done):** the owner resolved all open incidents and alerts in the UI on 2026-12-10 at about 17:15 UTC (22:15 PKT), including the 4 stale ones (`eb5fd9fa`, `e1e4b7c0`, `4a915d75`, `ca9869b7`). That was after the dev snapshot and the alert file were saved. The dev evaluation reads only the saved snapshot, and the cross-check reuses the saved alert file, so neither result changes. Old alerts can no longer block new ones during the test period.
+
+### Dev evaluation results and diagnosis (2026-12-10/11)
+- **First dev report** (`eval/results/dev-dev-20261210T070000/`, reproduced byte for byte on a clean tree): no detector meets all lock criteria.
+  - LSTM at the live setting P95 × 1, k = 1: recall 80.6 %, 7.04 false alarms per server-day.
+  - LSTM candidate P99 × 1.5, k = 1: recall 47.2 %, 0.34 per server-day, median delay 60 s.
+  - z-score candidate P95 × 1, k = 3: recall 72.2 %, 0.67 per server-day.
+  - Static rules: recall 8.3 %, 0 false alarms.
+- **Read-only diagnosis** (`eval/analysis/DEV_DIAGNOSIS.md`, scripts and output saved):
+  - The LSTM's false alarms are disk-I/O bursts on idle VMs and benign tasks, not drift.
+  - The VMs are much quieter than in training but stay inside its range.
+  - Memory faults lift memory into ordinary training levels, so the LSTM misses them.
+  - The 50-epoch cap stopped training while validation loss was still falling.
+  - The z-score was already alarming before 14 of its 26 "detections".
+- **Report revision r2** (`eval/results/dev-dev-20261210T070000-r2/`): adds "alert already open at the fault start" for every detector, and recall counted both ways. It was added after the first run, with the reason, and is not a lock criterion.
+  - LSTM live: 80.6 % → 77.8 % without such faults.
+  - LSTM candidate: 47.2 % → 47.2 %.
+  - z-score candidate: 72.2 % → 33.3 %.
+
+### Settings locked on dev (2026-12-11)
+- **Locked (D29, `eval/locked_settings.json`):** LSTM P99 × 1.5, k = 1; z-score (both variants) P95 × 1, k = 3; static rules as approved. These are the decision-2 candidates; nothing was re-tuned.
+- **On dev, no detector met all three lock criteria.**
+- **Enforced in code:** the final test run refuses any other setting.
+- **Evaluation status:** no test result yet. The sealed test (a new fault round on fresh data, the frozen models, these settings) is planned after the presentation on 2026-12-14.
+
+### Candidate live model checked, live model kept (2026-12-11)
+- **Decision (D31):** the live LSTM in `artifacts/` stays. The candidate retrained on recent quiet data raised more alerts on fresh data (6 vs 5 in the quiet night and admin session) and caught the same demo faults, so the rule fixed in advance says keep the live model.
+- **Live model on fresh data (P95 × 1, k = 1):**
+  - Quiet night (three VMs, about 8.4 h each): 3 alerts.
+  - Admin session: alerts on VM1 and VM2 (SSH login and commands look unusual to it).
+  - Demo faults on VM1: network alert after 14 s, CPU after 28 s (the static High CPU rule also fired), combined after 26 s.
+- **Auto-resolve (D30) verified live:**
+  - The InfraServer01–03 heartbeat alerts and incidents resolved by themselves at 20:33 UTC, about 10 minutes after the agents came back.
+  - Every LSTM and CPU alert since then resolved about 10 minutes after its condition cleared.
+  - Offline servers (Hashim-Laptop, InfraServer04) correctly stay open.
+- **Demo advice:**
+  - Run network, CPU and combined faults.
+  - Start each scenario at least 12 minutes after the previous one ended, so its alert has auto-resolved.
+  - Do SSH/admin work well before showing a scenario, because it can raise its own LSTM alert.
+  - Demo scripts on VM1 (owner, 2026-12-11): `~/demo-network.sh`, `~/demo-cpu.sh`, `~/demo-combined.sh` (optional length in seconds, default 240; each prints its UTC start and end, Ctrl+C stops it cleanly).
+
+### Assistant and UI ready for the presentation (2026-12-11)
+- **Assistant fixes:**
+  - It works again (K14).
+  - It answers with each incident's current status (K5).
+  - Sources found by recency or open status are labelled "(recent or open)" instead of a made-up relevance.
+  - If the ai-service or Groq fails, the user sees one clear "unavailable, try again in a minute" message (503).
+  - Answers are plain text: the number of matching incidents, then up to 10 bullets with server, date and time (UTC), rule and status.
+- **Retrieval (D15):** the 5 most similar incidents plus all unresolved ones (up to 10) and every incident from the last 24 hours (up to 20).
+- **Demo questions checked against the database** (real pipeline, 2026-12-11 ~14:00 UTC). With the old retrieval only 2 of 6 were right; now all are:
+
+  | Question | Database | Answer |
+  |---|---|---|
+  | What happened on InfraServer01 this morning? | 5 incidents | all 5 |
+  | Which incidents are still open right now? | 3 | all 3 |
+  | Was there a high CPU problem today, and is it resolved? | 1, resolved | correct |
+  | Summarize the LSTM anomaly detections from today. | 8 | "8", all listed |
+  | Which servers are not sending heartbeats right now? | Hashim-Laptop, InfraServer04 | both, nothing else |
+  | Have there been any SSH brute-force attacks? | 2 | both |
+
+  "What happened on InfraServer01 in the last hour?" was also right. These questions are chips on the Assistant page.
+- **Web UI:**
+  - `/` opens the dashboard (replaced on 2026-12-12 by a public home page).
+  - One navigation bar on every signed-in page (replaced on 2026-12-11 by a sidebar).
+  - Incidents show alert details in plain words (raw JSON still available) and an "Auto-resolved" badge.
+  - The dashboard's recent alerts show status and date.
+- **Demo advice:** start the API and the VMs at least 20 minutes before the demo and leave them running. Auto-resolve is paused for 10 minutes after the API starts (K15), and the LSTM can alert soon after a VM's metrics come back from a gap (seen at 13:57).
+
+### UI/UX upgrade for the presentation (2026-12-11/12)
+Frontend only: the same API calls, and no backend change. Each area was checked visually by the owner before its commit.
+- **Look:** Inter font, slate/indigo/cyan palette, white rounded cards, lucide icons, one set of status and severity badges (`components/ui/badges.tsx`), empty states and loading placeholders (`components/ui/states.tsx`). The Next.js dev icon is hidden.
+- **Layout:** a sidebar with a slim top bar (email, role, Log out). The ☰ button hides the sidebar, and the page links then move into the top bar. On small screens the sidebar slides in over the page.
+- **Dashboard:** 4 equal clickable cards (Servers Online → Servers, Open Incidents → Incidents on the Open tab, Active Rules → Rules, Servers Offline → Servers filtered to offline). An Open Alerts list (from `GET /incidents`) where each row opens its incident, expanded and highlighted. Everything refreshes every 15 s.
+- **Other signed-in pages:** Incidents, Servers, server detail (LSTM panel with error vs threshold, latest values, recoloured charts), Rules (presets inside the form, on/off switch), Assistant (chat bubbles, sources with badges) and Settings (account card) restyled.
+- **Sign-in pages:** login, signup and accept-invite share one branded layout. Its side panel follows the theme (light indigo/cyan in light, the app's dark surface in dark).
+- **Public pages (replaced on 2026-12-12, see the next bullet):** a home page at `/`, About and Contact.
+- **One-page home site (2026-12-12):** `/` is now a product landing page: an animated hero (grid, drifting glows, server nodes linked to a central sentinel with moving data pulses; CSS and inline SVG, works offline), the problem, 8 features, how it works (4 steps and the tech stack), a 3-tab product preview labelled "Illustration, not live data", a short About (team, supervisor) and Contact. The header links scroll smoothly to each section, sections fade in, and everything stands still when the system asks for reduced motion. No new libraries. `/about` (goals, architecture, team) and `/contact` (channels, topics, department) are fuller pages in the same style. Team and contact details live in one file, `lib/site-content.ts`.
+- **Evaluation numbers not shown publicly:** an evaluation section was built from the numbers in this file and then removed by owner decision, so the public site shows no development-set results. The numbers stay in this document.
+- **Light and dark theme (2026-12-12):** a sun/moon switch in the app's top bar, on the sign-in pages and in the public header; light is the default, and the choice is saved in the browser (`theme` in localStorage). A small script in `layout.tsx` applies a saved dark theme before the first paint. `globals.css` redefines Tailwind's colour variables under `.dark` (slate flipped, pale tints see-through, dark text shades lightened, plus a few direct overrides), so the page files did not need dark variants. Every area, including the sidebar (white in light, dark in dark since 2026-12-12), follows the theme.
+- **Alert bell (2026-12-12):** in the top bar. The red number counts open alerts newer than the user's last "Mark all as seen" (saved in the browser, per user, as the newest alert's own time). The dropdown lists the newest 8 open alerts (rule, server, time, severity); clicking one opens its incident. It reuses `GET /incidents` and refreshes every 15 s. The Incidents page now also opens a linked incident when the link is clicked from the Incidents page itself.
+- **Checks:** `eslint`, `tsc --noEmit` and `next build` passed after every commit; every page returned 200 from the dev server. The owner checked each commit visually, in both themes from the theme commit on.
+- **Running the demo from production builds:** `pnpm --filter api build`, then `pnpm --filter api start:prod`. Start the ai-service with uvicorn on the port that the API's local `AI_SERVICE_URL` points to (8000 by default). Then run `pnpm --filter web build` and `pnpm --filter web start`.
+
+### Email verification and forgot password (2026-12-12)
+Owner decision, before the presentation. Design and reasons: D32 in TECHNICAL_DECISIONS.md.
+- **Database:** migration `20261212190000_add_email_verification_and_password_reset` (applied to Neon on 2026-12-12 with owner approval, after a Neon backup branch). It adds `User.emailVerifiedAt`, `User.passwordChangedAt` and an `EmailToken` table. Every account that existed then was marked verified (11 users, 0 left unverified), so nobody was locked out.
+- **Email:** `MailService` (nodemailer) sends through SMTP, for example Gmail with an App Password (`SMTP_*`, `MAIL_FROM` in the API's `.env`). Without SMTP settings it writes the email, link included, to the API log instead.
+- **API:** `POST /auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`. Resend and forgot give the same answer whether or not the account exists.
+- **Rules:**
+  - Verification links last 24 hours and reset links 30 minutes. Each works once, only the newest link of a kind works, and at most one link a minute is sent per account.
+  - Only a SHA-256 hash of each link token is stored.
+  - Invited members and anyone who resets a password count as verified.
+  - A reset signs out older sessions and emails a "password changed" notice.
+  - Events `AUTH_EMAIL_VERIFIED`, `PASSWORD_RESET_REQUESTED` and `PASSWORD_RESET_COMPLETED` are recorded.
+- **Switch:** `EMAIL_VERIFICATION_REQUIRED=false` (the default) lets signup sign in straight away, so a demo works even if the network blocks SMTP. Forgot password works either way.
+- **Web:** pages `/check-email`, `/verify-email`, `/forgot-password` and `/reset-password` use the shared sign-in layout.
+  - The sign-in page has a "Forgot password?" link and, when an unverified account is refused, a "Resend verification email" button (60 s wait between sends).
+  - After a reset it shows a "password changed" note.
+  - Settings has "Email me a reset link".
+  - Invitation links now use `WEB_URL`.
+- **Tests:**
+  - API auth tests: 21, up from 4 (signup with the switch on and off, the unverified sign-in refusal, link expiry, purpose and single use including two requests at once, the reset flow, the one-a-minute limit, and sessions signed out after a reset).
+  - Mail tests: 3. Web client tests: 8, up from 5.
+  - Mutation checks: removing the unverified check, the reset sign-out or the single-use condition each makes a test fail.
+  - `eslint`, `tsc` and `next build` pass.
+- **End-to-end test with real Gmail (owner, 2026-12-12):** SMTP through Gmail with an App Password, after rotating the JWT secrets in the API's local `.env`.
+  - Forgot password: the email arrived and the new password worked.
+  - Opening the same reset link again: shown as invalid or expired.
+  - Settings "Email me a reset link": the email arrived.
+  - Sign-up verification (switch on) with a `+test1` alias: clicking the emailed link landed on the dashboard, signed in.
+  - Signing in to an unverified `+test2` alias: showed "verify your email" with a resend button.
+  - These two test accounts (and their organizations) remain in the database.
+- **Email domain check (skipped, owner decision, 2026-12-12):** no Gmail-only or domain rule at signup. Verification already stops fake accounts from being activated, and a Gmail-only rule would block company addresses, which are the target customers.
+- **Note found while migrating:** the Neon database also has migration `20261006090000_add_rule_deleted_at` (`Rule.deletedAt`), applied from teammate commit `aaa41f6` on `team-dev`, which `develop` does not have yet. It is harmless to `develop`'s code; the history lines up again when `team-dev` is merged.
+
+### Row-level security for tenant isolation (2026-12-12)
+Owner decision: RLS live on the real database before the presentation. Design and reasons: D33. Rollback: [RLS_ROLLBACK.md](RLS_ROLLBACK.md).
+
+- **Baseline audit first:** every database query in the API, ai-service, RAG and evaluation tools was checked for an organization filter.
+  - One real gap: a rule could be moved to another organization through `PATCH /rules/:id`, because the body wasn't validated. Fixed with `UpdateRuleDto` and tests (K18).
+  - The other findings are listed under K1 and K2, or are trusted by design (D7).
+- **Cross-tenant suite** (`pnpm --filter api test:cross-tenant`, Neon test branch only; it refuses the main host):
+  - **What it covers:** two organizations, signed up through the API. Org A tries to read and change org B's servers, metrics, rules, alerts, incidents, members, invitations and assistant data through every endpoint.
+  - **API tests:** 16. **Database policy tests:** 8, raw SQL as the restricted role:
+    - with no organization set, every table looks empty;
+    - writes into another organization are refused;
+    - RLS can't be switched off by that role;
+    - the setting ends with its transaction.
+  - **ai-service:** 3 assistant isolation tests.
+  - **Mutation checks:** removing an organization filter makes the suite fail.
+- **Order of work:**
+  1. Baseline on the branch before RLS: 16/16 API and 3/3 assistant.
+  2. Migrations `20261212200000_add_tenant_and_link_indexes` (8 indexes) and `20261212200100_enable_row_level_security`, on the branch first.
+  3. As the owner with RLS installed: 16/16, which proves the rollback path.
+  4. As the restricted role: 16/16 + 8/8 + 3/3.
+  5. API unit tests: 55/55.
+- **Speed:**
+
+  | Page | Owner (median) | RLS (median) | RLS slowest of 7 rounds |
+  |---|---|---|---|
+  | Dashboard | 2.09 s | 2.74 s | 3.37 s |
+  | Incidents | 0.86 s | 1.56 s | 2.09 s |
+  | Server detail | 1.98 s | 2.67 s | 3.04 s |
+  | Servers | 0.43 s | 1.10 s | 1.27 s |
+  | Assistant (1 question) | 3.67 s | 4.57 s | 5.06 s |
+
+  - Measured on the branch with the demo organization's data (5 servers, about 200k metrics, 110 incidents), from the laptop.
+  - Database time is unchanged; the difference is network round trips.
+  - Rolled back to the owner, the cross-tenant suite took 46 s, the same as before RLS. With the organization setting on every query it took 67 s.
+- **Owner click-through on the branch:** all pages worked and showed the owner's data. Speed felt acceptable (about 2.9–3.5 s).
+- **Main (2026-12-12, owner approval, after the Neon backup branch `backup-before-rls`):**
+  - **Migrations:** `migrate deploy` applied both; `migrate status` is up to date.
+  - **Role and policies:** the role has no BYPASSRLS, isn't a superuser, is a member of nothing and owns no tables. RLS is on for 11 tables with the planned grants, and the 8 indexes are present.
+  - **Switch:** the owner set the role's password and switched `DATABASE_URL`, `SYSTEM_DATABASE_URL` and `RAG_DATABASE_URL`. The API logs `Row-level security: ON`.
+- **Read-only checks on main after the switch:**
+  - The app connects as `infrasentinel_app`; the trusted connection as `neondb_owner`.
+  - With no organization set, all 9 tenant tables count 0. `EmailToken`, `Event` and `_prisma_migrations`: permission denied.
+  - With the demo organization set and no WHERE clause, every count matches the owner's count for that organization only (for example 1 of 13 organizations, 5 of 14 users, 6 of 10 invitations).
+  - The next query on the same pool sees no setting and 0 servers.
+  - The owner's browser check showed their data on the dashboard, server detail, incidents and assistant.
+- **Lesson from the switch:** on the first restart both `DATABASE_URL` lines were active, and the last one (the owner) won, so the log said OFF. Only one line may be active; the rollback card warns about this.
+- **Unchanged:** K1 (`apiKey` in the metrics response) and K2 (events without an organization reach every organization's rules). The rule engine runs on the trusted connection, so RLS doesn't change K2.
+
+### Frozen models protected (2026-12-10)
+- **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
+- **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.
+- **Backup (done, owner, 2026-12-11):** `eval/frozen_models/` copied to `C:\InfraSentinel-backup` and Google Drive, like the snapshot; it is not in git.
+
+**Note:** `clock_check.py --api-url` takes the bare URL, for example `--api-url http://192.168.247.1:3001`, not `API_URL=http://...`. With the prefix, the API probe fails ("unknown url type"), but the metric/heartbeat verdict still works.
+
+**Which clock stamps `Metric.timestamp`?** The API host's clock (Prisma fills `now()`), not Neon's.
+- The API runs on the laptop, and the laptop is about 2.4–2.5 s behind Neon.
+- If Neon stamped the row, `Metric − heartbeat` would be about 2.7 s. It is 0.23 s.
+- So labels (API time) and metrics share the laptop clock, and drift of the laptop against real time does not affect alignment.
+
+## Next steps
+
+See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Recommended order: Stage 1 security/correctness fixes (K1–K5), then Stage 2 ML evaluation, then new attack types.

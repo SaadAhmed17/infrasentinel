@@ -3,35 +3,45 @@
 import { useSyncExternalStore } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
-// The theme lives on <html class="dark"> (set before hydration by the script in
-// layout.tsx). Read it as an external store instead of copying it into state in
-// an effect, so the icon always matches the page without an extra render.
-function subscribeToTheme(onChange: () => void) {
+// The theme is the "dark" class on <html>: layout.tsx sets it before the first paint from
+// localStorage, and this switch changes it. Light is the default.
+const THEME_KEY = 'theme';
+
+function subscribe(onChange: () => void) {
   const observer = new MutationObserver(onChange);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   return () => observer.disconnect();
 }
 
-const isDarkTheme = () => document.documentElement.classList.contains('dark');
+function isDarkNow() {
+  return document.documentElement.classList.contains('dark');
+}
 
-export function ThemeToggle() {
-  const dark = useSyncExternalStore(subscribeToTheme, isDarkTheme, () => false);
-  const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+/** Sun/moon button that switches between the light and dark theme and remembers the choice. */
+export function ThemeToggle({ className = '' }: { className?: string }) {
+  // The server cannot know the saved theme, so it renders the light icon; the browser then
+  // switches to the real one without a hydration error.
+  const dark = useSyncExternalStore(subscribe, isDarkNow, () => false);
 
   function toggle() {
     const next = !dark;
     document.documentElement.classList.toggle('dark', next);
-    localStorage.setItem('theme', next ? 'dark' : 'light');
+    try {
+      localStorage.setItem(THEME_KEY, next ? 'dark' : 'light');
+    } catch {
+      // storage blocked: the theme still changes for this page
+    }
   }
 
   return (
     <button
+      type="button"
       onClick={toggle}
-      className="flex size-9 items-center justify-center rounded-lg border border-border bg-surface-2/60 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground pointer-coarse:size-11"
-      aria-label={label}
-      title={label}
+      className={`rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 ${className}`}
+      aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+      title={dark ? 'Light theme' : 'Dark theme'}
     >
-      {dark ? <Sun className="size-[17px]" strokeWidth={1.75} /> : <Moon className="size-[17px]" strokeWidth={1.75} />}
+      {dark ? <Sun className="size-5" aria-hidden /> : <Moon className="size-5" aria-hidden />}
     </button>
   );
 }

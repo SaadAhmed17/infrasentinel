@@ -1,5 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Injectable, Logger } from '@nestjs/common';
 import { aiServiceAuthHeaders } from '../common/ai-service-auth';
 
 export interface AnomalyScoreResponse {
@@ -16,21 +15,6 @@ export class AnomalyService {
   private readonly logger = new Logger(AnomalyService.name);
   private readonly aiServiceUrl =
     process.env.AI_SERVICE_URL || 'http://localhost:8000';
-
-  constructor(private prisma: PrismaService) {}
-
-  // For dashboard requests: only servers that belong to the caller's organization.
-  async getAnomalyScoreForOrganization(
-    organizationId: string,
-    serverId: string,
-  ): Promise<AnomalyScoreResponse | null> {
-    const server = await this.prisma.server.findFirst({
-      where: { id: serverId, organizationId },
-      select: { id: true },
-    });
-    if (!server) throw new NotFoundException('Server not found');
-    return this.getAnomalyScore(serverId);
-  }
 
   async getAnomalyScore(
     serverId: string,

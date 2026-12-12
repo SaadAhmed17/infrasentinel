@@ -1,0 +1,15 @@
+{
+ "about": "Settings locked on dev (owner-approved 2026-12-11, D29). The final test run (evaluate.py run --split test --final) refuses any other setting. Chosen by the decision-2 candidate rule written before any result: highest event recall with at most 1 false alarm per server-day; ties go to fewer false alarms, shorter median delay, smaller k, percentile, margin. Nothing was re-tuned. No detector met all three lock criteria on dev.",
+ "locked_utc_date": "2026-12-11",
+ "chosen_on": {
+  "report": "eval/results/dev-dev-20261210T070000-r2/report.json",
+  "report_sha256": "0d6d5b9c0cf3b1fac9d05b38c5f44d046a5ae6d9d58e70065d12597c6f643b89"
+ },
+ "lstm": [99, 1.5, 1],
+ "zscore": {
+  "floor": [95, 1.0, 3],
+  "min_std": [95, 1.0, 3]
+ },
+ "static_rules": "eval/static_rules.json, as approved (no setting to tune)",
+ "test_plan": "The sealed test is planned after the presentation on 2026-12-14: a new fault round on fresh data, scored once with the protected frozen models (eval/frozen_models/) at these settings."
+}

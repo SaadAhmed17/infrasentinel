@@ -1,13 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { IncidentStatus } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { TenantPrismaService } from '../prisma/tenant-prisma.service';
 
 @Injectable()
 export class IncidentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private tenantPrisma: TenantPrismaService) {}
 
   async listIncidents(organizationId: string) {
-    return this.prisma.incident.findMany({
+    return this.tenantPrisma.forOrg(organizationId).incident.findMany({
       where: { organizationId },
       include: {
         alerts: {
@@ -22,16 +21,17 @@ export class IncidentsService {
   }
 
   async getDashboardSummary(organizationId: string) {
+    const db = this.tenantPrisma.forOrg(organizationId);
     const [servers, openIncidents, recentAlerts, activeRules] =
       await Promise.all([
-        this.prisma.server.findMany({
+        db.server.findMany({
           where: { organizationId },
           select: { id: true, name: true, status: true, lastHeartbeat: true },
         }),
-        this.prisma.incident.count({
+        db.incident.count({
           where: { organizationId, status: { in: ['OPEN', 'INVESTIGATING'] } },
         }),
-        this.prisma.alert.findMany({
+        db.alert.findMany({
           where: { rule: { organizationId } },
           orderBy: { createdAt: 'desc' },
           take: 5,
@@ -40,7 +40,7 @@ export class IncidentsService {
             server: { select: { name: true } },
           },
         }),
-        this.prisma.rule.count({ where: { organizationId, isActive: true } }),
+        db.rule.count({ where: { organizationId, isActive: true } }),
       ]);
 
     const onlineCount = servers.filter((s) => s.status === 'ONLINE').length;
@@ -60,28 +60,37 @@ export class IncidentsService {
   async updateIncidentStatus(
     organizationId: string,
     incidentId: string,
-    status: IncidentStatus,
+    status: string,
   ) {
-    const incident = await this.prisma.incident.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const incident = await db.incident.findFirst({
       where: { id: incidentId, organizationId },
     });
     if (!incident) throw new NotFoundException('Incident not found');
 
-    const resolved = status === 'RESOLVED';
-    return this.prisma.$transaction(async (tx) => {
-      // Resolving the incident resolves its alerts too. Alert de-duplication
-      // only blocks while an alert is OPEN, so once the problem is handled a
-      // recurrence raises a fresh alert instead of being suppressed forever.
-      if (resolved) {
-        await tx.alert.updateMany({
-          where: { incidentId, status: { not: 'RESOLVED' } },
-          data: { status: 'RESOLVED' },
-        });
-      }
-      return tx.incident.update({
-        where: { id: incidentId },
-        data: { status, resolvedAt: resolved ? new Date() : null },
-      });
+    const result = await db.incident.updateMany({
+      where: { id: incidentId, organizationId },
+      data: {
+        status: status as 'OPEN' | 'INVESTIGATING' | 'RESOLVED',
+        resolvedAt: status === 'RESOLVED' ? new Date() : null,
+      },
     });
+
+    // Cascade: resolving an incident must also resolve its underlying alerts —
+    // otherwise the rule engine's "is there already an OPEN alert?" dedup check
+    // still sees the old alert as open and silently refuses to raise a new one,
+    // even though you've told the system the problem is handled.
+    if (status === 'RESOLVED') {
+      await db.alert.updateMany({
+        where: { incidentId },
+        data: { status: 'RESOLVED' },
+      });
+    } else if (status === 'OPEN' || status === 'INVESTIGATING') {
+      await db.alert.updateMany({
+        where: { incidentId, status: 'RESOLVED' },
+        data: { status: 'OPEN' },
+      });
+    }
+    return result;
   }
 }

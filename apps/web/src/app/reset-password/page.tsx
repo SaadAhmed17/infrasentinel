@@ -3,155 +3,106 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Check, Loader2, Lock } from 'lucide-react';
+import { LinkIcon } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
-import { AuthShell, PasswordRule, authButtonClassName, authLinkClassName } from '@/components/auth-shell';
-import { friendlyError } from '@/lib/errors';
-import { IconInput, PasswordVisibilityToggle } from '@/components/ui/icon-input';
-import { Label } from '@/components/ui/label';
-import { Notice } from '@/components/ui/notice';
-import { cn } from '@/lib/utils';
+import { AUTH_BUTTON, AUTH_ERROR, AUTH_INPUT, AUTH_LABEL, AuthLayout } from '@/components/auth-layout';
 
-function ResetPasswordForm() {
+/** Opened from the password reset email. */
+function ResetPassword() {
   const token = useSearchParams().get('token');
-  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
-
-  const passwordValid = password.length >= 8;
-  const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (!passwordValid) {
-      setError('Your new password needs at least 8 characters.');
+    if (newPassword !== confirmPassword) {
+      setError('The two passwords do not match.');
       return;
     }
-    if (password !== confirmPassword) {
-      setError("The passwords don't match.");
-      return;
-    }
-
     setLoading(true);
     try {
-      await apiClient.post('/auth/reset-password', { token, password });
-      // Sessions from before the reset no longer work, so drop any saved on this device.
+      await apiClient.post('/auth/reset-password', { token, newPassword });
+      // The reset signed out every session, this browser's included: start fresh on the sign-in page.
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
-      setDone(true);
+      window.location.assign('/login?reset=1');
     } catch (err) {
-      setError(friendlyError(err, "Couldn't reset your password. Try again."));
-    } finally {
+      setError(err instanceof Error ? err.message : 'Could not reset your password. Please try again.');
       setLoading(false);
     }
   }
 
-  const requestNewLink = (
-    <>
-      Link expired?{' '}
-      <Link href="/forgot-password" className={authLinkClassName}>
-        Request a new one
-      </Link>
-    </>
-  );
-
   if (!token) {
     return (
-      <AuthShell
-        title="This reset link is incomplete"
-        description="Open the link exactly as it appears in the email, or request a new one."
-      >
-        <Link href="/forgot-password" className={authButtonClassName}>
-          Request a new link
-        </Link>
-      </AuthShell>
-    );
-  }
-
-  if (done) {
-    return (
-      <AuthShell title="Password updated" description="You can now sign in with your new password.">
-        <Notice tone="success" className="mb-6">
-          Your password has been reset. For your security, you have been signed out on all devices.
-        </Notice>
-        <Link href="/login" className={authButtonClassName}>
-          Sign in
-        </Link>
-      </AuthShell>
+      <AuthLayout title="Reset link incomplete">
+        <div className="flex flex-col items-center text-center">
+          <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+            <LinkIcon className="size-6" aria-hidden />
+          </span>
+          <p className="text-sm text-slate-700">This link is missing its token. Please check the link you were sent.</p>
+          <Link href="/forgot-password" className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-700">
+            Request a new link
+          </Link>
+        </div>
+      </AuthLayout>
     );
   }
 
   return (
-    <AuthShell title="Choose a new password" description="Enter a new password for your account." footer={requestNewLink}>
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-        <div className="space-y-2">
-          <Label htmlFor="password">New password</Label>
-          <IconInput
-            icon={Lock}
-            id="password"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password"
-            placeholder="At least 8 characters"
+    <AuthLayout title="Choose a new password" subtitle="Every device signed in to your account will be signed out.">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={AUTH_LABEL}>New password</label>
+          <input
+            type="password"
             required
             minLength={8}
-            autoFocus
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            trailing={<PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />}
-          />
-          <PasswordRule met={passwordValid} />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="confirmPassword">Confirm new password</Label>
-          <IconInput
-            icon={Lock}
-            id="confirmPassword"
-            type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
-            placeholder="Repeat the new password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className={AUTH_INPUT}
+          />
+          <p className="mt-1 text-xs text-slate-500">At least 8 characters.</p>
+        </div>
+        <div>
+          <label className={AUTH_LABEL}>Confirm new password</label>
+          <input
+            type="password"
             required
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
+            className={AUTH_INPUT}
           />
-          {confirmPassword.length > 0 && (
-            <p
-              className={cn(
-                'flex items-center gap-1.5 text-[12.5px] font-medium',
-                passwordsMatch ? 'text-status-online' : 'text-muted-foreground',
-              )}
-            >
-              {passwordsMatch && <Check className="size-3.5" strokeWidth={2.5} />}
-              {passwordsMatch ? 'Passwords match' : 'Passwords do not match yet'}
-            </p>
-          )}
         </div>
-
-        {error && <Notice tone="error">{error}</Notice>}
-
-        <button type="submit" disabled={loading} className={authButtonClassName}>
-          {loading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Saving…
-            </>
-          ) : (
-            'Reset password'
-          )}
+        {error && (
+          <div className={AUTH_ERROR}>
+            {error}
+            {/expired|invalid/i.test(error) && (
+              <>
+                {' '}
+                <Link href="/forgot-password" className="font-medium underline">
+                  Request a new link
+                </Link>
+              </>
+            )}
+          </div>
+        )}
+        <button type="submit" disabled={loading} className={AUTH_BUTTON}>
+          {loading ? 'Saving...' : 'Set new password'}
         </button>
       </form>
-    </AuthShell>
+    </AuthLayout>
   );
 }
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-background" />}>
-      <ResetPasswordForm />
+    <Suspense fallback={null}>
+      <ResetPassword />
     </Suspense>
   );
 }

@@ -1,6 +1,8 @@
 node_modules
 # Keep environment variables out of version control
 .env
+# Connection settings for the Neon test branch used to build row-level security
+.env.rls-test
 
 /generated/prisma
 

@@ -1,92 +1,202 @@
 import type { Metadata } from 'next';
-import { PublicPageHeader, PublicShell } from '@/components/public-shell';
-import { initialsFromEmail } from '@/lib/format';
-import { SUPERVISOR, TEAM } from '@/lib/team';
+import Link from 'next/link';
+import { ArrowRight, BrainCircuit, Building2, CheckCircle2, GraduationCap, LayoutDashboard, Server, UserRound, Workflow, type LucideIcon } from 'lucide-react';
+import { PublicLayout } from '@/components/public-layout';
+import { HeroBackground } from '@/components/landing/hero-visual';
+import { Reveal } from '@/components/landing/reveal';
+import { SectionHeading, SupervisorCard, TeamCards } from '@/components/landing/team-and-contact';
+import { PROJECT, SUPERVISOR } from '@/lib/site-content';
 
-export const metadata: Metadata = {
-  title: 'About',
-  description: 'InfraSentinel is an AI-augmented infrastructure monitoring platform built as a Final Year Project at Air University Islamabad.',
-};
+export const metadata: Metadata = { title: 'About · InfraSentinel' };
 
-const WHAT_IT_DOES = [
-  'Collects live metrics from every registered server through a lightweight agent',
-  'Detects attacks such as brute-force logins, unapproved root access and API abuse',
-  'Runs a deep-learning model (LSTM autoencoder) to catch anomalies that fixed rules miss',
-  'Groups related alerts into incidents, and lets an AI assistant explain them in plain language',
+const FACTS: { icon: LucideIcon; label: string; value: string }[] = [
+  { icon: GraduationCap, label: 'Degree', value: PROJECT.degree },
+  { icon: Building2, label: 'Department', value: PROJECT.department },
+  { icon: Building2, label: 'University', value: PROJECT.university },
+  { icon: UserRound, label: 'Supervisor', value: SUPERVISOR },
 ];
 
-const PARTS = [
-  { name: 'Web console', text: 'Next.js' },
-  { name: 'API and SIEM engine', text: 'NestJS, PostgreSQL' },
-  { name: 'AI service', text: 'FastAPI, LSTM, RAG' },
-  { name: 'Agents', text: 'Python, on each server' },
+const GOALS = [
+  'Collect metrics, heartbeats and security events from many servers with a lightweight agent.',
+  'Detect known problems with configurable, SIEM-style rules.',
+  'Detect unfamiliar behaviour with an LSTM autoencoder trained for each server.',
+  'Cut alert noise by grouping alerts into incidents that close themselves once cleared.',
+  'Let anyone ask about incidents in plain English.',
+  'Keep every organization’s data separate, with role-based access for its team.',
 ];
 
-const initials = (name: string) => initialsFromEmail(name.toLowerCase().replace(/\s+/g, '.'));
+const LAYERS: { icon: LucideIcon; title: string; tech: string; points: string[] }[] = [
+  {
+    icon: Server,
+    title: 'Monitoring agents',
+    tech: 'Python',
+    points: ['Metrics every 10 seconds', 'Heartbeats to show who is online', 'SSH login events from the auth log'],
+  },
+  {
+    icon: Workflow,
+    title: 'Backend API',
+    tech: 'NestJS · Prisma · PostgreSQL (Neon)',
+    points: ['JWT sign-in, roles and organizations', 'Rule engine every 30 seconds', 'Incidents grouped and auto-resolved'],
+  },
+  {
+    icon: BrainCircuit,
+    title: 'AI service',
+    tech: 'FastAPI · PyTorch · pgvector · Groq',
+    points: ['LSTM autoencoder per server', 'Retrieval with SentenceTransformers', 'Answers from a Groq-hosted LLM'],
+  },
+  {
+    icon: LayoutDashboard,
+    title: 'Web app',
+    tech: 'Next.js · React · Tailwind CSS',
+    points: ['Live dashboard and alert bell', 'Incidents, servers and rules', 'AI assistant, light and dark theme'],
+  },
+];
 
 export default function AboutPage() {
   return (
-    <PublicShell>
-      <section className="mx-auto max-w-[1200px] px-6 pb-16 pt-10 lg:px-10 lg:pt-16">
-        <PublicPageHeader title="About InfraSentinel">
-          An AI-augmented infrastructure monitoring platform built as a Final Year Project at Air University Islamabad. It
-          brings together three things usually kept in separate tools: server performance monitoring, security event
-          detection (SIEM), and AI-based anomaly detection, with a plain-language assistant to explain what it finds.
-        </PublicPageHeader>
-
-        <div className="mt-14 grid gap-12 lg:grid-cols-2">
-          <div>
-            <h2 className="font-display text-[24px] font-semibold tracking-[-0.02em] text-foreground">What it does</h2>
-            <ul className="mt-5 space-y-3.5">
-              {WHAT_IT_DOES.map((item) => (
-                <li key={item} className="flex gap-3 text-[15px] leading-relaxed text-muted-foreground">
-                  <span className="mt-3 h-px w-3 shrink-0 bg-primary-bright" aria-hidden />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <h2 className="font-display text-[24px] font-semibold tracking-[-0.02em] text-foreground">How it is built</h2>
-            <dl className="mt-5 divide-y divide-border border-y border-border">
-              {PARTS.map((part) => (
-                <div key={part.name} className="flex items-baseline justify-between gap-4 py-3">
-                  <dt className="text-[15px] font-medium text-foreground">{part.name}</dt>
-                  <dd className="text-right text-[14px] text-muted-foreground">{part.text}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+    <PublicLayout>
+      {/* Page header */}
+      <section className="relative overflow-hidden">
+        <HeroBackground />
+        <div className="relative mx-auto max-w-4xl px-6 py-20 text-center lg:py-24">
+          <Reveal>
+            <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">About the project</p>
+            <h1 className="mt-4 text-4xl leading-tight font-semibold tracking-tight text-slate-900 sm:text-5xl">
+              Operational intelligence for teams that{' '}
+              <span className="bg-gradient-to-r from-indigo-600 to-cyan-500 bg-clip-text text-transparent dark:from-indigo-300 dark:to-cyan-300">
+                run many servers
+              </span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">
+              InfraSentinel is an AI-augmented monitoring platform. Agents collect data on each server, and a central
+              platform turns it into alerts, incidents and plain-English answers.
+            </p>
+          </Reveal>
         </div>
       </section>
 
-      <section id="team" className="scroll-mt-8 border-t border-border bg-surface">
-        <div className="mx-auto max-w-[1200px] px-6 py-16 lg:px-10 lg:py-20">
-          <h2 className="font-display text-[28px] font-semibold leading-tight tracking-[-0.03em] text-foreground sm:text-[34px]">
-            The team
-          </h2>
-          <p className="mt-3 text-[15px] text-muted-foreground">Supervised by {SUPERVISOR}.</p>
-          <ul className="mt-10 divide-y divide-border border-y border-border">
-            {TEAM.map((member) => (
-              <li key={member.name} className="grid gap-4 py-7 md:grid-cols-[17rem_minmax(0,1fr)] md:gap-10">
-                <div className="flex items-start gap-3.5">
-                  <span
-                    aria-hidden
-                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/12 text-[14px] font-semibold text-primary-bright"
-                  >
-                    {initials(member.name)}
+      {/* Project facts */}
+      <section className="bg-white">
+        <div className="mx-auto max-w-7xl px-6 pt-4 pb-20 lg:px-8">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {FACTS.map(({ icon: Icon, label, value }, i) => (
+              <Reveal key={label} delay={i * 80}>
+                <div className="flex h-full items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                    <Icon className="size-5" aria-hidden />
                   </span>
                   <div>
-                    <p className="text-[16px] font-semibold text-foreground">{member.name}</p>
-                    <p className="mt-0.5 text-[14px] text-muted-foreground">{member.role}</p>
+                    <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">{label}</p>
+                    <p className="mt-0.5 font-semibold text-slate-900">{value}</p>
                   </div>
                 </div>
-                <p className="max-w-[68ch] text-[15px] leading-relaxed text-muted-foreground">{member.work}</p>
-              </li>
+              </Reveal>
             ))}
-          </ul>
+          </div>
         </div>
       </section>
-    </PublicShell>
+
+      {/* Why and goals */}
+      <section className="section-glow bg-slate-50">
+        <div className="mx-auto grid max-w-7xl gap-12 px-6 py-24 lg:grid-cols-2 lg:px-8">
+          <div>
+            <SectionHeading
+              eyebrow="Why we built it"
+              title="Many servers, few people"
+              text="Small and medium software houses often run dozens of servers with a handful of engineers. Metrics and login records stay on each machine, fixed thresholds miss unusual behaviour, and alerts pile up faster than anyone can read them."
+            />
+            <Reveal className="mt-6">
+              <p className="max-w-2xl text-lg leading-relaxed text-slate-600">
+                InfraSentinel brings that data into one place and adds the intelligence a small team lacks the time for:
+                anomaly detection, grouping into incidents and an assistant that explains what happened.
+              </p>
+            </Reveal>
+          </div>
+          <Reveal delay={120}>
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+              <h3 className="text-lg font-semibold text-slate-900">Project goals</h3>
+              <ul className="mt-6 space-y-4">
+                {GOALS.map((g) => (
+                  <li key={g} className="flex gap-3 text-sm leading-relaxed text-slate-700">
+                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-hidden />
+                    {g}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* Architecture */}
+      <section className="bg-white">
+        <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
+          <SectionHeading
+            center
+            eyebrow="Architecture"
+            title="Distributed collection, central intelligence"
+            text="Four parts, each with one job, connected through the API."
+          />
+          <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {LAYERS.map(({ icon: Icon, title, tech, points }, i) => (
+              <Reveal key={title} delay={i * 100}>
+                <div className="h-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
+                  <span className="flex size-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-md">
+                    <Icon className="size-6" aria-hidden />
+                  </span>
+                  <h3 className="mt-5 font-semibold text-slate-900">{title}</h3>
+                  <p className="mt-1 font-mono text-xs text-indigo-600">{tech}</p>
+                  <ul className="mt-4 space-y-2">
+                    {points.map((p) => (
+                      <li key={p} className="flex gap-2 text-sm text-slate-600">
+                        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-cyan-500" aria-hidden />
+                        {p}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+          <Reveal className="mt-6 text-center">
+            <p className="text-sm text-slate-500">GitHub Actions lints and builds the code on every push and pull request.</p>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* Team */}
+      <section className="section-glow bg-slate-50">
+        <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
+          <SectionHeading center eyebrow="The team" title="Who built InfraSentinel" />
+          <div className="mx-auto mt-12 max-w-4xl space-y-4">
+            <TeamCards />
+            <SupervisorCard />
+          </div>
+        </div>
+      </section>
+
+      {/* Next steps */}
+      <section className="bg-white">
+        <div className="mx-auto flex max-w-7xl flex-col items-center gap-4 px-6 py-20 text-center lg:px-8">
+          <Reveal>
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Want to know more?</h2>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <Link
+                href="/contact"
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-500"
+              >
+                Contact the team <ArrowRight className="size-4" aria-hidden />
+              </Link>
+              <Link
+                href="/#features"
+                className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+              >
+                See the features
+              </Link>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+    </PublicLayout>
   );
 }

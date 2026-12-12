@@ -1,864 +1,406 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, CircleCheck } from 'lucide-react';
+import {
+  ChevronRight,
+  Server,
+  ServerOff,
+  ShieldCheck,
+  Siren,
+  UserPlus,
+  type LucideIcon,
+} from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { ProtectedRoute } from '@/components/protected-route';
-import { AppShell } from '@/components/app-shell';
-import { SetupChecklist, SetupReminder, type SetupStep } from '@/components/dashboard/setup-checklist';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { EmptyState } from '@/components/ui/empty-state';
-import { LiveIndicator } from '@/components/ui/live-indicator';
-import { Notice } from '@/components/ui/notice';
-import { Panel } from '@/components/ui/panel';
-import { RelativeTime } from '@/components/ui/relative-time';
-import { Skeleton, SkeletonRows } from '@/components/ui/skeleton';
-import { IncidentStatusBadge, SeverityBadge, StatusDot, serverStatusLabel } from '@/components/ui/status';
-import { useToast } from '@/components/ui/toast';
-import { TONE_COLOR, type Tone } from '@/components/ui/tone';
-import { Tooltip } from '@/components/ui/tooltip';
 import { apiClient } from '@/lib/api-client';
-import { friendlyError, NETWORK_ERROR_MESSAGE } from '@/lib/errors';
-import { formatRelative, formatTime, plural } from '@/lib/format';
-import { bySeverityThenRecent, incidentTitle, isOpenIncident } from '@/lib/incidents';
-import { canManageSecurity, canManageServers } from '@/lib/permissions';
-import { canManageTeam } from '@/lib/roles';
-import { RULE_TEMPLATES, templatePayload } from '@/lib/rule-templates';
-import { useShellState } from '@/lib/shell-store';
-import { useStoredFlag } from '@/lib/use-stored-flag';
-import { cn } from '@/lib/utils';
+import { describeAlert } from '@/lib/alert-details';
+import { dateTime, timeAgo } from '@/lib/format';
+import { SeverityBadge } from '@/components/ui/badges';
+import { Card, EmptyState, PageHeader, Skeleton, SkeletonRows } from '@/components/ui/states';
 
-interface RecentAlert {
-  id: string;
-  createdAt: string;
-  incidentId: string | null;
-  serverId: string | null;
-  rule: { name: string; severity: string };
-  server: { name: string } | null;
-}
-interface DashboardSummary {
-  servers: { total: number; online: number; offline: number };
-  openIncidents: number;
-  activeRules: number;
-  recentAlerts: RecentAlert[];
-}
-interface IncidentRow {
-  id: string;
-  title: string;
-  severity: string;
-  status: string;
-  createdAt: string;
-  alerts: { id: string; serverId: string | null; server: { name: string } | null }[];
-}
-interface ServerRow {
-  id: string;
-  name: string;
-  status: string;
-  lastHeartbeat: string | null;
-}
-interface RuleRow {
-  id: string;
-  name: string;
-  isActive: boolean;
-}
 interface Member {
   id: string;
   email: string;
   role: string;
   createdAt: string;
 }
-
-interface DashboardData {
-  summary: DashboardSummary | null;
-  incidents: IncidentRow[] | null;
-  servers: ServerRow[] | null;
-  rules: RuleRow[] | null;
-  members: Member[] | null;
+interface DashboardSummary {
+  servers: { total: number; online: number; offline: number };
+  openIncidents: number;
+  activeRules: number;
 }
-type Resource = keyof DashboardData;
-
-const ENDPOINTS: Record<Resource, string> = {
-  summary: '/incidents/dashboard-summary',
-  incidents: '/incidents',
-  servers: '/servers',
-  rules: '/rules',
-  members: '/organizations/members',
-};
-// Refreshed every 15 s; rules and members change rarely and load once.
-const LIVE: Resource[] = ['summary', 'incidents', 'servers'];
-const ALL: Resource[] = [...LIVE, 'rules', 'members'];
-const REFRESH_MS = 15_000;
-const EMPTY_DATA: DashboardData = { summary: null, incidents: null, servers: null, rules: null, members: null };
-
-const SEVERITY_TONE: Record<string, Tone> = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low' };
-const SERVER_TONE: Record<string, Tone> = { ONLINE: 'online', OFFLINE: 'offline', UNKNOWN: 'unknown' };
-// Problems first in the fleet panel.
-const SERVER_ORDER: Record<string, number> = { OFFLINE: 0, UNKNOWN: 1, ONLINE: 2 };
-const OPEN_INCIDENTS_SHOWN = 6;
-
-async function fetchResources(names: Resource[]) {
-  const results = await Promise.allSettled(names.map((name) => apiClient.get<unknown>(ENDPOINTS[name])));
-  const data: Partial<Record<Resource, unknown>> = {};
-  const errors: Partial<Record<Resource, string>> = {};
-  results.forEach((result, i) => {
-    if (result.status === 'fulfilled') data[names[i]] = result.value;
-    else errors[names[i]] = friendlyError(result.reason);
-  });
-  return { data: data as Partial<DashboardData>, errors };
+// From GET /incidents (the same call the Incidents page makes): open alerts are taken from it,
+// because the summary's recentAlerts are the newest 5 of any status.
+interface IncidentWithAlerts {
+  id: string;
+  severity: string;
+  alerts: {
+    id: string;
+    status: string;
+    createdAt: string;
+    details: unknown;
+    rule: { name: string; ruleType: string };
+    server: { name: string } | null;
+  }[];
 }
 
-/**
- * Loads everything the dashboard shows and keeps the live parts fresh. A failed
- * refresh keeps the last data on screen; `errors` says which requests failed.
- */
-function useDashboardData() {
-  const [data, setData] = useState<DashboardData>(EMPTY_DATA);
-  const [errors, setErrors] = useState<Partial<Record<Resource, string>>>({});
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const [attempt, setAttempt] = useState(0);
+const ROLES = ['OWNER', 'ADMIN', 'SECURITY_ANALYST', 'DEVOPS_ENGINEER', 'DEVELOPER', 'VIEWER'];
+const REFRESH_MS = 15000;
+const OPEN_ALERTS_SHOWN = 6;
 
-  useEffect(() => {
-    let cancelled = false;
-    function refresh(names: Resource[]) {
-      fetchResources(names).then((result) => {
-        if (cancelled) return;
-        setData((prev) => ({ ...prev, ...result.data }));
-        setErrors((prev) => {
-          const next = { ...prev };
-          for (const name of names) {
-            if (result.errors[name]) next[name] = result.errors[name];
-            else delete next[name];
-          }
-          return next;
-        });
-        if (Object.keys(result.errors).length === 0) setUpdatedAt(Date.now());
-      });
-    }
-    refresh(ALL);
-    const timer = window.setInterval(() => refresh(LIVE), REFRESH_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [attempt]);
+const INPUT =
+  'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
 
-  async function reload(name: Resource) {
-    try {
-      const value = await apiClient.get<unknown>(ENDPOINTS[name]);
-      setData((prev) => ({ ...prev, [name]: value }));
-    } catch {
-      // the next scheduled refresh tries again
-    }
-  }
-
-  return { data, errors, updatedAt, retry: () => setAttempt((n) => n + 1), reload };
-}
-
-function serverHint(server: ServerRow, now = Date.now()) {
-  if (server.status === 'UNKNOWN') return 'Waiting for first report';
-  const status = serverStatusLabel(server.status);
-  return server.lastHeartbeat ? `${status}, last report ${formatRelative(server.lastHeartbeat, now)}` : status;
-}
-
-function serverNames(incident: IncidentRow) {
-  const names = [...new Set(incident.alerts.map((a) => a.server?.name).filter((n): n is string => !!n))];
-  if (names.length === 0) return null;
-  return names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
-}
-
-/** A coloured dot and a count, e.g. "● 2 critical". */
-function CountDot({ tone, count, label, hollow = false }: { tone: Tone; count: number; label: string; hollow?: boolean }) {
-  const color = TONE_COLOR[tone];
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <span
-        aria-hidden
-        className="size-1.5 rounded-full"
-        style={hollow ? { boxShadow: `inset 0 0 0 1.25px ${color}` } : { background: color }}
-      />
-      {count} {label}
-    </span>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Status strip: the four numbers that answer "is anything wrong right now?"
-
-function StripCell({
+function StatCard({
   href,
   label,
   value,
   suffix,
-  sub,
-  className,
+  caption,
+  icon: Icon,
+  tone,
+  highlight,
 }: {
   href: string;
   label: string;
-  value: ReactNode;
-  suffix?: ReactNode;
-  sub: ReactNode;
-  className?: string;
+  value: number;
+  suffix?: string;
+  caption: string;
+  icon: LucideIcon;
+  tone: 'emerald' | 'red' | 'indigo' | 'orange';
+  highlight: boolean; // colour the number when it needs attention
 }) {
+  const tile = {
+    emerald: 'bg-emerald-50 text-emerald-600',
+    red: 'bg-red-50 text-red-600',
+    indigo: 'bg-indigo-50 text-indigo-600',
+    orange: 'bg-orange-50 text-orange-600',
+  }[tone];
+  const number = { emerald: 'text-emerald-600', red: 'text-red-600', indigo: 'text-indigo-600', orange: 'text-orange-600' }[tone];
   return (
     <Link
       href={href}
-      className={cn('flex min-w-0 flex-col gap-2 border-border p-4 transition-colors duration-[120ms] hover:bg-accent/40 sm:p-5', className)}
+      className="group flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md"
     >
-      <span className="text-label">{label}</span>
-      <span className="flex items-baseline gap-1.5 text-[22px] font-semibold leading-none tracking-[-0.02em] text-foreground sm:text-[24px] xl:text-[28px]">
-        {value}
-        {suffix && <span className="text-[14px] font-medium tracking-normal text-muted-foreground">{suffix}</span>}
-      </span>
-      <span className="flex min-h-5 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-5 text-muted-foreground">{sub}</span>
-    </Link>
-  );
-}
-
-function StatusStrip({ data, failed }: { data: DashboardData; failed: Partial<Record<Resource, string>> }) {
-  const { summary, incidents, servers, rules } = data;
-  const loading = (value: unknown, resource: Resource) => value === null && !failed[resource];
-  const dash = <span className="text-muted-foreground">—</span>;
-  const pending = <Skeleton className="h-6 w-14" />;
-  const unavailable = <span>Not available</span>;
-
-  // 1. open incidents, with a severity breakdown
-  const open = incidents?.filter((i) => isOpenIncident(i.status));
-  const openCount = open?.length ?? summary?.openIncidents;
-  const bySeverity = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
-    .map((severity) => ({ severity, count: open?.filter((i) => i.severity === severity).length ?? 0 }))
-    .filter((s) => s.count > 0);
-
-  // 2. servers online
-  const online = servers?.filter((s) => s.status === 'ONLINE').length ?? 0;
-  const offline = servers?.filter((s) => s.status === 'OFFLINE').length ?? 0;
-  const waiting = servers?.filter((s) => s.status === 'UNKNOWN').length ?? 0;
-
-  // 3. active rules
-  const activeRules = rules?.filter((r) => r.isActive).length ?? summary?.activeRules;
-
-  // 4. last detection
-  const lastAlert = summary?.recentAlerts[0];
-
-  return (
-    <Panel brackets flush>
-      <div className="grid grid-cols-2 overflow-hidden rounded-[calc(var(--radius-xl)-1px)] sm:grid-cols-4">
-        <StripCell
-          href="/incidents"
-          label="Open incidents"
-          className="border-b border-r sm:border-b-0"
-          value={openCount ?? (loading(incidents, 'incidents') && loading(summary, 'summary') ? pending : dash)}
-          sub={
-            openCount === undefined ? (
-              loading(incidents, 'incidents') ? null : unavailable
-            ) : openCount === 0 ? (
-              'All clear'
-            ) : bySeverity.length > 0 ? (
-              bySeverity
-                .slice(0, 3)
-                .map((s) => (
-                  <CountDot key={s.severity} tone={SEVERITY_TONE[s.severity]} count={s.count} label={s.severity.toLowerCase()} />
-                ))
-            ) : (
-              'Need attention'
-            )
-          }
-        />
-        <StripCell
-          href="/servers"
-          label="Servers online"
-          className="border-b sm:border-b-0 sm:border-r"
-          value={servers ? (servers.length === 0 ? 'None yet' : online) : loading(servers, 'servers') ? pending : dash}
-          suffix={servers && servers.length > 0 ? `of ${servers.length}` : undefined}
-          sub={
-            !servers ? (
-              loading(servers, 'servers') ? null : unavailable
-            ) : servers.length === 0 ? (
-              'Add a server to start'
-            ) : offline + waiting === 0 ? (
-              'All reporting'
-            ) : (
-              <>
-                {offline > 0 && <CountDot tone="offline" count={offline} label="offline" />}
-                {waiting > 0 && <CountDot tone="unknown" count={waiting} label="waiting" hollow />}
-              </>
-            )
-          }
-        />
-        <StripCell
-          href="/rules"
-          label="Active rules"
-          className="border-r"
-          value={
-            rules
-              ? rules.length === 0
-                ? 'None yet'
-                : activeRules
-              : activeRules ?? (loading(rules, 'rules') && loading(summary, 'summary') ? pending : dash)
-          }
-          suffix={rules && rules.length > 0 ? `of ${rules.length}` : undefined}
-          sub={
-            activeRules === undefined
-              ? loading(rules, 'rules')
-                ? null
-                : unavailable
-              : rules && rules.length === 0
-                ? 'Add rules to start detecting'
-                : activeRules === 0
-                  ? 'All rules are off'
-                  : 'Checked every 30 s'
-          }
-        />
-        <StripCell
-          href={lastAlert?.incidentId ? `/incidents?open=${lastAlert.incidentId}` : '/incidents'}
-          label="Last detection"
-          value={
-            summary ? (
-              lastAlert ? (
-                <RelativeTime value={lastAlert.createdAt} />
-              ) : (
-                'None yet'
-              )
-            ) : loading(summary, 'summary') ? (
-              pending
-            ) : (
-              dash
-            )
-          }
-          sub={
-            summary ? (
-              lastAlert ? (
-                <span className="truncate">{lastAlert.rule.name}</span>
-              ) : (
-                'No rule has fired yet'
-              )
-            ) : loading(summary, 'summary') ? null : (
-              unavailable
-            )
-          }
-        />
+      <div className="flex items-start justify-between">
+        <p className="text-sm font-medium text-slate-500">{label}</p>
+        <span className={`flex size-10 items-center justify-center rounded-lg ${tile}`}>
+          <Icon className="size-5" aria-hidden />
+        </span>
       </div>
-    </Panel>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Panels
-
-function PanelError({ message, onRetry, what }: { message: string; onRetry: () => void; what: string }) {
-  return (
-    <EmptyState
-      icon={AlertCircle}
-      tone="error"
-      title={`Couldn't load ${what}`}
-      description={message}
-      className="py-10"
-      action={
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          Try again
-        </Button>
-      }
-    />
-  );
-}
-
-function PanelFooterLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Link
-      href={href}
-      className="flex h-11 items-center justify-center border-t border-border text-[13.5px] font-semibold text-primary transition-colors duration-[120ms] hover:bg-accent/40"
-    >
-      {children}
+      <p className={`mt-3 text-3xl font-semibold tabular-nums ${highlight ? number : 'text-slate-900'}`}>
+        {value}
+        {suffix && <span className="text-base font-normal text-slate-400"> {suffix}</span>}
+      </p>
+      <p className="mt-1 flex items-center justify-between text-xs text-slate-500">
+        {caption}
+        <ChevronRight className="size-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-indigo-500" aria-hidden />
+      </p>
     </Link>
   );
 }
 
-function OpenIncidentsPanel({
-  incidents,
-  error,
-  onRetry,
-  className,
-}: {
-  incidents: IncidentRow[] | null;
-  error?: string;
-  onRetry: () => void;
-  className?: string;
-}) {
-  const open = incidents?.filter((i) => isOpenIncident(i.status)).sort(bySeverityThenRecent) ?? [];
-  const shown = open.slice(0, OPEN_INCIDENTS_SHOWN);
+function DashboardContent() {
+  const { user } = useAuth();
+  const [members, setMembers] = useState<Member[]>([]);
+  const [error, setError] = useState('');
+  const [showInviteForm, setShowInviteForm] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('DEVELOPER');
+  const [inviting, setInviting] = useState(false);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+
+  function loadMembers() {
+    apiClient
+      .get<Member[]>('/organizations/members')
+      .then(setMembers)
+      .catch((err) => setError(err.message));
+  }
+
+  useEffect(() => {
+    loadMembers();
+  }, []);
+
+  async function handleInvite(e: React.FormEvent) {
+    e.preventDefault();
+    setInviting(true);
+    setError('');
+    try {
+      const result = await apiClient.post<{ inviteLink: string }>('/organizations/invitations', {
+        email: inviteEmail,
+        role: inviteRole,
+      });
+      setInviteLink(result.inviteLink);
+      setInviteEmail('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create invitation');
+    } finally {
+      setInviting(false);
+    }
+  }
+
+  async function handleRoleChange(memberId: string, newRole: string) {
+    try {
+      await apiClient.patch(`/organizations/members/${memberId}/role`, { role: newRole });
+      loadMembers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update role');
+    }
+  }
+
+  const canManageMembers = user?.role === 'OWNER' || user?.role === 'ADMIN';
+
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [incidents, setIncidents] = useState<IncidentWithAlerts[] | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+
+  // Cards and open alerts refresh every 15 s, so a live demo shows new alerts without a reload.
+  useEffect(() => {
+    function refresh() {
+      apiClient
+        .get<DashboardSummary>('/incidents/dashboard-summary')
+        .then((s) => {
+          setSummary(s);
+          setUpdatedAt(new Date());
+        })
+        .catch(() => setSummary(null));
+      apiClient
+        .get<IncidentWithAlerts[]>('/incidents')
+        .then(setIncidents)
+        .catch(() => setIncidents([]));
+    }
+    refresh();
+    const interval = setInterval(refresh, REFRESH_MS);
+    return () => clearInterval(interval);
+  }, []);
+
+  const openAlerts = (incidents ?? [])
+    .flatMap((inc) =>
+      inc.alerts
+        .filter((a) => a.status === 'OPEN')
+        .map((a) => ({ ...a, incidentId: inc.id, severity: inc.severity })),
+    )
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   return (
-    <Panel title="Open incidents" meta={incidents && open.length > 0 ? open.length : undefined} flush className={className}>
-      {!incidents ? (
-        error ? (
-          <PanelError what="incidents" message={error} onRetry={onRetry} />
-        ) : (
-          <SkeletonRows rows={4} />
-        )
-      ) : open.length === 0 ? (
-        <>
-          <EmptyState
-            icon={CircleCheck}
-            tone="positive"
-            title="All clear"
-            description="No open incidents. New ones appear here as soon as a rule fires."
-            className="py-10"
-          />
-          {incidents.length > 0 && <PanelFooterLink href="/incidents">All incidents</PanelFooterLink>}
-        </>
-      ) : (
-        <>
-          <ul className="divide-y divide-border">
-            {shown.map((incident) => {
-              const where = serverNames(incident);
-              return (
-                <li key={incident.id}>
+    <div className="p-6 lg:p-8">
+      <div className="mx-auto max-w-6xl">
+        <PageHeader
+          title="Dashboard"
+          description="Live overview of your servers, incidents and detection rules."
+          actions={
+            updatedAt && (
+              <span className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="size-2 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+                Live · updated {updatedAt.toLocaleTimeString()}
+              </span>
+            )
+          }
+        />
+
+        {error && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+
+        {inviteLink && (
+          <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm font-medium text-amber-900">Invitation created. Share this link:</p>
+            <code className="mt-2 block break-all rounded-lg bg-white p-2 text-xs text-slate-700">{inviteLink}</code>
+            <button onClick={() => setInviteLink(null)} className="mt-2 text-xs font-medium text-amber-800 underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="mb-6 grid auto-rows-fr grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {summary ? (
+            <>
+              <StatCard
+                href="/servers"
+                label="Servers Online"
+                value={summary.servers.online}
+                suffix={`/ ${summary.servers.total}`}
+                caption="Reporting metrics now"
+                icon={Server}
+                tone="emerald"
+                highlight={summary.servers.online > 0}
+              />
+              <StatCard
+                href="/incidents?status=OPEN"
+                label="Open Incidents"
+                value={summary.openIncidents}
+                caption="Open or being investigated"
+                icon={Siren}
+                tone="red"
+                highlight={summary.openIncidents > 0}
+              />
+              <StatCard
+                href="/rules"
+                label="Active Rules"
+                value={summary.activeRules}
+                caption="SIEM and LSTM detection"
+                icon={ShieldCheck}
+                tone="indigo"
+                highlight
+              />
+              <StatCard
+                href="/servers?status=OFFLINE"
+                label="Servers Offline"
+                value={summary.servers.offline}
+                caption="Not reporting"
+                icon={ServerOff}
+                tone="orange"
+                highlight={summary.servers.offline > 0}
+              />
+            </>
+          ) : (
+            Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-36 rounded-xl" />)
+          )}
+        </div>
+
+        <Card className="mb-6 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold text-slate-900">Open Alerts</h2>
+              {incidents && (
+                <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{openAlerts.length}</span>
+              )}
+            </div>
+            <Link href="/incidents" className="text-sm font-medium text-indigo-600 hover:text-indigo-700">
+              View all incidents →
+            </Link>
+          </div>
+
+          {incidents === null ? (
+            <SkeletonRows rows={3} />
+          ) : openAlerts.length === 0 ? (
+            <EmptyState
+              icon={ShieldCheck}
+              tone="emerald"
+              title="No open alerts, all clear"
+              hint="New alerts appear here within about a minute of being raised."
+            />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {openAlerts.slice(0, OPEN_ALERTS_SHOWN).map((a) => (
+                <li key={a.id}>
                   <Link
-                    href={`/incidents?open=${incident.id}`}
-                    className="flex items-start gap-3 px-4 py-3.5 transition-colors duration-[120ms] hover:bg-accent/40 sm:items-center sm:gap-4 sm:px-5"
+                    href={`/incidents?incident=${a.incidentId}`}
+                    className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-slate-50"
                   >
-                    <SeverityBadge severity={incident.severity} compact className="mt-px sm:hidden" />
-                    <SeverityBadge severity={incident.severity} className="hidden w-[6.5rem] shrink-0 sm:inline-flex" />
+                    <SeverityBadge severity={a.severity} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="truncate text-[14px] font-semibold text-foreground">{incidentTitle(incident.title)}</p>
-                        <IncidentStatusBadge status={incident.status} className="-my-0.5 shrink-0 sm:hidden" />
-                      </div>
-                      <p className="mt-1 flex min-w-0 items-center gap-2 text-[12.5px] text-muted-foreground">
-                        <span className={cn('truncate', where && 'font-mono text-[12px]')}>{where ?? 'Account or IP based'}</span>
-                        <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                          <span aria-hidden>·</span>
-                          {plural(incident.alerts.length, 'alert')}
-                          <span aria-hidden>·</span>
-                          <RelativeTime value={incident.createdAt} />
-                        </span>
+                      <p className="truncate text-sm font-medium text-slate-900">
+                        {a.rule.name}
+                        {a.server && <span className="font-normal text-slate-500"> · {a.server.name}</span>}
                       </p>
+                      <p className="truncate text-xs text-slate-500">{describeAlert(a.rule.ruleType, a.details)}</p>
                     </div>
-                    <IncidentStatusBadge status={incident.status} className="hidden shrink-0 sm:inline-flex" />
+                    <span className="shrink-0 text-xs text-slate-500" title={dateTime(a.createdAt)}>
+                      {timeAgo(a.createdAt)}
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-slate-300" aria-hidden />
                   </Link>
                 </li>
-              );
-            })}
-          </ul>
-          <PanelFooterLink href="/incidents">
-            {open.length > shown.length ? `See all ${open.length} open incidents` : 'All incidents'}
-          </PanelFooterLink>
-        </>
-      )}
-    </Panel>
-  );
-}
-
-// The inner light: filled, or a hollow ring while waiting for a first report.
-// --light-glow feeds the dark-theme glow.
-function lightStyle(color: string, hollow: boolean) {
-  const style: Record<string, string> = { '--light-glow': `color-mix(in oklab, ${color} 60%, transparent)` };
-  if (hollow) style.boxShadow = `inset 0 0 0 1.5px ${color}`;
-  else style.background = color;
-  return style as React.CSSProperties;
-}
-
-// One light per server, problems first. Each light links to its server.
-function FleetLights({ servers }: { servers: ServerRow[] }) {
-  const sorted = [...servers].sort(
-    (a, b) => (SERVER_ORDER[a.status] ?? 1) - (SERVER_ORDER[b.status] ?? 1) || a.name.localeCompare(b.name),
-  );
-  const shown = sorted.slice(0, 60);
-  const big = servers.length <= 16;
-  return (
-    <ul className={cn('flex flex-wrap', big ? 'gap-2' : 'gap-1.5')} aria-label="Servers">
-      {shown.map((server) => {
-        const color = TONE_COLOR[SERVER_TONE[server.status] ?? 'unknown'];
-        const hollow = server.status === 'UNKNOWN';
-        const hint = `${server.name}: ${serverHint(server).toLowerCase()}`;
-        return (
-          <li key={server.id}>
-            <Tooltip content={hint}>
-              <Link
-                href={`/servers/${server.id}`}
-                aria-label={hint}
-                className={cn(
-                  'flex items-center justify-center border transition-transform duration-[120ms] hover:-translate-y-px',
-                  big ? 'size-9 rounded-md' : 'size-4 rounded-[3px]',
-                )}
-                style={{
-                  background: `color-mix(in oklab, ${color} 14%, transparent)`,
-                  borderColor: `color-mix(in oklab, ${color} 45%, transparent)`,
-                }}
-              >
-                <span
-                  className={cn(
-                    big ? 'size-3 rounded-[2px]' : 'size-1.5 rounded-[1px]',
-                    // lights glow in the dark theme only
-                    !hollow && 'dark:shadow-[0_0_6px_var(--light-glow)]',
-                  )}
-                  style={lightStyle(color, hollow)}
-                />
-              </Link>
-            </Tooltip>
-          </li>
-        );
-      })}
-      {servers.length > shown.length && (
-        <li className="self-center text-[12.5px] text-muted-foreground">+{servers.length - shown.length} more</li>
-      )}
-    </ul>
-  );
-}
-
-function FleetPanel({
-  servers,
-  error,
-  onRetry,
-  canAdd,
-}: {
-  servers: ServerRow[] | null;
-  error?: string;
-  onRetry: () => void;
-  canAdd: boolean;
-}) {
-  const attention = (servers ?? [])
-    .filter((s) => s.status !== 'ONLINE')
-    .sort((a, b) => (SERVER_ORDER[a.status] ?? 1) - (SERVER_ORDER[b.status] ?? 1) || a.name.localeCompare(b.name));
-
-  return (
-    <Panel
-      title="Fleet"
-      meta={servers && servers.length > 0 ? plural(servers.length, 'server') : undefined}
-      className="min-w-0 xl:self-start"
-      flush
-    >
-      {!servers ? (
-        error ? (
-          <PanelError what="servers" message={error} onRetry={onRetry} />
-        ) : (
-          <div className="space-y-4 p-4 sm:p-5" role="status" aria-label="Loading">
-            <div className="flex gap-2">
-              {[1, 2, 3, 4, 5].map((i) => (
-                <Skeleton key={i} className="size-9" />
               ))}
-            </div>
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-4 w-1/2" />
-          </div>
-        )
-      ) : servers.length === 0 ? (
-        <EmptyState
-          art="server"
-          title="No servers yet"
-          description="Add a server and start its agent to see it here."
-          className="py-10"
-          action={
-            canAdd && (
-              <Link href="/servers?add=1" className={buttonVariants({ size: 'sm' })}>
-                Add a server
-              </Link>
-            )
-          }
-        />
-      ) : (
-        <>
-          <div className="p-4 sm:p-5">
-            <FleetLights servers={servers} />
-            <div className="mt-5 border-t border-border pt-4">
-              {attention.length === 0 ? (
-                <p className="flex items-center gap-2 text-[13.5px] text-foreground">
-                  <CircleCheck className="size-4 text-status-online" strokeWidth={1.75} aria-hidden />
-                  All servers are reporting.
-                </p>
-              ) : (
-                <>
-                  <p className="text-label">Needs attention</p>
-                  <ul className="mt-2 space-y-0.5">
-                    {attention.slice(0, 5).map((server) => (
-                      <li key={server.id}>
-                        <Link
-                          href={`/servers/${server.id}`}
-                          className="-mx-2 flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-[120ms] hover:bg-accent/40"
-                        >
-                          <StatusDot status={server.status} className="mt-[5px]" />
-                          <span className="min-w-0">
-                            <span className="block truncate font-mono text-[13px] text-foreground">{server.name}</span>
-                            <span className="block text-[12.5px] text-muted-foreground">
-                              {server.status === 'UNKNOWN' ? (
-                                'Waiting for first report'
-                              ) : (
-                                <>
-                                  {serverStatusLabel(server.status)}, last report <RelativeTime value={server.lastHeartbeat} />
-                                </>
-                              )}
-                            </span>
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                  {attention.length > 5 && (
-                    <p className="mt-1 text-[12.5px] text-muted-foreground">and {plural(attention.length - 5, 'more server')}</p>
-                  )}
-                </>
-              )}
-              <p className="mt-4 text-[12.5px] leading-relaxed text-muted-foreground">Offline means no report for over a minute.</p>
-            </div>
-          </div>
-          <PanelFooterLink href="/servers">Manage servers</PanelFooterLink>
-        </>
-      )}
-    </Panel>
-  );
-}
+            </ul>
+          )}
+          {openAlerts.length > OPEN_ALERTS_SHOWN && (
+            <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-500">
+              Showing the newest {OPEN_ALERTS_SHOWN} of {openAlerts.length} open alerts.
+            </p>
+          )}
+        </Card>
 
-function RecentDetectionsPanel({
-  summary,
-  error,
-  onRetry,
-}: {
-  summary: DashboardSummary | null;
-  error?: string;
-  onRetry: () => void;
-}) {
-  return (
-    <Panel title="Recent detections" flush>
-      {!summary ? (
-        error ? (
-          <PanelError what="detections" message={error} onRetry={onRetry} />
-        ) : (
-          <SkeletonRows rows={4} />
-        )
-      ) : summary.recentAlerts.length === 0 ? (
-        <EmptyState
-          title="No detections yet"
-          description="Each time a rule fires, the alert shows up here and joins an incident."
-          className="py-10"
-        />
-      ) : (
-        <ul className="divide-y divide-border">
-          {summary.recentAlerts.map((alert) => {
-            const row = (
-              <>
-                <SeverityBadge severity={alert.rule.severity} compact className="mt-px" />
-                <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-4">
-                  <span className="block truncate text-[14px] font-medium text-foreground sm:w-72 sm:shrink-0">{alert.rule.name}</span>
-                  <span
-                    className={cn(
-                      'mt-0.5 block truncate text-muted-foreground sm:mt-0',
-                      alert.server ? 'font-mono text-[12px]' : 'text-[12.5px]',
+        <Card>
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <h2 className="text-base font-semibold text-slate-900">Organization Members</h2>
+            {canManageMembers && (
+              <button
+                onClick={() => setShowInviteForm(!showInviteForm)}
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+              >
+                <UserPlus className="size-4" aria-hidden />
+                Invite Member
+              </button>
+            )}
+          </div>
+
+          {showInviteForm && (
+            <form onSubmit={handleInvite} className="flex flex-wrap items-end gap-3 border-b border-slate-100 bg-slate-50 px-5 py-4">
+              <div className="min-w-56 flex-1">
+                <label className="block text-xs font-medium text-slate-600">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  className={`mt-1 w-full bg-white ${INPUT}`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Role</label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
+                  className={`mt-1 bg-white ${INPUT}`}
+                >
+                  {ROLES.filter((r) => r !== 'OWNER').map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={inviting}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {inviting ? 'Sending...' : 'Send Invite'}
+              </button>
+            </form>
+          )}
+
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3">Email</th>
+                <th className="px-5 py-3">Role</th>
+                <th className="px-5 py-3">Joined</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {members.map((m) => (
+                <tr key={m.id} className="hover:bg-slate-50">
+                  <td className="px-5 py-3 text-slate-900">{m.email}</td>
+                  <td className="px-5 py-3">
+                    {canManageMembers && m.role !== 'OWNER' ? (
+                      <select
+                        value={m.role}
+                        onChange={(e) => handleRoleChange(m.id, e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:border-indigo-500 focus:outline-none"
+                      >
+                        {ROLES.filter((r) => r !== 'OWNER').map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">{m.role}</span>
                     )}
-                  >
-                    {alert.server?.name ?? 'Account or IP based'}
-                  </span>
-                </span>
-                <RelativeTime value={alert.createdAt} className="shrink-0 text-[12.5px] tabular-nums text-muted-foreground" />
-              </>
-            );
-            const rowClass = 'flex items-start gap-3 px-4 py-3 sm:items-center sm:gap-4 sm:px-5';
-            return (
-              <li key={alert.id}>
-                {alert.incidentId ? (
-                  <Link
-                    href={`/incidents?open=${alert.incidentId}`}
-                    className={cn(rowClass, 'transition-colors duration-[120ms] hover:bg-accent/40')}
-                  >
-                    {row}
-                  </Link>
-                ) : (
-                  <div className={rowClass}>{row}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-type Dashboard = ReturnType<typeof useDashboardData>;
-
-function DashboardContent({ dashboard }: { dashboard: Dashboard }) {
-  const { user } = useAuth();
-  const toast = useToast();
-  const { data, errors, updatedAt, retry, reload } = dashboard;
-  const [addingRules, setAddingRules] = useState(false);
-  const [reminderHidden, setReminderHidden] = useStoredFlag(user ? `setupReminderHidden:${user.organizationId}` : null);
-  const { servers, incidents, rules, members, summary } = data;
-
-  const canAddServers = canManageServers(user?.role);
-  const canAddRules = canManageSecurity(user?.role);
-  const canInvite = canManageTeam(user?.role);
-
-  async function addRecommendedRules() {
-    setAddingRules(true);
-    const existing = new Set((rules ?? []).map((r) => r.name.toLowerCase()));
-    const missing = RULE_TEMPLATES.filter((t) => !existing.has(t.name.toLowerCase()));
-    const results = await Promise.allSettled(missing.map((t) => apiClient.post('/rules', templatePayload(t))));
-    const added = results.filter((r) => r.status === 'fulfilled').length;
-    const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failure) {
-      toast.error(added ? `Added ${added} of ${missing.length} rules` : "Couldn't add the rules", friendlyError(failure.reason));
-    } else {
-      toast.success(`Added ${plural(added, 'rule')}`, 'They are checked every 30 seconds.');
-    }
-    await Promise.all([reload('rules'), reload('summary')]);
-    setAddingRules(false);
-  }
-
-  const firstWaiting = servers?.find((s) => s.status === 'UNKNOWN');
-  const hasServers = !!servers && servers.length > 0;
-  const steps: SetupStep[] = [
-    {
-      key: 'server',
-      title: 'Add your first server',
-      description: 'Give it a name. You get a key for its agent straight away.',
-      done: hasServers,
-      action: canAddServers && (
-        <Link href="/servers?add=1" className={buttonVariants({ size: 'sm' })}>
-          Add a server
-        </Link>
-      ),
-      note: 'Ask an owner, admin or DevOps engineer to add one.',
-    },
-    {
-      key: 'agent',
-      title: 'Start the agent',
-      description: 'Run the agent on the server with its key. It reports every 10 seconds and the server turns online here.',
-      done: !!servers?.some((s) => s.status !== 'UNKNOWN' || s.lastHeartbeat),
-      action: hasServers && (
-        <Link href={firstWaiting ? `/servers/${firstWaiting.id}` : '/servers'} className={buttonVariants({ size: 'sm', variant: 'outline' })}>
-          See how to start it
-        </Link>
-      ),
-      note: 'Add a server first.',
-    },
-    {
-      key: 'rules',
-      title: 'Turn on detection rules',
-      description:
-        rules && rules.length > 0
-          ? 'You have rules, but all of them are off.'
-          : 'Rules check your servers and sign-ins every 30 seconds. Start with the six recommended ones.',
-      done: !!rules?.some((r) => r.isActive),
-      action:
-        canAddRules &&
-        (rules && rules.length > 0 ? (
-          <Link href="/rules" className={buttonVariants({ size: 'sm' })}>
-            Turn on rules
-          </Link>
-        ) : (
-          <>
-            <Button size="sm" onClick={addRecommendedRules} disabled={addingRules || !rules}>
-              {addingRules ? 'Adding rules…' : 'Add the recommended rules'}
-            </Button>
-            <Link href="/rules" className={buttonVariants({ size: 'sm', variant: 'ghost' })}>
-              Choose rules
-            </Link>
-          </>
-        )),
-      note: 'Ask an owner, admin or security analyst to turn on rules.',
-    },
-    {
-      key: 'team',
-      title: 'Invite your team',
-      description: 'Add the people who look after these servers, each with their own role.',
-      done: !!members && members.length > 1,
-      action: canInvite && (
-        <Link href="/settings?invite=1" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
-          Invite people
-        </Link>
-      ),
-      note: 'Owners and admins can invite people.',
-    },
-  ];
-
-  // First run: nothing to monitor yet, so the checklist is the whole page.
-  // Incidents not tied to a server (sign-in attacks) still get the normal view.
-  const firstRun = servers?.length === 0 && incidents?.length === 0;
-  const setupOpen = !!servers && !!rules && !!members && steps.some((s) => !s.done);
-  const liveFailed = LIVE.find((name) => errors[name]);
-  const hasLiveData = LIVE.some((name) => data[name] !== null);
-
-  if (!hasLiveData && LIVE.every((name) => errors[name])) {
-    return (
-      <Panel>
-        <EmptyState
-          icon={AlertCircle}
-          tone="error"
-          title="Couldn't load the dashboard"
-          description={`${errors[LIVE[0]]} The page keeps trying every 15 s.`}
-          action={
-            <Button size="sm" variant="outline" onClick={retry}>
-              Try again
-            </Button>
-          }
-        />
-      </Panel>
-    );
-  }
-
-  return (
-    <div className="space-y-5 sm:space-y-6">
-      {liveFailed && hasLiveData && (
-        <Notice
-          tone="error"
-          action={
-            <Button size="xs" variant="outline" onClick={retry}>
-              Try again
-            </Button>
-          }
-        >
-          {errors[liveFailed] === NETWORK_ERROR_MESSAGE ? "Can't reach InfraSentinel." : errors[liveFailed]}{' '}
-          {updatedAt ? `Showing data from ${formatTime(updatedAt)}, retrying every 15 s.` : 'Retrying every 15 s.'}
-        </Notice>
-      )}
-
-      {firstRun ? (
-        <SetupChecklist steps={steps} />
-      ) : (
-        <>
-          {setupOpen && !reminderHidden && <SetupReminder steps={steps} onDismiss={() => setReminderHidden(true)} />}
-          <StatusStrip data={data} failed={errors} />
-          <div className="grid gap-5 sm:gap-6 xl:grid-cols-3">
-            <OpenIncidentsPanel incidents={incidents} error={errors.incidents} onRetry={retry} className="min-w-0 xl:col-span-2" />
-            <FleetPanel servers={servers} error={errors.servers} onRetry={retry} canAdd={canAddServers} />
-          </div>
-          <RecentDetectionsPanel summary={summary} error={errors.summary} onRetry={retry} />
-        </>
-      )}
-
+                  </td>
+                  <td className="px-5 py-3 text-slate-500">{new Date(m.createdAt).toLocaleDateString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
     </div>
-  );
-}
-
-// Organization name and the live indicator under the page title.
-function DashboardMeta({ dashboard }: { dashboard: Dashboard }) {
-  const { orgName } = useShellState();
-  const { errors, updatedAt } = dashboard;
-  const failed = LIVE.some((name) => errors[name]);
-  if (!orgName && !updatedAt && !failed) return null;
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {orgName && <span className="font-medium text-foreground/80">{orgName}</span>}
-      {orgName && (updatedAt || failed) && <span aria-hidden className="h-3.5 w-px bg-border-strong" />}
-      {(updatedAt || failed) && <LiveIndicator state={failed ? 'paused' : 'live'} every="15 s" updatedAt={updatedAt} />}
-    </span>
-  );
-}
-
-function DashboardShell() {
-  const dashboard = useDashboardData();
-  return (
-    <AppShell title="Dashboard" meta={<DashboardMeta dashboard={dashboard} />}>
-      <DashboardContent dashboard={dashboard} />
-    </AppShell>
   );
 }
 
 export default function DashboardPage() {
   return (
     <ProtectedRoute>
-      <DashboardShell />
+      <DashboardContent />
     </ProtectedRoute>
   );
 }

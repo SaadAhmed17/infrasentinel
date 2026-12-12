@@ -4,68 +4,43 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * InfraSentinel design system
- * Two themes with their own character, built from the brand logo
- * (night navy, slate, steel, teal):
- *   light  "Blueprint"  paper-grey canvas, drafting grid, ink type
- *   dark   "Night Ops"  deep navy, teal aurora, HUD hairlines
- * Components only use these tokens, never raw colours.
- */
-
 @theme inline {
-  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
-  --font-display: var(--font-unbounded), var(--font-geist), ui-sans-serif, sans-serif;
-  --font-heading: var(--font-display);
-
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary-bright: var(--primary-bright);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-surface-3: var(--surface-3);
-  --color-hud: var(--hud);
-
-  --color-sev-critical: var(--sev-critical);
-  --color-sev-high: var(--sev-high);
-  --color-sev-medium: var(--sev-medium);
-  --color-sev-low: var(--sev-low);
-  --color-status-online: var(--status-online);
-  --color-status-offline: var(--status-offline);
-  --color-status-unknown: var(--status-unknown);
-
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-grid: var(--chart-grid);
-
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
+  /* --font-inter is set on <html> by next/font in layout.tsx (self-hosted, no network at runtime).
+     This used to read var(--font-sans), which refers to itself, so every page fell back to a serif font. */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
-
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -75,345 +50,329 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-@theme {
-  --ease-out-soft: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --animate-fade-up: fade-up 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  --animate-rack-blink: rack-blink 1.4s ease-in-out infinite;
-  --animate-status-ping: status-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
-
-  @keyframes fade-up {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  @keyframes rack-blink {
-    0%,
-    100% {
-      opacity: 0.25;
-    }
-    50% {
-      opacity: 1;
-    }
-  }
-  @keyframes status-ping {
-    0% {
-      transform: scale(1);
-      opacity: 0.55;
-    }
-    80%,
-    100% {
-      transform: scale(2.6);
-      opacity: 0;
-    }
-  }
-}
-
-/* ---------- Light: "Blueprint" ---------- */
 :root {
-  --radius: 0.5rem;
-
-  --background: #e8edf0;
-  --foreground: #0b1724;
-  --card: #f7f9fa;
-  --card-foreground: #0b1724;
-  --popover: #ffffff;
-  --popover-foreground: #0b1724;
-  --primary: #0a736c;
-  --primary-foreground: #ffffff;
-  /* light theme: the "bright" accent is a deeper teal so small accent text stays readable (≥ 5:1) */
-  --primary-bright: #08625c;
-  --secondary: #dde5e9;
-  --secondary-foreground: #0b1724;
-  --muted: #dde5e9;
-  --muted-foreground: #4a5d6e;
-  --accent: #d9e7e8;
-  --accent-foreground: #0b1724;
-  --destructive: #b8123a;
-  --border: rgb(11 23 36 / 0.12);
-  --border-strong: rgb(11 23 36 / 0.26);
-  /* form field outlines: >= 3:1 against their background (WCAG 1.4.11) */
-  --input: rgb(11 23 36 / 0.46);
-  --ring: #0a736c;
-
-  --surface: #f7f9fa;
-  --surface-2: #ffffff;
-  --surface-3: #dde5e9;
-  /* corner brackets on the one key panel of a page: teal ink, not blue */
-  --hud: #0a736c;
-
-  /* text colours checked at ≥ 5:1 on their own tinted badge background */
-  --sev-critical: #b8123a;
-  --sev-high: #a83a09;
-  --sev-medium: #8a5406;
-  --sev-low: #185f9f;
-  --status-online: #0a7550;
-  --status-offline: #b8123a;
-  --status-unknown: #556275;
-
-  /* chart series, checked with the dataviz validator (chroma, lightness band, colour-blind separation, 3:1) */
-  --chart-1: #018e7d;
-  --chart-2: #3b5bd4;
-  --chart-grid: rgb(11 23 36 / 0.08);
-
-  --sidebar: #f1f4f6;
-  --sidebar-foreground: #0b1724;
-  --sidebar-primary: #0a736c;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e1e8ec;
-  --sidebar-accent-foreground: #0b1724;
-  --sidebar-border: rgb(11 23 36 / 0.12);
-  --sidebar-ring: #0a736c;
-
-  --logo-ribbon: #149a91;
-  --logo-body: #22395a;
-  --logo-pillar-a: #2b4366;
-  --logo-pillar-b: #6a88a3;
-  --logo-window: #f7f9fa;
-  --wordmark-strong: #0b1724;
-  --wordmark-soft: #0a736c;
-
-  --grid-line: rgb(11 23 36 / 0.045);
-  --grid-line-major: rgb(47 79 224 / 0.08);
-  --shadow-panel: 0 1px 2px rgb(11 23 36 / 0.05);
-
-  /* pixel skyline on the sign-in pages: an ink print on blueprint paper */
-  --scene-star: rgb(11 23 36 / 0.18);
-  --scene-sun-1: #a6e6df;
-  --scene-sun-2: #4fbfb5;
-  --scene-sun-3: #1f8f93;
-  --scene-far: #d3dde4;
-  --scene-rack: #64768f;
-  --scene-rack-edge: #2b4366;
-  --scene-rack-line: #e8edf0;
-  --scene-led-ok: #2ed3c3;
-  --scene-led-warn: #f2c14e;
-  --scene-led-alert: #ff5c7a;
-  --scene-ground: #d3dde4;
-  --scene-ground-line: #bccbd6;
-  --scene-horizon: #0a736c;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%234a5d6e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
 }
 
-/* ---------- Dark: "Night Ops" ---------- */
 .dark {
-  --background: #070c13;
-  --foreground: #e6eef3;
-  --card: #0d1520;
-  --card-foreground: #e6eef3;
-  --popover: #101a27;
-  --popover-foreground: #e6eef3;
-  --primary: #2cb3aa;
-  --primary-foreground: #021614;
-  --primary-bright: #4fd6cb;
-  --secondary: #16212f;
-  --secondary-foreground: #e6eef3;
-  --muted: #121c2a;
-  --muted-foreground: #8ea2b5;
-  --accent: #132332;
-  --accent-foreground: #e6eef3;
-  --destructive: #ff4d6d;
-  --border: rgb(148 178 204 / 0.11);
-  --border-strong: rgb(148 178 204 / 0.22);
-  --input: rgb(148 178 204 / 0.5);
-  --ring: #4fd6cb;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
 
-  --surface: #0d1520;
-  --surface-2: #121c2a;
-  --surface-3: #18263a;
-  --hud: #4fd6cb;
+/*
+ * Dark theme. The pages are written with Tailwind's light colours (bg-white, text-slate-900,
+ * bg-red-50 ...). Every Tailwind colour reads a CSS variable, so instead of adding a dark
+ * version to each class in every file, the palette is redefined once here while <html> has
+ * the "dark" class (set by components/theme-toggle.tsx and the script in layout.tsx):
+ *   - the slate (grey) scale is flipped: light greys become dark backgrounds, dark greys light text;
+ *   - the pale tints (50, 100, 200) become see-through tints, and the dark text shades
+ *     (700, 800, 900) become light ones;
+ *   - a few classes whose shade must not flip (white cards, 600 text, button hovers) get a
+ *     direct override below.
+ * Every area follows the theme, so nothing needs to stay dark in light mode.
+ */
+.dark {
+  color-scheme: dark;
+  --background: oklch(15.5% 0.035 265);
+  --card: oklch(20.8% 0.042 265.755);
+  --popover: oklch(20.8% 0.042 265.755);
 
-  --sev-critical: #ff4d6d;
-  --sev-high: #ff8f3f;
-  --sev-medium: #f2c14e;
-  --sev-low: #4fb3e8;
-  --status-online: #3ddc97;
-  --status-offline: #ff4d6d;
-  --status-unknown: #7c8fa3;
+  --color-slate-50: oklch(15.5% 0.035 265);
+  --color-slate-100: oklch(25.5% 0.04 262);
+  --color-slate-200: oklch(30.5% 0.042 260);
+  --color-slate-300: oklch(40% 0.044 257);
+  --color-slate-400: oklch(58% 0.04 257);
+  --color-slate-500: oklch(70.4% 0.04 256.788);
+  --color-slate-600: oklch(78% 0.032 255);
+  --color-slate-700: oklch(86.9% 0.022 252.894);
+  --color-slate-800: oklch(92.9% 0.013 255.508);
+  --color-slate-900: oklch(96.8% 0.007 247.896);
+  --color-slate-950: oklch(98.4% 0.003 247.858);
 
-  --chart-1: #06a89d;
-  --chart-2: #6082e9;
-  --chart-grid: rgb(148 178 204 / 0.09);
+  --color-red-50: oklch(63.7% 0.237 25.331 / 0.12);
+  --color-red-100: oklch(63.7% 0.237 25.331 / 0.2);
+  --color-red-200: oklch(63.7% 0.237 25.331 / 0.3);
+  --color-red-700: oklch(80.8% 0.114 19.571);
+  --color-red-800: oklch(88.5% 0.062 18.334);
+  --color-red-900: oklch(93.6% 0.032 17.717);
 
-  --sidebar: #0a111a;
-  --sidebar-foreground: #e6eef3;
-  --sidebar-primary: #2cb3aa;
-  --sidebar-primary-foreground: #021614;
-  --sidebar-accent: #121d2b;
-  --sidebar-accent-foreground: #e6eef3;
-  --sidebar-border: rgb(148 178 204 / 0.1);
-  --sidebar-ring: #4fd6cb;
+  --color-orange-50: oklch(70.5% 0.213 47.604 / 0.12);
+  --color-orange-100: oklch(70.5% 0.213 47.604 / 0.2);
+  --color-orange-200: oklch(70.5% 0.213 47.604 / 0.3);
+  --color-orange-700: oklch(83.7% 0.128 66.29);
+  --color-orange-800: oklch(90.1% 0.076 70.697);
+  --color-orange-900: oklch(95.4% 0.038 75.164);
 
-  --logo-ribbon: #2cb3aa;
-  --logo-body: #27416a;
-  --logo-pillar-a: #2f4b73;
-  --logo-pillar-b: #5b7c99;
-  --logo-window: #0a111a;
-  --wordmark-strong: #f2f6f7;
-  --wordmark-soft: #bdeee9;
+  --color-amber-50: oklch(76.9% 0.188 70.08 / 0.12);
+  --color-amber-100: oklch(76.9% 0.188 70.08 / 0.2);
+  --color-amber-200: oklch(76.9% 0.188 70.08 / 0.3);
+  --color-amber-700: oklch(87.9% 0.169 91.605);
+  --color-amber-800: oklch(92.4% 0.12 95.746);
+  --color-amber-900: oklch(96.2% 0.059 95.617);
 
-  --grid-line: rgb(148 178 204 / 0.045);
-  --grid-line-major: rgb(79 214 203 / 0.06);
-  --shadow-panel: 0 1px 0 rgb(255 255 255 / 0.02) inset, 0 18px 40px -24px rgb(0 0 0 / 0.8);
+  --color-emerald-50: oklch(69.6% 0.17 162.48 / 0.12);
+  --color-emerald-100: oklch(69.6% 0.17 162.48 / 0.2);
+  --color-emerald-200: oklch(69.6% 0.17 162.48 / 0.3);
+  --color-emerald-700: oklch(84.5% 0.143 164.978);
+  --color-emerald-800: oklch(90.5% 0.093 164.15);
+  --color-emerald-900: oklch(95% 0.052 163.051);
 
-  /* pixel skyline on the sign-in pages: server racks at night */
-  --scene-star: rgb(190 214 232 / 0.55);
-  --scene-sun-1: #8ff3e8;
-  --scene-sun-2: #2cb3aa;
-  --scene-sun-3: #1b5f7a;
-  --scene-far: #0e1b29;
-  --scene-rack: #0a1420;
-  --scene-rack-edge: #1f3a52;
-  --scene-rack-line: #050a10;
-  --scene-led-ok: #4fd6cb;
-  --scene-led-warn: #f2c14e;
-  --scene-led-alert: #ff4d6d;
-  --scene-ground: #071019;
-  --scene-ground-line: #0f2132;
-  --scene-horizon: #2cb3aa;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238ea2b5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  --color-teal-50: oklch(70.4% 0.14 182.503 / 0.12);
+  --color-teal-100: oklch(70.4% 0.14 182.503 / 0.2);
+  --color-teal-200: oklch(70.4% 0.14 182.503 / 0.3);
+  --color-teal-700: oklch(85.5% 0.138 181.071);
+  --color-teal-800: oklch(91% 0.096 180.426);
+  --color-teal-900: oklch(95.3% 0.051 180.801);
+
+  --color-indigo-50: oklch(58.5% 0.233 277.117 / 0.14);
+  --color-indigo-100: oklch(58.5% 0.233 277.117 / 0.22);
+  --color-indigo-200: oklch(58.5% 0.233 277.117 / 0.35);
+  --color-indigo-700: oklch(78.5% 0.115 274.713);
+  --color-indigo-800: oklch(87% 0.065 274.039);
+  --color-indigo-900: oklch(93% 0.034 272.788);
+
+  --color-cyan-50: oklch(71.5% 0.143 215.221 / 0.12);
+  --color-cyan-100: oklch(71.5% 0.143 215.221 / 0.2);
+  --color-cyan-200: oklch(71.5% 0.143 215.221 / 0.3);
+  --color-cyan-700: oklch(86.5% 0.127 207.078);
+  --color-cyan-800: oklch(91.7% 0.08 205.041);
+  --color-cyan-900: oklch(95.6% 0.045 203.388);
+
+  --color-violet-50: oklch(60.6% 0.25 292.717 / 0.14);
+  --color-violet-100: oklch(60.6% 0.25 292.717 / 0.22);
+  --color-violet-200: oklch(60.6% 0.25 292.717 / 0.35);
+  --color-violet-700: oklch(81.1% 0.111 293.571);
+  --color-violet-800: oklch(89.4% 0.057 293.283);
+  --color-violet-900: oklch(94.3% 0.029 294.588);
+}
+
+/*
+ * Direct overrides. They sit in the utilities layer after Tailwind's own classes, and
+ * :where(.dark) adds no specificity, so they replace the plain class but a hover: or
+ * focus: class on the same element still wins (rows keep their hover colour).
+ */
+@layer utilities {
+  /* Cards: bg-white would stay white, because --color-white also colours white text. */
+  :where(.dark) .bg-white {
+    background-color: var(--card);
+  }
+  /* 600 text is used for links and numbers; too dark on a dark card, so use the 400 shade. */
+  :where(.dark) .text-indigo-600,
+  :where(.dark) .hover\:text-indigo-600:hover {
+    color: oklch(67.3% 0.182 276.935);
+  }
+  :where(.dark) .text-red-600 {
+    color: oklch(70.4% 0.191 22.216);
+  }
+  :where(.dark) .text-orange-600 {
+    color: oklch(75% 0.183 55.934);
+  }
+  :where(.dark) .text-amber-600 {
+    color: oklch(82.8% 0.189 84.429);
+  }
+  :where(.dark) .text-emerald-600 {
+    color: oklch(76.5% 0.177 163.223);
+  }
+  :where(.dark) .text-violet-600 {
+    color: oklch(70.2% 0.183 293.541);
+  }
+  :where(.dark) .text-cyan-600 {
+    color: oklch(78.9% 0.154 211.53);
+  }
+  /* Light text on an indigo-600 button or chip keeps its light shade. */
+  :where(.dark) .text-indigo-100 {
+    color: oklch(93% 0.034 272.788);
+  }
+  /* Indigo buttons darken to 700 on hover, which is now a light shade: use 500 instead. */
+  :where(.dark) .hover\:bg-indigo-700:hover {
+    background-color: oklch(58.5% 0.233 277.117);
+  }
+}
+/* Chart grid and axis lines (recharts draws them with light-grey attributes). */
+.dark .recharts-cartesian-grid line,
+.dark .recharts-cartesian-axis-line {
+  stroke: oklch(30.5% 0.042 260);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
-  html {
-    @apply font-sans antialiased;
-    color-scheme: light;
-  }
-  html.dark {
-    color-scheme: dark;
-  }
   body {
     @apply bg-background text-foreground;
-    font-feature-settings: "ss01", "cv11";
   }
-  h1,
-  h2,
-  h3 {
-    text-wrap: balance;
-  }
-  p {
-    text-wrap: pretty;
-  }
-  ::selection {
-    background: color-mix(in srgb, var(--primary) 28%, transparent);
-  }
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
+  html {
+    @apply font-sans;
+    /* Header links on the home page scroll to their section; the sticky header is 4rem tall. */
+    scroll-behavior: smooth;
+    scroll-padding-top: 4.5rem;
   }
 }
 
-/* Small label for field labels, column heads and captions. Sentence case. */
-@utility text-label {
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  line-height: 1.3;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--muted-foreground);
+/*
+ * Public home page animations. Each one runs only when the visitor's system does not ask for
+ * reduced motion; otherwise everything is shown still and fully visible.
+ */
+@keyframes is-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(40px, -30px) scale(1.1);
+  }
 }
-
-/* Native <select> with a themed chevron. */
-@utility select-chevron {
-  appearance: none;
-  background-image: var(--chevron);
-  background-repeat: no-repeat;
-  background-position: right 0.7rem center;
-  background-size: 1rem;
-  padding-right: 2.25rem;
+@keyframes is-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
 }
-
-/* ---------- Page backdrop ---------- */
-.app-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
+@keyframes is-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
-.app-backdrop__grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(var(--grid-line-major) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line-major) 1px, transparent 1px);
-  background-size:
-    24px 24px,
-    24px 24px,
-    120px 120px,
-    120px 120px;
-  background-position: -1px -1px;
-}
-.app-backdrop__aurora {
-  display: none;
-}
-.dark .app-backdrop__grid {
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, black 0%, transparent 75%);
-}
-.dark .app-backdrop__aurora {
-  display: block;
-  position: absolute;
-  inset: -20%;
-  background:
-    radial-gradient(38% 34% at 22% 12%, rgb(44 179 170 / 0.2), transparent 70%),
-    radial-gradient(34% 30% at 78% 8%, rgb(52 94 214 / 0.18), transparent 70%),
-    radial-gradient(30% 28% at 62% 92%, rgb(124 77 255 / 0.1), transparent 70%);
-  filter: blur(30px);
-  animation: aurora-drift 40s ease-in-out infinite alternate;
-}
-.app-backdrop--plain .app-backdrop__grid {
-  display: none;
-}
-.dark .app-backdrop--plain .app-backdrop__aurora {
-  inset: -20% -20% auto;
-  height: 60vh;
-  opacity: 0.5;
-}
-.dark .app-backdrop--bold .app-backdrop__aurora {
-  background:
-    radial-gradient(42% 38% at 20% 14%, rgb(44 179 170 / 0.32), transparent 70%),
-    radial-gradient(36% 32% at 80% 10%, rgb(52 94 214 / 0.28), transparent 70%),
-    radial-gradient(34% 30% at 60% 96%, rgb(124 77 255 / 0.16), transparent 70%);
-}
-
-@keyframes aurora-drift {
+@keyframes is-ring {
   0% {
-    transform: translate3d(-2%, -1%, 0) scale(1);
+    transform: scale(0.7);
+    opacity: 0.7;
   }
   100% {
-    transform: translate3d(2%, 2%, 0) scale(1.08);
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes is-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+/* Faint grid behind the hero, fading out towards the edges (readable on light and dark). */
+.hero-grid {
+  background-image:
+    linear-gradient(to right, rgb(100 116 139 / 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(100 116 139 / 0.11) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 75%);
+}
+
+/* Soft indigo and cyan light at the left and right edges of a section, so wide screens do not
+   show flat empty margins. Transparent colours, so it suits both themes. */
+.section-glow {
+  background-image:
+    radial-gradient(36rem 28rem at 0% 15%, rgb(99 102 241 / 0.07), transparent 70%),
+    radial-gradient(36rem 28rem at 100% 85%, rgb(34 211 238 / 0.07), transparent 70%);
+}
+
+/* Fade-in on scroll (components/landing/reveal.tsx sets data-shown). */
+.reveal {
+  transition:
+    opacity 0.7s ease-out,
+    transform 0.7s ease-out;
+}
+.reveal[data-shown='false'] {
+  opacity: 0;
+  transform: translateY(18px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .anim-drift {
+    animation: is-drift 18s ease-in-out infinite;
+  }
+  .anim-drift-slow {
+    animation: is-drift 26s ease-in-out infinite reverse;
+  }
+  .anim-dash {
+    animation: is-dash 1.6s linear infinite;
+  }
+  .anim-spin-slow {
+    animation: is-spin 9s linear infinite;
+  }
+  .anim-ring {
+    animation: is-ring 3s ease-out infinite;
+  }
+  .anim-float {
+    animation: is-float 6s ease-in-out infinite;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  html {
+    scroll-behavior: auto;
   }
-  /* blinking lights, pings and the aurora stay still (lights steady on) */
-  .animate-rack-blink,
-  .animate-status-ping,
-  .app-backdrop__aurora {
-    animation: none !important;
+  .reveal,
+  .reveal[data-shown='false'] {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
-  .animate-status-ping {
+  /* Data pulses moving along the hero's network lines (SVG animations, not CSS). */
+  .hero-pulse {
     display: none;
   }
 }

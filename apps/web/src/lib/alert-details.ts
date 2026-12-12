@@ -1,86 +1,83 @@
-// Turns an alert's raw `details` JSON (written by the rule engine) into rows
-// people can read: "Time since last report: 27 min" instead of
-// "secondsSinceLastHeartbeat 1633".
-import { formatDateTime, formatDuration, formatNumber } from './format';
-import { EVENT_TYPES, GROUP_BY_FIELDS, METRIC_FIELDS, labelOf } from './rule-format';
+// Turns an alert's raw `details` JSON (written by the API's rule engine) into one plain
+// sentence for the Incidents page. Each rule type stores different fields; anything
+// unexpected falls back to "key: value" pairs so no information is hidden.
 
-export interface DetailRow {
-  label: string;
-  value: string;
-  /** Machine data (IPs, usernames, commands) is shown in the mono face. */
-  mono?: boolean;
-}
+type Details = Record<string, unknown>;
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
-
-const REASONS: Record<string, string> = {
-  unapproved_user: 'User is not on the approved list',
-  outside_business_hours: 'Outside business hours',
+const METRIC_LABELS: Record<string, { label: string; unit: string }> = {
+  CPU_USAGE: { label: 'CPU usage', unit: '%' },
+  MEM_USAGE: { label: 'Memory usage', unit: '%' },
+  DISK_USAGE: { label: 'Disk usage', unit: '%' },
+  NETWORK_IN: { label: 'Network in', unit: ' B/s' },
+  NETWORK_OUT: { label: 'Network out', unit: ' B/s' },
+  DISK_READ_RATE: { label: 'Disk read rate', unit: ' B/s' },
+  DISK_WRITE_RATE: { label: 'Disk write rate', unit: ' B/s' },
+  PROCESS_COUNT: { label: 'Process count', unit: '' },
+  LOAD_AVERAGE: { label: 'Load average', unit: '' },
 };
 
-// Known keys, in the order they read best. Anything else falls back to a
-// generic label and value below.
-const KNOWN: Record<string, { label: string; format?: (value: unknown, all: Record<string, unknown>) => string; mono?: boolean }> = {
-  value: { label: 'Value', format: (v, all) => `${trim(v)}${unitOf(all)}` },
-  threshold: { label: 'Threshold', format: (v, all) => (all.metricField ? `${trim(v)}${unitOf(all)}` : trim(v)) },
-  metricField: { label: 'Metric', format: (v) => labelOf(METRIC_FIELDS, String(v)) },
-  reconstructionError: { label: 'Reconstruction error', format: (v) => trim(v), mono: true },
-  detectionMethod: { label: 'Model', format: (v) => (v === 'LSTM-Autoencoder' ? 'LSTM autoencoder' : String(v)) },
-  lastHeartbeat: { label: 'Last report', format: (v) => formatDateTime(String(v), true) },
-  secondsSinceLastHeartbeat: { label: 'Time since last report', format: (v) => formatDuration(Number(v)) },
-  eventType: { label: 'Event', format: (v) => labelOf(EVENT_TYPES, String(v)) },
-  groupByField: { label: 'Counted per', format: (v) => labelOf(GROUP_BY_FIELDS, String(v)) },
-  groupValue: { label: 'From', mono: true },
-  count: { label: 'Events', format: (v) => formatNumber(Number(v)) },
-  totalFailures: { label: 'Failed logins', format: (v) => formatNumber(Number(v)) },
-  distinctIpCount: { label: 'IP addresses', format: (v) => formatNumber(Number(v)) },
-  ipAddresses: { label: 'From', format: (v) => (Array.isArray(v) ? v.join(', ') : String(v)), mono: true },
-  email: { label: 'Account', mono: true },
-  username: { label: 'User', mono: true },
-  command: { label: 'Command', mono: true },
-  reason: { label: 'Why', format: (v) => REASONS[String(v)] ?? String(v) },
-  outcome: { label: 'Outcome', format: (v) => (v === 'SUCCESS' ? 'Succeeded' : v === 'FAILURE' ? 'Failed' : String(v)) },
-  lastEventAt: { label: 'Last event', format: (v) => formatDateTime(String(v), true) },
-};
-// internal ids that mean nothing to a reader
-const HIDDEN = new Set(['eventId']);
+// Bookkeeping fields used by auto-resolve, shown separately (or not at all).
+const INTERNAL_FIELDS = new Set(['lastSeenAt', 'autoResolvedAt']);
 
-function trim(v: unknown) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return String(v);
-  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(n < 1 ? 4 : 1)));
+function num(v: unknown, digits = 1): string {
+  return typeof v === 'number' ? Number(v.toFixed(digits)).toString() : String(v);
 }
 
-function unitOf(all: Record<string, unknown>) {
-  const unit = METRIC_FIELDS.find((m) => m.value === all.metricField)?.unit;
-  return unit === '%' ? '%' : unit ? ` ${unit}` : '';
+function bytesPerSecond(v: unknown): string {
+  if (typeof v !== 'number') return String(v);
+  if (v >= 1024 * 1024) return `${num(v / (1024 * 1024))} MB/s`;
+  if (v >= 1024) return `${num(v / 1024)} KB/s`;
+  return `${num(v)} B/s`;
 }
 
-function sentenceCase(key: string) {
-  const words = key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim().toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+function duration(seconds: unknown): string {
+  if (typeof seconds !== 'number') return String(seconds);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days} d ${hours} h`;
+  if (hours > 0) return `${hours} h ${minutes} min`;
+  return minutes > 0 ? `${minutes} min` : `${seconds} s`;
 }
 
-function genericValue(value: unknown): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'number') return trim(value);
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  if (typeof value === 'string' && ISO_DATE.test(value)) return formatDateTime(value, true);
-  if (Array.isArray(value)) return value.map((v) => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ');
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+function fallback(d: Details): string {
+  return Object.entries(d)
+    .filter(([k]) => !INTERNAL_FIELDS.has(k))
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join(', ');
 }
 
-export function alertDetailRows(details: Record<string, unknown> | null | undefined): DetailRow[] {
-  if (!details) return [];
-  const known = Object.keys(KNOWN).filter((key) => key in details);
-  const rest = Object.keys(details).filter((key) => !(key in KNOWN) && !HIDDEN.has(key));
-  return [
-    ...known.map((key) => {
-      const { label, format, mono } = KNOWN[key];
-      const value = details[key];
-      return { label, value: value === null || value === undefined ? '—' : format ? format(value, details) : String(value), mono };
-    }),
-    ...rest.map((key) => ({ label: sentenceCase(key), value: genericValue(details[key]) })),
-  ];
+export function describeAlert(ruleType: string, details: unknown): string {
+  const d: Details = details && typeof details === 'object' && !Array.isArray(details) ? (details as Details) : {};
+  switch (ruleType) {
+    case 'METRIC_THRESHOLD': {
+      const m = METRIC_LABELS[String(d.metricField)];
+      if (!m || d.value === undefined) break;
+      // details do not store the operator (greater or less than), so the wording stays neutral
+      const show = (v: unknown) => (m.unit === ' B/s' ? bytesPerSecond(v) : `${num(v)}${m.unit}`);
+      return `${m.label} ${show(d.value)} (rule threshold ${show(d.threshold)})`;
+    }
+    case 'ANOMALY_DETECTION':
+      if (d.reconstructionError === undefined) break;
+      return `LSTM reconstruction error ${num(d.reconstructionError, 4)}, above the threshold of ${num(d.threshold, 4)}`;
+    case 'HEARTBEAT_MISSING':
+      if (d.lastHeartbeat === undefined) break;
+      return `No heartbeat for ${duration(d.secondsSinceLastHeartbeat)} (last heartbeat ${new Date(String(d.lastHeartbeat)).toLocaleString()})`;
+    case 'EVENT_FREQUENCY':
+      if (d.count === undefined) break;
+      return `${d.count} ${String(d.eventType)} events from ${String(d.groupByField)} ${String(d.groupValue)}`;
+    case 'CREDENTIAL_STUFFING':
+      if (d.email === undefined) break;
+      return `${num(d.totalFailures, 0)} failed logins for ${String(d.email)} from ${num(d.distinctIpCount, 0)} different IPs, followed by a successful login`;
+    case 'UNUSUAL_ACCESS':
+      if (d.username === undefined) break;
+      return `sudo by ${String(d.username)} (${d.reason === 'unapproved_user' ? 'user not on the approved list' : 'outside business hours'})${d.command ? `: ${String(d.command)}` : ''}`;
+  }
+  return fallback(d);
+}
+
+/** When auto-resolve closed this alert, or null if it did not. */
+export function autoResolvedAt(details: unknown): Date | null {
+  const raw = details && typeof details === 'object' ? (details as Details).autoResolvedAt : undefined;
+  return typeof raw === 'string' ? new Date(raw) : null;
 }

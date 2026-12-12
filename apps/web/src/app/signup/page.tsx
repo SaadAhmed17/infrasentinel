@@ -2,20 +2,14 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Loader2, Lock, Mail } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
-import { AuthShell, PasswordRule, authButtonClassName, authLinkClassName } from '@/components/auth-shell';
-import { IconInput, PasswordVisibilityToggle } from '@/components/ui/icon-input';
-import { Label } from '@/components/ui/label';
-import { Notice } from '@/components/ui/notice';
-import { friendlyError } from '@/lib/errors';
+import { AUTH_BUTTON, AUTH_ERROR, AUTH_INPUT, AUTH_LABEL, AuthLayout } from '@/components/auth-layout';
 
 export default function SignupPage() {
   const { signup } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [organizationName, setOrganizationName] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -26,91 +20,65 @@ export default function SignupPage() {
     try {
       await signup(email, password, organizationName);
     } catch (err) {
-      setError(friendlyError(err, "Couldn't create the organization. Try again."));
+      setError(err instanceof Error ? err.message : 'Signup failed');
     } finally {
       setLoading(false);
     }
   }
 
-  const passwordValid = password.length >= 8;
-
   return (
-    <AuthShell
-      guestOnly
+    <AuthLayout
       title="Create your organization"
-      description="Set up a workspace for your servers. You can invite your team afterwards."
+      subtitle="You become its owner and can invite your team afterwards."
       footer={
         <>
           Already have an account?{' '}
-          <Link href="/login" className={authLinkClassName}>
+          <Link href="/login" className="font-medium text-indigo-600 hover:text-indigo-700">
             Sign in
           </Link>
         </>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-        <div className="space-y-2">
-          <Label htmlFor="orgName">Organization name</Label>
-          <IconInput
-            icon={Building2}
-            id="orgName"
-            name="organization"
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={AUTH_LABEL}>Organization name</label>
+          <input
             type="text"
-            autoFocus
-            autoComplete="organization"
-            placeholder="Acme Corp"
             required
             value={organizationName}
             onChange={(e) => setOrganizationName(e.target.value)}
+            className={AUTH_INPUT}
           />
         </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="email">Email</Label>
-          <IconInput
-            icon={Mail}
-            id="email"
-            name="email"
+        <div>
+          <label className={AUTH_LABEL}>Email</label>
+          <input
             type="email"
-            autoComplete="email"
-            placeholder="you@company.com"
             required
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            className={AUTH_INPUT}
           />
         </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <IconInput
-            icon={Lock}
-            id="password"
-            name="password"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password"
-            placeholder="At least 8 characters"
+        <div>
+          <label className={AUTH_LABEL}>Password</label>
+          <input
+            type="password"
             required
             minLength={8}
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            trailing={<PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />}
+            className={AUTH_INPUT}
           />
-          <PasswordRule met={passwordValid} />
+          <p className="mt-1 text-xs text-slate-500">At least 8 characters.</p>
         </div>
-
-        {error && <Notice tone="error">{error}</Notice>}
-
-        <button type="submit" disabled={loading} className={authButtonClassName}>
-          {loading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Creating organization…
-            </>
-          ) : (
-            'Create organization'
-          )}
+        {error && <p className={AUTH_ERROR}>{error}</p>}
+        <button type="submit" disabled={loading} className={AUTH_BUTTON}>
+          {loading ? 'Creating...' : 'Create account'}
         </button>
       </form>
-    </AuthShell>
+    </AuthLayout>
   );
 }

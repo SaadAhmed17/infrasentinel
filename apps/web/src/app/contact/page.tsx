@@ -1,76 +1,107 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, CircleDot, Clock, GitBranch } from 'lucide-react';
-import { PublicPageHeader, PublicShell } from '@/components/public-shell';
+import { ArrowLeft, Building2, Lightbulb, MessageCircleQuestion, Wrench, type LucideIcon } from 'lucide-react';
+import { PublicLayout } from '@/components/public-layout';
+import { HeroBackground } from '@/components/landing/hero-visual';
+import { Reveal } from '@/components/landing/reveal';
+import { ContactCards, SectionHeading } from '@/components/landing/team-and-contact';
+import { PROJECT, SUPERVISOR } from '@/lib/site-content';
 
-export const metadata: Metadata = {
-  title: 'Contact',
-  description: 'Questions about InfraSentinel or this Final Year Project? Reach the team on GitHub.',
-};
+export const metadata: Metadata = { title: 'Contact · InfraSentinel' };
 
-const REPO_URL = 'https://github.com/SaadAhmed17/infrasentinel';
-
-const CHANNELS = [
+const TOPICS: { icon: LucideIcon; title: string; text: string }[] = [
   {
-    icon: CircleDot,
-    title: 'Ask a question or report a bug',
-    text: 'Open an issue on GitHub. The team reads every one.',
-    href: `${REPO_URL}/issues`,
-    linkLabel: 'Open an issue',
+    icon: MessageCircleQuestion,
+    title: 'Questions about InfraSentinel',
+    text: 'What the platform does, who it is for and how to try it on your own servers.',
   },
   {
-    icon: GitBranch,
-    title: 'Browse the source code',
-    text: 'The web console, API, AI service and agents are all in one repository.',
-    href: REPO_URL,
-    linkLabel: 'github.com/SaadAhmed17/infrasentinel',
+    icon: Wrench,
+    title: 'Technical details',
+    text: 'The architecture, the rule engine, the LSTM model or the AI assistant.',
+  },
+  {
+    icon: Lightbulb,
+    title: 'Feedback and ideas',
+    text: 'Suggestions for features, or anything that could be clearer or simpler.',
   },
 ];
 
 export default function ContactPage() {
   return (
-    <PublicShell>
-      <section className="mx-auto max-w-7xl px-6 pb-16 pt-10 lg:px-10 lg:pt-16">
-        <PublicPageHeader title="Get in touch">
-          Questions about InfraSentinel, its architecture or this Final Year Project? Reach the team through the
-          channels below.
-        </PublicPageHeader>
-
-        <div className="mt-14 grid gap-5 md:grid-cols-2">
-          {CHANNELS.map(({ icon: Icon, title, text, href, linkLabel }) => (
-            <a
-              key={title}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex flex-col rounded-xl border border-border bg-card p-6 shadow-[var(--shadow-panel)] transition-colors hover:border-primary/40"
-            >
-              <span className="flex size-10 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary-bright">
-                <Icon className="size-5" strokeWidth={1.8} />
+    <PublicLayout>
+      {/* Page header */}
+      <section className="relative overflow-hidden">
+        <HeroBackground />
+        <div className="relative mx-auto max-w-4xl px-6 py-20 text-center lg:py-24">
+          <Reveal>
+            <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">Contact</p>
+            <h1 className="mt-4 text-4xl leading-tight font-semibold tracking-tight text-slate-900 sm:text-5xl">
+              Let’s{' '}
+              <span className="bg-gradient-to-r from-indigo-600 to-cyan-500 bg-clip-text text-transparent dark:from-indigo-300 dark:to-cyan-300">
+                talk
               </span>
-              <h2 className="mt-5 text-[17px] font-semibold text-foreground">{title}</h2>
-              <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">{text}</p>
-              <span className="mt-5 inline-flex items-center gap-1.5 break-all text-[14px] font-semibold text-primary">
-                {linkLabel}
-                <ArrowUpRight className="size-3.5 shrink-0 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
-              </span>
-            </a>
-          ))}
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">
+              Questions about InfraSentinel or the project? Reach the team lead, Saad Ahmed, through any of the
+              channels below.
+            </p>
+          </Reveal>
         </div>
-
-        <p className="mt-5 flex items-center gap-2.5 rounded-xl border border-border bg-surface/60 px-5 py-4 text-[13.5px] text-muted-foreground">
-          <Clock className="size-4 shrink-0" strokeWidth={1.8} aria-hidden />
-          This is a student project, so replies may be slower during exam periods.
-        </p>
-        <p className="mt-8 text-[14.5px] text-muted-foreground">
-          The project team and supervisor are listed on the{' '}
-          <Link href="/about#team" className="font-semibold text-primary underline-offset-4 hover:underline">
-            About page
-          </Link>
-          .
-        </p>
       </section>
 
-    </PublicShell>
+      {/* Channels */}
+      <section className="bg-white">
+        <div className="mx-auto max-w-5xl px-6 pt-4 pb-20 lg:px-8">
+          <ContactCards />
+        </div>
+      </section>
+
+      {/* Topics */}
+      <section className="section-glow bg-slate-50">
+        <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
+          <SectionHeading center eyebrow="How we can help" title="What you can contact us about" />
+          <div className="mx-auto mt-12 grid max-w-5xl gap-5 md:grid-cols-3">
+            {TOPICS.map(({ icon: Icon, title, text }, i) => (
+              <Reveal key={title} delay={i * 90}>
+                <div className="h-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <span className="flex size-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                    <Icon className="size-5" aria-hidden />
+                  </span>
+                  <h3 className="mt-5 font-semibold text-slate-900">{title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600">{text}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Department */}
+      <section className="bg-white">
+        <div className="mx-auto max-w-5xl px-6 py-20 lg:px-8">
+          <Reveal>
+            <div className="flex flex-col gap-6 rounded-2xl border border-slate-200 bg-white bg-gradient-to-br from-indigo-50 via-transparent to-cyan-50 p-8 shadow-sm sm:flex-row sm:items-center">
+              <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-md">
+                <Building2 className="size-7" aria-hidden />
+              </span>
+              <div className="flex-1">
+                <p className="text-lg font-semibold text-slate-900">{PROJECT.department}</p>
+                <p className="text-slate-600">{PROJECT.university}</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Final Year Project, {PROJECT.degree} · supervised by {SUPERVISOR}
+                </p>
+              </div>
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-indigo-600 hover:text-indigo-700 sm:self-center"
+              >
+                <ArrowLeft className="size-4" aria-hidden /> Back to home
+              </Link>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+    </PublicLayout>
   );
 }

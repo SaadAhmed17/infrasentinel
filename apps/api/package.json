@@ -20,6 +20,7 @@
     "test:e2e": "jest --config ./test/jest-integration.json --runInBand",
     "test:integration": "jest --config ./test/jest-integration.json --runInBand",
     "test:all": "jest && jest --config ./test/jest-integration.json --runInBand",
+    "test:cross-tenant": "jest --config ./test/jest-cross-tenant.json --runInBand",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -33,7 +34,7 @@
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "nodemailer": "^10.0.13",
+    "nodemailer": "^10.6.6",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
