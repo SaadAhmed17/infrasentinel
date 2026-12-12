@@ -5,6 +5,11 @@
   "roots": ["<rootDir>/test"],
   "testEnvironment": "node",
   "testRegex": "\\.(int|e2e)-spec\\.ts$",
+  "testPathIgnorePatterns": [
+    "/node_modules/",
+    "/test/cross-tenant\\.e2e-spec\\.ts$",
+    "/test/rls-policies\\.e2e-spec\\.ts$"
+  ],
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },

@@ -638,6 +638,11 @@ describe('SIEM detection engine (SIEM / INC)', () => {
   describe('ANOMALY_DETECTION (LSTM score from the AI service)', () => {
     let rule: Rule;
     beforeEach(async () => {
+      // Only servers whose agent is reporting (ONLINE) are scored.
+      await t.prisma.server.update({
+        where: { id: A.server.id },
+        data: { status: 'ONLINE' },
+      });
       rule = await createRule(t.prisma, A.org.id, {
         ruleType: 'ANOMALY_DETECTION',
         metricField: null,
@@ -677,6 +682,25 @@ describe('SIEM detection engine (SIEM / INC)', () => {
       anomaly.getAnomalyScore.mockResolvedValue(null);
 
       await expect(engine.evaluateRules()).resolves.toBeUndefined();
+      await expect(alertsOf(rule)).resolves.toHaveLength(0);
+    });
+
+    it('SIEM-063 an OFFLINE server is not scored (its data is stale)', async () => {
+      await t.prisma.server.update({
+        where: { id: A.server.id },
+        data: { status: 'OFFLINE' },
+      });
+      anomaly.getAnomalyScore.mockResolvedValue({
+        serverId: A.server.id,
+        reconstructionError: 0.42,
+        threshold: 0.05,
+        isAnomaly: true,
+        windowSize: 20,
+      });
+
+      await engine.evaluateRules();
+
+      expect(anomaly.getAnomalyScore).not.toHaveBeenCalledWith(A.server.id);
       await expect(alertsOf(rule)).resolves.toHaveLength(0);
     });
   });

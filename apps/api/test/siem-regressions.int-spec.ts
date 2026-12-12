@@ -375,6 +375,11 @@ describe('SIEM regression tests (REG)', () => {
 
   describe('engine robustness', () => {
     it('REG-040 one failing rule does not stop the others', async () => {
+      // Only servers whose agent is reporting (ONLINE) are scored.
+      await t.prisma.server.update({
+        where: { id: A.server.id },
+        data: { status: 'ONLINE' },
+      });
       const first = await createRule(t.prisma, A.org.id, {
         ruleType: 'ANOMALY_DETECTION',
         metricField: null,

@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import inference
+import lstm_config
 import main
 
 TOKEN = "test-service-token"
@@ -11,7 +12,7 @@ TOKEN = "test-service-token"
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(inference, "ARTIFACTS_DIR", str(tmp_path))
+    monkeypatch.setattr(lstm_config, "ARTIFACTS_DIR", str(tmp_path))  # read by inference at call time
     monkeypatch.setattr(inference, "_model_cache", {})
     monkeypatch.setenv("AI_SERVICE_SHARED_SECRET", TOKEN)
     # The API always sends the shared secret.
@@ -20,7 +21,7 @@ def client(tmp_path, monkeypatch):
 
 @pytest.fixture
 def anonymous(tmp_path, monkeypatch):
-    monkeypatch.setattr(inference, "ARTIFACTS_DIR", str(tmp_path))
+    monkeypatch.setattr(lstm_config, "ARTIFACTS_DIR", str(tmp_path))  # read by inference at call time
     monkeypatch.setenv("AI_SERVICE_SHARED_SECRET", TOKEN)
     monkeypatch.setattr(main, "query_incidents", lambda org, q: {"answer": "data of " + org, "sources": []})
     return TestClient(main.app)

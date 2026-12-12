@@ -31,10 +31,18 @@ const PUBLIC_ROUTES = new Set([
   'POST /auth/accept-invitation',
   'POST /auth/forgot-password',
   'POST /auth/reset-password',
+  // Email verification: the signed-in state doesn't exist yet. verify-email needs the
+  // one-time token from the email; resend-verification answers the same for any address.
+  'POST /auth/verify-email',
+  'POST /auth/resend-verification',
 ]);
 
 const MUTATING_WITHOUT_ROLES = new Map([
   ['POST /rag/query', 'read-only question answering, available to every role'],
+  [
+    'POST /auth/change-password',
+    'every signed-in user may change their own password (needs the current one)',
+  ],
   [
     'POST /rag/reindex',
     'OPEN POLICY QUESTION: any role, incl. VIEWER, can trigger a full re-embedding',
