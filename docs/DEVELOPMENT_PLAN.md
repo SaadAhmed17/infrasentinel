@@ -168,6 +168,21 @@ Approach: reuse existing rule types where possible before adding new ones.
 - Configurable CORS origin and deployment configuration (K11).
 - Clean up docs: fix the README port, replace secrets in `.env.example` with placeholders and rotate any real values (K10).
 
+## Future work: metric storage at scale (planned 2026-12-12, not started)
+
+Not needed for the FYP's size today. Measured read-only on 2026-12-12: `Metric` has 199,208 rows (2026-08-08 onward) and takes 71 MB (37 MB of data, 35 MB of indexes); `Event` has about 119,000 rows (51 MB). At the agent's default push interval (10 s) each server adds about 8,600 rows a day, so the table grows with every server added.
+
+Checked read-only on the same day: the Neon database offers the extensions `timescaledb` 2.31.2, `pg_partman` 5.5.0 and `pg_cron` 1.6 (none is installed yet). TimescaleDB on Neon is the Apache-licensed edition, so check which features (compression, continuous aggregates) are included before relying on them.
+
+1. **Metric retention.** Keep raw metrics for a fixed period (for example 30–90 days) and delete older rows with a scheduled job (`pg_cron` or the API's scheduler), in batches by `timestamp`. Before choosing the period, check what needs old raw data: LSTM training reads history through `data_pipeline.py`. The Stage 2 evaluation snapshot and frozen models are stored outside the database, so they are not affected. Apply the same idea to `Event`.
+2. **Partitioning.** Split `Metric` by time (monthly range partitions on `timestamp`). Dropping an old month then replaces large deletes, and queries for recent data read only recent partitions. Prisma has no partition support, so the partitions would be created in raw SQL migrations, and `pg_partman` would create each new month's partition in advance.
+3. **TimescaleDB.** Its hypertables do the time partitioning automatically, and it adds retention policies and, depending on the edition, compression and continuous aggregates (for example 1-minute or 1-hour averages for the charts). Choose this **or** plain partitioning, not both.
+4. **Downsampled history.** Keep minute or hour averages long after the raw rows expire, for charts covering weeks or months.
+5. **Tenant column on `Metric`.** Today `Metric` reaches its organization only through `Server`, so the row-level security policy uses a join (`EXISTS`). A copied `organizationId` column (backfilled once, set at ingestion, indexed) would make that check direct. Do it together with partitioning, because both rewrite the table.
+6. **Vector index for the assistant.** `IncidentEmbedding` has no vector index (95 rows, so a full scan is fine). Add an HNSW index (pgvector) once there are thousands of incidents.
+
+**Acceptance (when started):** each step has its own plan, a test on a Neon branch first with the row counts and timings before and after, and a check that the rule engine, charts, training and assistant still work.
+
 ## Out of scope for the FYP
 
 - Billing/subscription tiers (README: "planned for commercial launch").
