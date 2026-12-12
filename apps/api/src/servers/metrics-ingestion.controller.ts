@@ -21,7 +21,11 @@ export class MetricsIngestionController {
     @Req() req: RequestWithMonitoredServer,
     @Body() dto: IngestMetricDto,
   ) {
-    return this.serversService.ingestMetric(req.monitoredServer.id, dto);
+    return this.serversService.ingestMetric(
+      req.monitoredServer.id,
+      req.monitoredServer.organizationId,
+      dto,
+    );
   }
   @Post('log-event')
   async ingestLogEvent(

@@ -1,30 +1,33 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { TenantPrismaService } from '../prisma/tenant-prisma.service';
 import { CreateRuleDto } from './dto/create-rule.dto';
 import { UpdateRuleDto } from './dto/update-rule.dto';
 
 @Injectable()
 export class RulesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private tenantPrisma: TenantPrismaService) {}
 
   async createRule(organizationId: string, dto: CreateRuleDto) {
-    return this.prisma.rule.create({
+    return this.tenantPrisma.forOrg(organizationId).rule.create({
       data: { ...dto, organizationId },
     });
   }
 
   async listRules(organizationId: string) {
-    return this.prisma.rule.findMany({ where: { organizationId } });
+    return this.tenantPrisma
+      .forOrg(organizationId)
+      .rule.findMany({ where: { organizationId } });
   }
 
   async toggleRule(organizationId: string, ruleId: string, isActive: boolean) {
-    return this.prisma.rule.updateMany({
+    return this.tenantPrisma.forOrg(organizationId).rule.updateMany({
       where: { id: ruleId, organizationId },
       data: { isActive },
     });
   }
   async deleteRule(organizationId: string, ruleId: string) {
-    const rule = await this.prisma.rule.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const rule = await db.rule.findFirst({
       where: {
         id: ruleId,
         organizationId,
@@ -35,13 +38,13 @@ export class RulesService {
       throw new NotFoundException('Rule not found');
     }
 
-    await this.prisma.alert.deleteMany({
+    await db.alert.deleteMany({
       where: {
         ruleId,
       },
     });
 
-    await this.prisma.rule.delete({
+    await db.rule.delete({
       where: {
         id: ruleId,
       },
@@ -53,12 +56,13 @@ export class RulesService {
     };
   }
   async updateRule(organizationId: string, ruleId: string, dto: UpdateRuleDto) {
-    const rule = await this.prisma.rule.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const rule = await db.rule.findFirst({
       where: { id: ruleId, organizationId },
     });
     if (!rule) throw new NotFoundException('Rule not found');
 
-    return this.prisma.rule.update({
+    return db.rule.update({
       where: { id: ruleId },
       data: dto,
     });

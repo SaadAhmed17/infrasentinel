@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { TenantPrismaService } from '../prisma/tenant-prisma.service';
 import { CreateServerDto } from './dto/create-server.dto';
 import { IngestMetricDto } from './dto/ingest-metric.dto';
 import * as crypto from 'crypto';
@@ -10,13 +11,14 @@ import { EventsService } from '../events/events.service';
 export class ServersService {
   constructor(
     private prisma: PrismaService,
+    private tenantPrisma: TenantPrismaService,
     private eventsService: EventsService,
   ) {}
 
   async createServer(organizationId: string, dto: CreateServerDto) {
     const apiKey = `isk_${crypto.randomBytes(24).toString('hex')}`;
 
-    return this.prisma.server.create({
+    return this.tenantPrisma.forOrg(organizationId).server.create({
       data: {
         name: dto.name,
         hostname: dto.hostname,
@@ -26,13 +28,19 @@ export class ServersService {
     });
   }
 
-  async ingestMetric(serverId: string, dto: IngestMetricDto) {
-    await this.prisma.server.update({
+  // The organization comes from the server found by its API key.
+  async ingestMetric(
+    serverId: string,
+    organizationId: string,
+    dto: IngestMetricDto,
+  ) {
+    const db = this.tenantPrisma.forOrg(organizationId);
+    await db.server.update({
       where: { id: serverId },
       data: { status: 'ONLINE', lastHeartbeat: new Date() },
     });
 
-    return this.prisma.metric.create({
+    return db.metric.create({
       data: {
         serverId,
         cpuUsage: dto.cpuUsage,
@@ -71,7 +79,7 @@ export class ServersService {
   }
 
   async listServers(organizationId: string) {
-    return this.prisma.server.findMany({
+    return this.tenantPrisma.forOrg(organizationId).server.findMany({
       where: { organizationId },
       select: {
         id: true,
@@ -85,12 +93,13 @@ export class ServersService {
   }
 
   async getServerMetrics(organizationId: string, serverId: string, limit = 50) {
-    const server = await this.prisma.server.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const server = await db.server.findFirst({
       where: { id: serverId, organizationId },
     });
     if (!server) throw new NotFoundException('Server not found');
 
-    const metrics = await this.prisma.metric.findMany({
+    const metrics = await db.metric.findMany({
       where: { serverId },
       orderBy: { timestamp: 'desc' },
       take: limit,
@@ -99,6 +108,7 @@ export class ServersService {
     return { server, metrics: metrics.reverse() };
   }
 
+  // Trusted lookup across organizations: the key identifies the server (and so its organization).
   async findByApiKey(apiKey: string) {
     const server = await this.prisma.server.findUnique({
       where: { apiKey },
@@ -111,40 +121,43 @@ export class ServersService {
     return server;
   }
   async updateServer(organizationId: string, serverId: string, name: string) {
-    const server = await this.prisma.server.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const server = await db.server.findFirst({
       where: { id: serverId, organizationId },
     });
     if (!server) throw new NotFoundException('Server not found');
 
-    return this.prisma.server.update({
+    return db.server.update({
       where: { id: serverId },
       data: { name },
     });
   }
 
   async deleteServer(organizationId: string, serverId: string) {
-    const server = await this.prisma.server.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const server = await db.server.findFirst({
       where: { id: serverId, organizationId },
     });
     if (!server) throw new NotFoundException('Server not found');
 
     // Clean up everything that references this server before deleting it
-    await this.prisma.metric.deleteMany({ where: { serverId } });
-    await this.prisma.alert.deleteMany({ where: { serverId } });
-    await this.prisma.server.delete({ where: { id: serverId } });
+    await db.metric.deleteMany({ where: { serverId } });
+    await db.alert.deleteMany({ where: { serverId } });
+    await db.server.delete({ where: { id: serverId } });
 
     return { deleted: true, serverId };
   }
 
   async regenerateApiKey(organizationId: string, serverId: string) {
-    const server = await this.prisma.server.findFirst({
+    const db = this.tenantPrisma.forOrg(organizationId);
+    const server = await db.server.findFirst({
       where: { id: serverId, organizationId },
     });
     if (!server) throw new NotFoundException('Server not found');
 
     const newApiKey = `isk_${crypto.randomBytes(24).toString('hex')}`;
 
-    await this.prisma.server.update({
+    await db.server.update({
       where: { id: serverId },
       data: { apiKey: newApiKey },
     });

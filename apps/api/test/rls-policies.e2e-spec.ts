@@ -5,6 +5,7 @@
  * DATABASE_URL; before that it is skipped.
  */
 import { Prisma, PrismaClient } from '@prisma/client';
+import { TenantPrismaService } from '../src/prisma/tenant-prisma.service';
 
 const hasRestrictedRole = process.env.CROSS_TENANT_RESTRICTED_ROLE === '1';
 const describeIfRole = hasRestrictedRole ? describe : describe.skip;
@@ -282,6 +283,43 @@ describeIfRole('row-level security policies (restricted role)', () => {
     await expect(
       restricted.$executeRaw`DROP POLICY tenant_isolation ON "Server"`,
     ).rejects.toThrow(/must be owner/);
+  });
+
+  it('the API tenant client sets the organization only with the restricted role; rolled back to the owner it runs queries directly and row-level security is off', async () => {
+    const { A, B } = seeded;
+    const both = { id: { in: [A.server, B.server] } };
+    const saved = { ...process.env };
+    const clientWith = (databaseUrl: string | undefined) => {
+      process.env.DATABASE_URL = databaseUrl;
+      return new TenantPrismaService();
+    };
+    const restrictedClient = clientWith(saved.DATABASE_URL);
+    const rolledBack = clientWith(saved.SYSTEM_DATABASE_URL); // DATABASE_URL back on the owner
+    process.env = saved;
+    try {
+      const wrapRestricted = jest.spyOn(restrictedClient, '$transaction');
+      const wrapRolledBack = jest.spyOn(rolledBack, '$transaction');
+
+      expect(restrictedClient.rowLevelSecurity).toBe(true);
+      expect(
+        await restrictedClient
+          .forOrg(A.org)
+          .server.findMany({ where: both, select: { id: true } }),
+      ).toEqual([{ id: A.server }]);
+      expect(wrapRestricted).toHaveBeenCalledTimes(1);
+
+      expect(rolledBack.rowLevelSecurity).toBe(false);
+      const ownerRows = await rolledBack
+        .forOrg(A.org)
+        .server.findMany({ where: both, select: { id: true } });
+      expect(ownerRows.map((r) => r.id).sort()).toEqual(
+        [A.server, B.server].sort(),
+      );
+      expect(wrapRolledBack).not.toHaveBeenCalled();
+    } finally {
+      await restrictedClient.$disconnect();
+      await rolledBack.$disconnect();
+    }
   });
 });
 
