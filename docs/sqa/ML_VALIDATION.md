@@ -1,5 +1,15 @@
 # Validating the LSTM-Autoencoder anomaly detector
 
+> **Note (2026-12-12, after `develop` was merged into `team-dev`):** the numbers in this file
+> were measured on team-dev's ML pipeline, which used the 99th-percentile threshold (DEF-54).
+> The merge kept `develop`'s pipeline instead: the threshold is the 95th percentile of
+> validation reconstruction error with no margin (decision D20 in `docs/TECHNICAL_DECISIONS.md`).
+> The results below are left as they were measured; they describe that earlier pipeline, not
+> the code now on this branch. Its harness (`evaluation/evaluate_anomaly_detection.py`) and its
+> tests (`tests/test_preprocess.py`, `tests/test_training_inference.py`) were removed with it and
+> stay in git history (commit `ae2ce76`). The current pipeline's own tests are in
+> `apps/ai-service/tests/`, and its evaluation is Stage 2 (`apps/ai-service/eval/`, `docs/DEVELOPMENT_PLAN.md`).
+
 ## The core difficulty
 
 The detector is **unsupervised**: it learns "normal" from a server's own history and

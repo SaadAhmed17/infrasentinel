@@ -23,7 +23,7 @@ Current status, verified results, known issues and next steps. Feature history l
 | 6-role RBAC via `@Roles` + `RolesGuard` | Done | all controllers |
 | OWNER escalation guard + "last owner" protection | Done | `organizations.service.ts` |
 | Invitations (7-day expiry) + accept-invite page | Done (no email delivery: invite link must be shared manually; its address comes from `WEB_URL`); accepting signs the new member in (K16) and counts the email as verified | `organizations/`, `accept-invite/page.tsx` |
-| Tenant scoping by JWT `organizationId` | Done, see known issues K1 and K2 | services |
+| Tenant scoping by JWT `organizationId` | Done; K1 and K2 fixed by the team-dev merge (2026-12-12) | services |
 | PostgreSQL row-level security (second isolation layer, restricted role `infrasentinel_app`) | Done 2026-12-12, live on main (see below; D33; rollback card [RLS_ROLLBACK.md](RLS_ROLLBACK.md)) | `prisma/migrations/20261212200100_*`, `src/prisma/tenant-prisma.service.ts`, `rag.py` |
 | Agent API keys: shown once, regenerable | Partial: still returned by the metrics endpoint (K1) | `servers/` |
 | api ↔ ai-service shared secret | Done | `main.py` `verify_internal_secret` |
@@ -82,12 +82,12 @@ README/CHANGELOG report real-data detection of SSH brute-force, web-login brute-
 
 ## Known issues
 
-Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12. The rest are open.
+Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12, and K1, K2 and K12 by the team-dev merge on 2026-12-12. The rest are open.
 
 | ID | Severity | Issue | Location |
 |---|---|---|---|
-| K1 | High (security) | `GET /servers/:id/metrics` returns the full `server` row, **including `apiKey`**, to any org member (including VIEWER). The web UI does not display it, but the JSON response contains it. | `servers.service.ts` `getServerMetrics` |
-| K2 | Medium (tenancy) | Events with `organizationId = null` (login failures for unknown emails, unauthenticated API requests) are matched by **every** org's `EVENT_FREQUENCY` / `CREDENTIAL_STUFFING` / `UNUSUAL_ACCESS` rules (`OR: [{organizationId}, {organizationId: null}]`). One tenant's alerts can contain other tenants' attempted emails and IPs. | `rule-engine.service.ts` |
+| K1 | **Fixed (2026-12-12, team-dev merge)** | Was: `GET /servers/:id/metrics` returned the full `server` row, **including `apiKey`**, to any org member (including VIEWER). The web UI did not display it, but the JSON response contained it. Now every server response except create and regenerate-key selects `SERVER_PUBLIC_FIELDS`, without `apiKey` (team-dev, DEF-07/21). | `servers.service.ts` `getServerMetrics` |
+| K2 | **Fixed (2026-12-12, team-dev merge)** | Was: events with `organizationId = null` (login failures for unknown emails, unauthenticated API requests) are matched by **every** org's `EVENT_FREQUENCY` / `CREDENTIAL_STUFFING` / `UNUSUAL_ACCESS` rules (`OR: [{organizationId}, {organizationId: null}]`). One tenant's alerts could contain other tenants' attempted emails and IPs. Now every event rule reads only its own organization's events (team-dev, DEF-05), with integration tests. | `rule-engine.service.ts` |
 | K3 | **Fixed (Stage 1)**: `train.py` now uses `copy.deepcopy(model.state_dict())`, with a test | Was: `best_model_state = model.state_dict()` stores references, not a copy, so later epochs overwrite it. The "restore best model" step therefore keeps the **last** epoch's weights. `best_val_loss` in `config.json` does not match the saved weights. | `train.py` |
 | K4 | **Fixed (2026-12-11)**: indexing now runs after `alert.updateMany`, with a test | Was: the incident was indexed for RAG (`void ragService.indexIncident`) **before** its alerts were linked, so the embedded summary could miss its alerts. On 2026-12-11, 6 of 95 stored summaries had no alert; after a Reindex all 98 match their linked alerts. | `correlateAlertsIntoIncidents` |
 | K5 | **Fixed (2026-12-11)**: at query time the summary's status line is replaced with the incident's current status, with tests | Was: incident status changes were not re-embedded, so the RAG reported stale status (for example OPEN for auto-resolved incidents) until a manual "Reindex". | `rag.py` `with_live_status` |
@@ -97,7 +97,7 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K9 | Low | Refresh tokens are stateless: no revocation on logout or change password. Tokens live in `localStorage`. **Partly addressed (2026-12-12):** a password *reset* by email now makes every older refresh token invalid (`passwordChangedAt`, D32); access tokens still last up to 15 minutes. | `auth.service.ts`, web |
 | K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. README's "9 remaining" attack types lists only 8 names. **Secrets part fixed (2026-12-12):** the `.env.example` files now hold placeholders only. They had held the real JWT secrets (the same as the API's local `.env`), the Neon host and user, and an agent key that no server uses. The repository is public, so the owner rotates the JWT secrets in the local `.env`. A real Neon password is still in git history (commit `ead8090`, July); it differs from the current one. | docs, `.env.example` |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
-| K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. | `rule-engine.service.ts` `evaluateMetricRule` |
+| K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. **Fixed in code by the team-dev merge (2026-12-12, DEF-15):** the breaching readings must now cover the whole duration (give or take 15 s). This changes the live engine, so the Stage 2 simulator and real-alert cross-check must model it before the sealed test, together with auto-resolve ("engine v2"). | `rule-engine.service.ts` `evaluateMetricRule` |
 | K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
 | K14 | **Fixed (2026-12-11)**, with tests | The AI assistant was down: commit `81c3a4b` replaced the API's request headers to the ai-service and dropped `Content-Type: application/json`, so FastAPI rejected every query and reindex with 422. Auto-indexing failed silently too. Now one helper sends both headers, and a failed auto-index is logged. | `rag.service.ts` |
 | K15 | **Fixed (2026-12-11)**, with tests | After the API had been stopped for more than 10 minutes, auto-resolve (D30) ran before any rule had refreshed `lastSeenAt` and closed alerts whose condition was still true. Seen at 06:40: the heartbeat alerts of the two offline servers were closed and opened again 11 s later as new incidents. Now auto-resolve does nothing in the first 10 minutes after the API starts. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
@@ -434,6 +434,30 @@ Owner decision: RLS live on the real database before the presentation. Design an
   - The owner's browser check showed their data on the dashboard, server detail, incidents and assistant.
 - **Lesson from the switch:** on the first restart both `DATABASE_URL` lines were active, and the last one (the owner) won, so the log said OFF. Only one line may be active; the rollback card warns about this.
 - **Unchanged:** K1 (`apiKey` in the metrics response) and K2 (events without an organization reach every organization's rules). The rule engine runs on the trusted connection, so RLS doesn't change K2.
+
+### develop merged into team-dev (2026-12-12)
+`develop` (row-level security, email verification and password reset, Stage 2 evaluation, the UI upgrade) was merged into the team's branch `team-dev` (SIEM fixes, request validation, the integration tests and CI, `docs/sqa/`). Done in a separate checkout; `develop` was not changed. Merge commit `aa771ed`, test changes `39730de`.
+
+- **Owner decisions:** where the two sides clashed, `develop` won.
+  - **Web:** exactly `develop`'s app. team-dev's redesign stays in git history.
+  - **Password reset:** `develop`'s design (EmailToken table). team-dev's version and its tests were removed.
+  - **ML:** `develop`'s pipeline and threshold (P95 × 1.0, D20). team-dev's P99 change (DEF-54), its ML tests and its synthetic evaluation harness were removed; `docs/sqa/ML_VALIDATION.md` now says its numbers describe that earlier pipeline.
+  - **Deleting a rule or a server keeps the history:** a rule gets `deletedAt` and is hidden and never evaluated; a server's alerts lose their server link but stay. The `deletedAt` column was already on the main database (migration `20261006090000_add_rule_deleted_at`), so the merge needs **no migration**.
+- **Kept from team-dev, moved onto the tenant connection (RLS):** every database access in a signed-in request, including the rule soft-delete filters, the owner-role check (reads the caller's current role from the database) and server changes. The rule engine, agent ingestion and the event log stay on the trusted connection, as before (D33).
+- **Fixed by team-dev's code:** K1, K2 and K12 (see known issues). Also:
+  - request bodies validated for rule toggle, member role, incident status and server name;
+  - rules must have the fields their type needs and a known event type;
+  - a server is shown OFFLINE after 60 s without data;
+  - an unknown agent key returns 401.
+- **K12 needs care (D27):** the live engine's "for N s" check changed, so the live engine no longer matches the Stage 2 simulator. The dev evaluation is unaffected, because it reads saved data. Before the sealed test, the simulator must model this.
+- **Tests after the merge (separate checkout, 2026-12-12):**
+  - API unit tests: 87/87.
+  - API integration tests on a throwaway PGlite database: 351/351. Two anomaly tests needed their test server ONLINE, because `develop` skips offline servers; one test was added for that.
+  - On the `rls-test` branch as the restricted role: cross-tenant and RLS policy suites 24/24, assistant isolation 3/3.
+  - AI service pytest: 261 passed, 4 skipped (3 need the `rls-test` settings file; 1 needs the git-ignored `eval/frozen_models`), 2 expected failures (known defects DEF-25 and DEF-27 in the assistant).
+  - Agent pytest: 28 passed, 3 expected failures (known defects). Web lint and build, API lint and build, ruff: pass.
+- **Already failing on team-dev before the merge:** the route-policy unit test (fixed by listing `develop`'s auth routes with their reasons) and the report-only CI job "Dependency audit".
+- **Follow-up (later, own commit):** sign out existing sessions after a password change. `develop` already refuses refresh tokens issued before `passwordChangedAt`; access tokens should get the same check.
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
