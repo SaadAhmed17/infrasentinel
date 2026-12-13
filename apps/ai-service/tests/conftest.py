@@ -9,17 +9,53 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import psycopg2
 import pytest
 
 SERVICE_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SERVICE_DIR.parents[1]
 sys.path.insert(0, str(SERVICE_DIR))
 
+
+def _service_db_endpoints() -> set[str]:
+    """Neon endpoint ids of the databases in apps/ai-service/.env (pooler or direct host)."""
+    from dotenv import dotenv_values
+
+    env_file = SERVICE_DIR / ".env"
+    if not env_file.exists():
+        return set()
+    endpoints = set()
+    for key in ("DATABASE_URL", "RAG_DATABASE_URL"):
+        match = re.search(r"@([^/?:]+)", dotenv_values(env_file).get(key) or "")
+        host = match.group(1) if match else ""
+        if host and host not in ("localhost", "127.0.0.1"):
+            endpoints.add(host.split(".")[0].removesuffix("-pooler"))
+    return endpoints
+
+
 # Tests must never reach a developer's real database or LLM. rag.py and
 # data_pipeline.py load apps/ai-service/.env, but load_dotenv does not override
-# variables that are already set, so these placeholders win.
+# variables that are already set, so these placeholders win. An empty
+# RAG_DATABASE_URL makes rag.py use DATABASE_URL, which the database tests point
+# at their own disposable database.
+PROTECTED_DB_ENDPOINTS = _service_db_endpoints()
 os.environ["DATABASE_URL"] = "postgresql://tests-must-not-use-this@127.0.0.1:9/none"
+os.environ["RAG_DATABASE_URL"] = ""
 os.environ["GROQ_API_KEY"] = ""
+
+_real_connect = psycopg2.connect
+
+
+def _guarded_connect(*args, **kwargs):
+    """psycopg2.connect, except that the databases named in the service's .env are refused."""
+    target = " ".join(str(value) for value in (*args, *kwargs.values()))
+    for endpoint in PROTECTED_DB_ENDPOINTS:
+        if endpoint in target:
+            raise RuntimeError("Refusing to connect: tests must not use the database in apps/ai-service/.env")
+    return _real_connect(*args, **kwargs)
+
+
+psycopg2.connect = _guarded_connect
 
 from evaluation.synthetic_telemetry import (
     normal_telemetry as _normal_telemetry,

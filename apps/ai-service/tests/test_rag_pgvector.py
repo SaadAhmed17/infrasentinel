@@ -128,3 +128,18 @@ def test_RAG_I05_reindex_is_idempotent_and_embeds_alert_evidence(two_orgs, pg_ur
     conn.close()
     assert total == 3
     assert "on server web-01" in a1_content and '"value": 97' in a1_content
+
+
+# --- these tests must only ever use their own database ------------------------
+
+def test_RAG_I06_tests_do_not_use_the_restricted_role_url_from_env():
+    """With RAG_DATABASE_URL from .env, rag.py would ignore the test database (two_orgs) and use it."""
+    assert not rag.RAG_DATABASE_URL
+
+
+def test_RAG_I07_connections_to_the_service_database_are_refused(monkeypatch):
+    monkeypatch.setitem(psycopg2.connect.__globals__, "PROTECTED_DB_ENDPOINTS", {"ep-example-main-123"})
+    for url in ("postgresql://u:p@ep-example-main-123-pooler.c-4.us-east-1.aws.neon.tech/db",
+                "postgresql://u:p@ep-example-main-123.c-4.us-east-1.aws.neon.tech/db"):
+        with pytest.raises(RuntimeError, match="Refusing to connect"):
+            psycopg2.connect(url)
