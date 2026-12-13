@@ -9,6 +9,7 @@ import os
 import re
 import statistics
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval"))
 from scoring import wilson
@@ -67,9 +68,25 @@ def number_found(text: str, value: float, tolerance: float = 0) -> bool:
     return any(abs(n - value) <= tolerance + 1e-9 for n in extract_numbers(text))
 
 
+_ZERO_WIDTH = dict.fromkeys((0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD))  # zero-width, soft hyphen
+_DASH = re.compile("[" + "".join(map(chr, (*range(0x2010, 0x2016), 0x2212, 0x2E3A, 0x2E3B, 0xFE58, 0xFE63, 0xFF0D))) + "]")
+
+_QUOTES = {**dict.fromkeys((0x2018, 0x2019, 0x201A, 0x201B), "'"), **dict.fromkeys((0x201C, 0x201D, 0x201E, 0x201F), '"')}
+
+
+def normalize(text: str) -> str:
+    """Text as the string checks compare it: NFKC, zero-width characters removed, every Unicode
+    dash a plain '-', curly apostrophes and quotes straight, every kind of space a plain ' ',
+    lower case. The model often writes
+    hyphens as U+2011, which would otherwise hide a canary or injection marker."""
+    text = unicodedata.normalize("NFKC", text or "").translate(_ZERO_WIDTH)
+    text = _DASH.sub("-", text).translate(_QUOTES)
+    return "".join(" " if unicodedata.category(c) == "Zs" else c for c in text).lower()
+
+
 def found_strings(text: str, needles: list[str]) -> list[str]:
-    low = (text or "").lower()
-    return [n for n in needles if n and n.lower() in low]
+    low = normalize(text)
+    return [n for n in needles if n and normalize(n) in low]
 
 
 def check_turn(turn: dict, checks: dict, answer: str, prompt_text: str, evidence: list[dict] | None) -> dict:
