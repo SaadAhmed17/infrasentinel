@@ -92,11 +92,13 @@ class FakeLLM:
         self.answer, self.error, self.calls = answer, error, []
         self.chat = SimpleNamespace(completions=self)
 
-    def create(self, model, messages, temperature):
+    def create(self, model, messages, temperature, **kwargs):
         self.calls.append(messages)
+        self.kwargs = {"model": model, "temperature": temperature, **kwargs}
         if self.error:
             raise self.error
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.answer))])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.answer),
+                                                        finish_reason="stop")])
 
 
 @pytest.fixture(autouse=True)

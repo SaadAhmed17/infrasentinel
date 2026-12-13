@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 from datetime import datetime, timezone
@@ -8,7 +9,9 @@ from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
 
-from assistant import db
+from assistant import db, llm
+
+logger = logging.getLogger("infrasentinel.assistant")
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
@@ -37,7 +40,9 @@ def get_groq_client():
     this module never requires a live API key (e.g. for CI syntax checks)."""
     global _groq_client
     if _groq_client is None:
-        _groq_client = Groq(api_key=GROQ_API_KEY)
+        # No hidden retries inside the SDK: assistant/llm.py decides (one quick retry at most),
+        # so a slow model can never hold the question past the API's 30 s limit.
+        _groq_client = Groq(api_key=GROQ_API_KEY, max_retries=0)
     return _groq_client
 
 
@@ -261,16 +266,11 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
     system_prompt = build_system_prompt(current_time)
     user_prompt = f"Incident data:\n\n{context_text}\n\nQuestion: {question}"
 
-    completion = get_groq_client().chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.2,
-    )
-
-    answer = completion.choices[0].message.content
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    answer, notice = generate_answer(messages, rows)
 
     # relevance is None for incidents added only because they are recent or unresolved (not
     # found by similarity): the UI labels them that way instead of showing a made-up percentage.
@@ -280,7 +280,21 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
         for row in rows
     ]
 
-    return {"answer": answer, "sources": sources}
+    result = {"answer": answer, "sources": sources}
+    if notice:
+        result["notice"] = notice
+    return result
+
+
+def generate_answer(messages: list[dict], rows: list[tuple]) -> tuple[str, str | None]:
+    """(answer, notice). The model's answer, or, if the model fails, times out, returns nothing
+    or is cut off, the retrieved incidents listed without it, with a notice (DEF-27, K20)."""
+    try:
+        return llm.GroqProvider(get_groq_client, GROQ_MODEL).complete(messages).text, None
+    except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence
+        reason = str(err) if isinstance(err, llm.LLMUnavailable) else "the language model could not be reached"
+        logger.warning("assistant answered without the language model: %s (%s)", reason, type(err).__name__)
+        return llm.NoneProvider().answer(rows, reason), llm.notice(reason)
 
 
 def index_single_incident(incident_id: str, organization_id: str) -> dict:

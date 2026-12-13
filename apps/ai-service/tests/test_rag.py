@@ -285,7 +285,6 @@ def test_RAG_U10_auto_index_ignores_an_incident_of_another_org(db):
     assert len(cursor.executed) == 1, "nothing may be embedded or written"
 
 
-@pytest.mark.xfail(strict=True, reason="DEF-27: an LLM outage becomes an unhandled error (500)")
 def test_RAG_U07_llm_provider_outage_returns_a_graceful_answer(db, fake_llm):
     db([td_row("i1", "cpu spike")], [], [])
     fake_llm.error = ConnectionError("Groq unavailable")
