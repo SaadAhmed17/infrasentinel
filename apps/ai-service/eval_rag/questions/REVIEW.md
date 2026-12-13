@@ -23,6 +23,7 @@ Who checked which items, as PROTOCOL.md ("Checking ground truth") requires. Chec
 **Changed by Claude with the same reasoning (confirmed by the owner):**
 - **numerical-09:** asked as "after 5 pm today", like semantic-02.
 - **investigation-01:** the key fact now says that the rule counted 5 failures and that 6 were logged.
+- **investigation-01 (owner decision, before the split):** a not-required fact was added. The 6 failed SSH logins of 21 Aug (127.0.0.1, saad) raised no incident, so an answer that mentions them is not wrong.
 
 ## Teammates' items (16, test only)
 

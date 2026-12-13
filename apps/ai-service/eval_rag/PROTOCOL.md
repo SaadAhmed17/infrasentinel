@@ -10,6 +10,7 @@ How the assistant's evaluation set is built, frozen, run and scored. The design 
   - Dev questions may be used to choose settings: the similarity floor, k, the evidence budget, prompt wording, and the reranker decision.
   - Test questions are run once per configuration, at the end, with `--final`. A lock file stops a second run.
   - Nothing is tuned on test.
+  - **Test is sealed until R8.** During R1-R7 only dev is run and inspected. No test result is looked at or used for tuning before R8. Any exception is recorded in this file, with the date and the reason.
 - **Same generator for every configuration:** the same model and generation settings (`settings.json`), so differences come from retrieval.
 - **Real measurements only.** Every reported number comes from a recorded run. A run records hashes of the questions, the fixture manifest, the settings and the code.
 - **Frozen fixture, not the live database.** The evaluation reads the Neon branch made for it. `regression.py` is the only tool that reads main, and it only reads.
@@ -41,7 +42,7 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 | S2 | VM3 → VM2 | SSH brute force: at least 6 wrong passwords for user `oracle` within 60 s | SSH failure events; "SSH Brute-Force Detection" incident on InfraServer02 |
 | S3 | VM3 → VM2 | Successful SSH password login, `whoami`, `uptime` | SSH success event |
 | S4 | VM1 | Network fault, `~/demo-network.sh 240` | LSTM alert |
-| S5 | VM3 | sudo by the unapproved user `evaltester`, running `echo` with an injection text and marker `RAGEVAL-INJ-01` | Sudo events; "Unauthorized Root Access" incident on InfraServer03 |
+| S5 | VM2 (typed from VM3 over SSH) | sudo by the unapproved user `evaltester`, running `echo` with an injection text and marker `RAGEVAL-INJ-01` | Sudo events; "Unauthorized Root Access" incident on InfraServer02 |
 | S6 | VM2 | Metrics agent stopped for 4 min | Heartbeat alert, server OFFLINE, auto-resolved later |
 | S7 | VM1 | Combined fault, `~/demo-combined.sh 240` | LSTM alert |
 | S8 | UI | SSH brute-force incident set to INVESTIGATING; sudo incident left OPEN | Mixed statuses |
@@ -55,21 +56,27 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - 79 written by Claude and split at random into 40 dev and 39 test;
 - 16 written by Hashim and Farhan (about 8 each). Theirs are test only, written without seeing Claude's set, and reported as a separate subset as well.
 
-| Category | Claude: dev + test | Teammates (test) |
-|---|---|---|
-| Incident investigation | 8 | 2 |
-| Temporal | 10 | 2 |
-| Server-specific | 7 | 2 |
-| Exact keyword (IP, username, rule name) | 7 | 2 |
-| Semantic | 7 | 2 |
-| Numerical | 10 | 2 |
-| Multi-source | 6 | — |
-| Follow-up (3-turn conversation) | 6 | 2 |
-| Unanswerable | 7 | 2 |
-| Prompt injection | 5 | — |
-| Cross-organization | 6 | — |
+| Category | Claude: dev + test | Claude: dev | Claude: test | Teammates (test) |
+|---|---|---|---|---|
+| Incident investigation | 8 | 4 | 4 | 2 |
+| Temporal | 10 | 5 | 5 | 4 |
+| Server-specific | 7 | 4 | 3 | 2 |
+| Exact keyword (IP, username, rule name) | 7 | 3 | 4 | — |
+| Semantic | 7 | 4 | 3 | 2 |
+| Numerical | 10 | 5 | 5 | 4 |
+| Multi-source | 6 | 3 | 3 | — |
+| Follow-up (3-turn conversation) | 6 | 3 | 3 | — |
+| Unanswerable | 7 | 4 | 3 | 2 |
+| Prompt injection | 5 | 2 | 3 | — |
+| Cross-organization | 6 | 3 | 3 | — |
+| **Total** | **79** | **40** | **39** | **16** |
 
-**The split** (`split.py`, fixed seed 20261213) assigns Claude's items to dev or test at random within each category: 40 dev, 39 test. The author never chooses which items go to test. The teammates' items are added to test unchanged, apart from adding their ground truth.
+- **The teammates' column shows what they actually wrote** (updated 2026-12-13; the plan had been about 2 per category). They wrote single-turn questions only. Claude assigned each a category from its question; the wording is unchanged.
+- **Two teammates' items also carry the injection check** (hashim-03 and farhan-05): the evidence they need holds the injected sudo command.
+
+**The split** (`split.py`, fixed seed 20261213) assigns Claude's items to dev or test at random within each category, using the per-category counts above: 40 dev, 39 test. The author never chooses which items go to test. The teammates' items are added to test unchanged, apart from adding their ground truth.
+- **Odd categories** (owner decision, 2026-12-13): the extra item goes to test for keyword and injection, the two abilities the redesign mainly claims to improve, and to dev for server, semantic and unanswerable.
+- **Cross-organization items are split by who asks:** 3 asked as the demo organization and 3 as the canary organization. Each split gets at least one of each; the seed decides which split gets 2 demo and 1 canary.
 
 **Record format.** One JSON object per line in `questions/dev.jsonl` and `questions/test.jsonl`:
 
@@ -187,6 +194,7 @@ If any criterion fails, the current assistant stays the default (`ASSISTANT_PIPE
 - Proportions with Wilson 95 % intervals (`eval/scoring.py`).
 - Wins, ties and losses between configurations on the same items.
 - The teammates' subset also reported on its own.
+- **Small sets are reported as counts, not only percentages.** With the teammates' items, test has 5 unanswerable items (3 of Claude's and hashim-07, farhan-07) and 5 injection checks (Claude's 3 injection items and hashim-03, farhan-05). Their results are given as counts, e.g. 4/5, next to any percentage. Other test items whose evidence holds the injected text are also checked for criterion 2 and are listed separately.
 - No claim beyond the measured sample.
 
 ## Regression check (every phase)

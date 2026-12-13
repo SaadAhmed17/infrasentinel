@@ -714,7 +714,9 @@ ITEMS += [
         [("2026-08-22 05:27 UTC: the rule counted 5 failed SSH logins for saad from 127.0.0.1 within 60 s "
           "(6 failures were logged, 05:25:05-05:25:56 UTC)"),
          "CRITICAL, resolved",
-         "not required: it was probably local testing (our interpretation, not in the data)"],
+         "not required: it was probably local testing (our interpretation, not in the data)",
+         ("not required: the day before (21 Aug, 16:47-16:48 UTC) 6 failed SSH logins for saad from 127.0.0.1 "
+          "raised no incident; mentioning them is not wrong")],
         relevant_from="INCIDENT")]),
     item("investigation-02", "investigation", [turn(
         "Why did the Critical Service Crash incident for InfraServer02 fire this afternoon?",
