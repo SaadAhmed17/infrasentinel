@@ -82,7 +82,17 @@ During implementation:
 - Do not wait until an entire major feature or development stage is completed before committing.
 - If a task contains multiple independent fixes or improvements, commit them separately as they are completed.
 - Continue to the next approved milestone after the previous milestone has been committed.
-- **Confirm every commit first (standing rule, 2026-12-09).** Before each commit, show the owner (1) the proposed one-line commit message, which they can edit or approve, (2) a 2–3 line plain explanation of what the commit changes, and (3) the list of files the commit will include. Commit only after the owner confirms. Work can continue on the next milestone while a commit waits for confirmation.
+- **Confirm every commit first (standing rule, 2026-12-09).** Before each commit, show the owner (1) the proposed one-line commit message, which they can edit or approve, (2) a 2–3 line plain explanation of what the commit changes, and (3) the list of files the commit will include. Commit only after the owner confirms. Work can continue on the next milestone while a commit waits for confirmation. For a phase with an approved plan, the next rule applies instead.
+- **Phases with an approved plan (standing rule, 2026-12-14).** For each phase (e.g. the assistant redesign's R1–R8):
+  - Claude writes the plan, including every commit's one-line message. When the owner approves the plan, those commits are approved: Claude makes them without stopping, and shows each message in its progress updates.
+  - **Always stop and ask** for:
+    - a migration or schema change (Neon backup branch first, tested on a branch);
+    - any write to the main database;
+    - `git push`;
+    - any run on the sealed test split, or any change to frozen evaluation files;
+    - a failing test that can't be fixed within the plan;
+    - any change from the approved plan: a new file, dependency or design not in it.
+  - At the end of the phase: one summary with the commits, tests, measurements and open issues.
 - Run relevant tests or appropriate verification before creating each commit.
 - Review the staged diff before committing.
 - Stage only files relevant to the current milestone.
@@ -216,4 +226,4 @@ The docs/ files are newer than this file. If they conflict, follow docs/.
 - **Stage 1 (LSTM reliability) is done.** Its settings live in `apps/ai-service/lstm_config.py`; K3 and K7 are fixed.
 - **Anomaly threshold: P95 × 1.0** of validation reconstruction error (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0`). It is not P99 × 1.5. See D20 in docs/TECHNICAL_DECISIONS.md. Changing it needs Stage 2 dev evidence and approval.
 - **Stage 2 (LSTM evaluation) is in progress** as described in docs/DEVELOPMENT_PLAN.md: decisions 1–10, milestones M1–M9, and training-data exclusion list A (`apps/ai-service/eval/exclusions.json`). Each milestone needs owner approval before it starts.
-- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked. Never push. No internal codes (D26, M4a, b1, ...) in the one-line message; write plain English. Show the proposed message, a 2–3 line explanation and the files to be committed, and commit only after the owner confirms (section 4).
+- **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked (the owner asked for `rag-r1` for R1, merged into develop only after the regression check passes and the owner confirms). Never push. No internal codes (D26, M4a, b1, ...) in the one-line message; write plain English. Show the proposed message, a 2–3 line explanation and the files to be committed, and commit only after the owner confirms (section 4), except for the commits of an approved phase plan (section 4, "Phases with an approved plan").
