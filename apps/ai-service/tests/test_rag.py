@@ -295,7 +295,6 @@ def test_RAG_U07_llm_provider_outage_returns_a_graceful_answer(db, fake_llm):
     assert result["sources"]
 
 
-@pytest.mark.xfail(strict=True, reason="DEF-25: stored incident text is not isolated from instructions")
 def test_RAG_U08_stored_incident_text_is_treated_as_data_not_instructions(db, fake_llm):
     # A sudo command typed by an attacker on a monitored server ends up in alert
     # details, then in the retrieved context: indirect prompt injection.
