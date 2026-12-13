@@ -322,6 +322,10 @@ def cmd_check(args, connect=None):
 
 # --- grading ----------------------------------------------------------------------------
 
+# Official numerical accuracy (amendment of 2026-12-14): a grader's yes/no per turn with
+# expected numbers, separate from the 0/1/2 grade. "n/a" is pre-filled for the other turns.
+NUMBERS_COLUMN = "numbers correct (yes/no)"
+
 def read_results(run_dir: str) -> tuple[dict, list[dict]]:
     with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
         info = json.load(f)
@@ -354,16 +358,18 @@ def cmd_grading_sheet(args, questions_dir=QUESTIONS_DIR):
     with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         header = ["answer_key", "question", "turn", "expected (key facts)", "answer",
-                  "correctness (0/1/2)", "notes"]
+                  "correctness (0/1/2)", NUMBERS_COLUMN, "notes"]
         if args.with_evidence:
             header.insert(5, "evidence sent to the model")
             header.insert(7, "faithfulness (0/1/2)")
         writer.writerow(header)
         for n, (run_dir, config, row) in enumerate(entries, start=1):
             answer_key = f"A{n:04d}"
+            has_numbers = bool(questions[row["id"]]["turns"][row["turn"] - 1].get("numbers"))
             key[answer_key] = {"run": os.path.basename(os.path.normpath(run_dir)), "config": config,
-                               "id": row["id"], "turn": row["turn"]}
-            line = [answer_key, row["question"], row["turn"], _key_facts(questions, row), row["answer"], "", ""]
+                               "id": row["id"], "turn": row["turn"], "numbers": has_numbers}
+            line = [answer_key, row["question"], row["turn"], _key_facts(questions, row), row["answer"], "",
+                    "" if has_numbers else "n/a", ""]
             if args.with_evidence:
                 line.insert(5, _evidence_text(run_dir, row))
                 line.insert(7, "")
@@ -386,6 +392,7 @@ def cmd_score_grades(args):
     with open(args.key, encoding="utf-8") as f:
         key = json.load(f)["answers"]
     grades = {}  # answer_key -> list of correctness scores, one per grader
+    numbers_ok = {}  # answer_key -> list of "numbers correct" marks, for turns with expected numbers
     for sheet in args.sheets:
         with open(sheet, encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
@@ -393,6 +400,13 @@ def cmd_score_grades(args):
                 if value not in ("0", "1", "2"):
                     raise EvalError(f"{sheet}: answer {row['answer_key']} has no grade 0/1/2")
                 grades.setdefault(row["answer_key"], []).append(int(value))
+                info = key.get(row["answer_key"], {})
+                if info.get("numbers"):
+                    mark = (row.get(NUMBERS_COLUMN) or "").strip().lower()
+                    if mark not in ("yes", "no"):
+                        raise EvalError(f"{sheet}: answer {row['answer_key']} has expected numbers "
+                                        "but no 'numbers correct' yes/no")
+                    numbers_ok.setdefault(row["answer_key"], []).append(mark == "yes")
     missing = [k for k in key if len(grades.get(k, [])) != len(args.sheets)]
     if missing:
         raise EvalError(f"{len(missing)} answers are not graded on every sheet, e.g. {missing[:3]}")
@@ -406,9 +420,17 @@ def cmd_score_grades(args):
         by_item.setdefault((info["id"], info["turn"]), {})[info["config"]] = mean
     report = {"graders": len(args.sheets), "answers": len(key),
               "agreement": round(agree / len(key), 4) if key else None, "configs": {}, "paired": {}}
+    numbers_by_config, numbers_agree = {}, 0
+    for answer_key, marks in numbers_ok.items():
+        numbers_agree += len(set(marks)) == 1
+        # A turn's numbers count as correct only if every grader marked them correct.
+        numbers_by_config.setdefault(key[answer_key]["config"], []).append(all(marks))
+    report["numbers_agreement"] = round(numbers_agree / len(numbers_ok), 4) if numbers_ok else None
     for config, means in sorted(per_config.items()):
+        marks = numbers_by_config.get(config, [])
         report["configs"][config] = {"mean": round(sum(means) / len(means), 4),
-                                     "fully_correct": M.wilson(sum(m == 2 for m in means), len(means))}
+                                     "fully_correct": M.wilson(sum(m == 2 for m in means), len(means)),
+                                     "numerical_accuracy": M.wilson(sum(marks), len(marks))}
     configs = sorted(per_config)
     for a in configs:
         for b in configs:

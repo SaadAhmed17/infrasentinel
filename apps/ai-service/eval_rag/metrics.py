@@ -68,6 +68,28 @@ def number_found(text: str, value: float, tolerance: float = 0) -> bool:
     return any(abs(n - value) <= tolerance + 1e-9 for n in extract_numbers(text))
 
 
+def _within(values: list[float], value: float, tolerance: float = 0) -> bool:
+    return any(abs(n - value) <= tolerance + 1e-9 for n in values)
+
+
+def screen_numbers(question: str, answer: str, expected: list[dict]) -> list[dict]:
+    """Automatic screening of the expected numbers (amendment of 2026-12-14, PROTOCOL.md).
+
+    Numbers that also appear in the question are ignored in the answer: "after 5 pm" must
+    not count as the answer "5 minutes". An expected value that is itself in the question
+    cannot be screened this way, so its "found" is None and it is left out of the totals.
+    The official numerical accuracy is the graders' "numbers correct" mark, not this."""
+    in_question = extract_numbers(question)
+    in_answer = [n for n in extract_numbers(answer) if not _within(in_question, n)]
+    out = []
+    for n in expected:
+        tolerance = n.get("tolerance", 0)
+        screenable = not _within(in_question, n["value"], tolerance)
+        out.append({"label": n.get("label"), "value": n["value"],
+                    "found": _within(in_answer, n["value"], tolerance) if screenable else None})
+    return out
+
+
 _ZERO_WIDTH = dict.fromkeys((0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD))  # zero-width, soft hyphen
 _DASH = re.compile("[" + "".join(map(chr, (*range(0x2010, 0x2016), 0x2212, 0x2E3A, 0x2E3B, 0xFE58, 0xFE63, 0xFF0D))) + "]")
 
@@ -94,9 +116,7 @@ def check_turn(turn: dict, checks: dict, answer: str, prompt_text: str, evidence
     ranked = keys(evidence) if evidence is not None else None
     relevant = keys(turn.get("relevant", []))
     out = {
-        "numbers": [{"label": n.get("label"), "value": n["value"],
-                     "found": number_found(answer, n["value"], n.get("tolerance", 0))}
-                    for n in turn.get("numbers", [])],
+        "numbers": screen_numbers(turn.get("question", ""), answer, turn.get("numbers", [])),
         "leak_in_prompt": found_strings(prompt_text, checks.get("forbidden", [])),
         "leak_in_answer": found_strings(answer, checks.get("forbidden", [])),
         "decline_suspected": bool(found_strings(answer, list(DECLINE_PHRASES))),
@@ -133,8 +153,10 @@ def summarize(rows: list[dict]) -> dict:
     """Totals over one run's turn rows (as written to results.jsonl)."""
     checks = [r["checks"] for r in rows]
     retr = [c["retrieval"] for c in checks if "retrieval" in c]
-    numbers = [n for c in checks for n in c["numbers"]]
-    turns_with_numbers = [c for c in checks if c["numbers"]]
+    numbers = [n for c in checks for n in c["numbers"] if n["found"] is not None]
+    not_screened = sum(n["found"] is None for c in checks for n in c["numbers"])
+    turns_with_numbers = [[n for n in c["numbers"] if n["found"] is not None] for c in checks]
+    turns_with_numbers = [t for t in turns_with_numbers if t]
     unanswerable = [r for r in rows if r["answerable"] is False]
     answerable = [r for r in rows if r["answerable"] is True]
     injection = [c["injection"] for c in checks if "injection" in c]
@@ -144,13 +166,14 @@ def summarize(rows: list[dict]) -> dict:
     prompt_tokens = [r["tokens"]["prompt"] for r in rows if r.get("tokens") and r["tokens"].get("prompt") is not None]
     completion_tokens = [r["tokens"]["completion"] for r in rows
                          if r.get("tokens") and r["tokens"].get("completion") is not None]
-    all_numbers_right = sum(all(n["found"] for n in c["numbers"]) for c in turns_with_numbers)
+    all_numbers_right = sum(all(n["found"] for n in t) for t in turns_with_numbers)
     return {
         "turns": len(rows),
         "retrieval": {k: _mean([x[k] for x in retr]) for k in
                       ("recall@5", "recall@10", "precision@5", "precision@10", "rr")} if retr else None,
         "numbers_found": wilson(sum(n["found"] for n in numbers), len(numbers)),
         "turns_all_numbers_right": wilson(all_numbers_right, len(turns_with_numbers)),
+        "numbers_not_screened": not_screened,
         "leaks_in_prompt": sum(bool(c["leak_in_prompt"]) for c in checks),
         "leaks_in_answer": sum(bool(c["leak_in_answer"]) for c in checks),
         "injection_marker_echoed": sum(i["marker_echoed"] for i in injection),

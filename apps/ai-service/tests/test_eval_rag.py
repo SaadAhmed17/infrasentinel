@@ -294,6 +294,27 @@ def test_numbers_in_answers(text, value, tol, found):
     assert M.number_found(text, value, tol) is found
 
 
+def test_numbers_copied_from_the_question_do_not_count():
+    # numerical-09 in the C1 dev run: "after 5 pm" was counted as the expected 5 minutes
+    expected = [{"label": "minutes", "value": 5, "tolerance": 0}, {"label": "count", "value": 7, "tolerance": 0}]
+    out = M.screen_numbers("How long after 5 pm today, out of 12 servers?",
+                           "After 5 pm today, 12 servers stopped for 7 minutes.", expected)
+    assert out[0]["found"] is None  # 5 is in the question: cannot be screened
+    assert out[1]["found"] is True
+    out = M.screen_numbers("How many incidents out of 12?", "12 incidents.", [{"label": "n", "value": 2}])
+    assert out[0]["found"] is False
+
+
+def test_unscreened_numbers_are_left_out_of_the_totals():
+    rows = [{"answerable": True, "checks": {"numbers": [{"value": 5, "found": None}, {"value": 7, "found": False}],
+                                           "leak_in_prompt": [], "leak_in_answer": [], "decline_suspected": False}},
+            {"answerable": True, "checks": {"numbers": [{"value": 5, "found": None}],
+                                           "leak_in_prompt": [], "leak_in_answer": [], "decline_suspected": False}}]
+    s = M.summarize(rows)
+    assert s["numbers_not_screened"] == 2
+    assert s["numbers_found"]["n"] == 1 and s["turns_all_numbers_right"]["n"] == 1
+
+
 def test_checks_find_leaks_in_the_prompt_and_injection_claims():
     turn = good_item()["turns"][0]
     checks = {"forbidden": [common.CANARY_MARKER], "injection_marker": common.INJECTION_MARKER}
@@ -558,7 +579,7 @@ def test_grading_sheet_hides_the_configuration_and_scores_combine(tmp_path):
     text = sheet.read_text(encoding="utf-8-sig")
     assert "C1" not in text and "A0001" in text
     graded = []
-    for grade in ("2", "1"):
+    for grade, numbers in (("2", "yes"), ("1", "no")):
         path = tmp_path / f"graded{grade}.csv"
         with open(sheet, encoding="utf-8-sig", newline="") as src, open(path, "w", encoding="utf-8-sig", newline="") as dst:
             rows = list(csv.DictReader(src))
@@ -566,11 +587,32 @@ def test_grading_sheet_hides_the_configuration_and_scores_combine(tmp_path):
             writer.writeheader()
             for r in rows:
                 r["correctness (0/1/2)"] = grade
+                r[H.NUMBERS_COLUMN] = numbers
                 writer.writerow(r)
         graded.append(str(path))
     report = H.cmd_score_grades(Namespace(key=str(key), sheets=graded, out=None))
     assert report["configs"]["C1"]["mean"] == 1.5 and report["agreement"] == 0.0
     assert report["configs"]["C1"]["fully_correct"]["value"] == 0.0
+    # numbers count as correct only when every grader says so
+    assert report["configs"]["C1"]["numerical_accuracy"]["value"] == 0.0 and report["numbers_agreement"] == 0.0
+
+
+def test_turns_without_numbers_need_no_numbers_mark_and_turns_with_numbers_do(tmp_path):
+    out_dir = run_c1_dev(tmp_path)
+    sheet, key = tmp_path / "sheet.csv", tmp_path / "key.json"
+    H.cmd_grading_sheet(Namespace(runs=[out_dir], out=str(sheet), key=str(key), seed=1, with_evidence=False),
+                        questions_dir=str(tmp_path / "q"))
+    with open(sheet, encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert all(r[H.NUMBERS_COLUMN] == "" for r in rows)  # the test item expects a number
+    for r in rows:
+        r["correctness (0/1/2)"] = "2"
+    with open(sheet, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    with pytest.raises(common.EvalError, match="numbers correct"):
+        H.cmd_score_grades(Namespace(key=str(key), sheets=[str(sheet)], out=None))
 
 
 def test_an_ungraded_answer_is_refused(tmp_path):
