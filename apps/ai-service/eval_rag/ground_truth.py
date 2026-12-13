@@ -1,9 +1,11 @@
 """Compute the ground truth of Claude's items on the evaluation branch, and the review sheet.
 
 From apps/ai-service, with the venv active:
-    python eval_rag/ground_truth.py
+    python eval_rag/ground_truth.py                    # Claude's items
+    python eval_rag/ground_truth.py --items teammates  # Hashim's and Farhan's items (test only)
 reads questions/claude_items.py and writes questions/claude_items.jsonl (items with their ground
-truth) and questions/review_sheet.csv (for the people who check it, PROTOCOL.md).
+truth) and questions/review_sheet.csv (for the people who check it, PROTOCOL.md); the teammates'
+set uses teammate_items.py, teammate_items.jsonl and teammate_review_sheet.csv.
 
 Every query runs on the branch (the settings file refuses main) in one READ ONLY transaction, as
 the branch owner: the restricted role cannot read Event. Each query must filter by %(org)s.
@@ -46,6 +48,16 @@ REVIEW_SHEET = os.path.join(QUESTIONS_DIR, "review_sheet.csv")
 EXPECTED_COUNTS = {"investigation": 8, "temporal": 10, "server": 7, "keyword": 7, "semantic": 7, "numerical": 10,
                    "multi_source": 6, "follow_up": 6, "unanswerable": 7, "injection": 5, "cross_org": 6}
 
+# The two question sets: Claude's (split into dev and test later) and the teammates' (test only).
+ITEM_SETS = {
+    "claude": {"source": ITEMS_SOURCE, "out": ITEMS_OUT, "sheet": REVIEW_SHEET, "split": "dev",
+               "expected": {"category": EXPECTED_COUNTS}},
+    "teammates": {"source": os.path.join(QUESTIONS_DIR, "teammate_items.py"),
+                  "out": os.path.join(QUESTIONS_DIR, "teammate_items.jsonl"),
+                  "sheet": os.path.join(QUESTIONS_DIR, "teammate_review_sheet.csv"), "split": "test",
+                  "expected": {"author": {"hashim": 8, "farhan": 8}}},
+}
+
 # How to find a relevant record of each type, always inside the asking organization.
 EXISTS_SQL = {
     "INCIDENT": 'SELECT title, "createdAt" FROM "Incident" WHERE id = %(id)s AND "organizationId" = %(org)s',
@@ -56,7 +68,11 @@ EXISTS_SQL = {
 
 
 def load_source(path: str = ITEMS_SOURCE) -> list[dict]:
-    spec = importlib.util.spec_from_file_location("claude_items", path)
+    # The teammates' file reuses the SQL helpers of claude_items.py.
+    if QUESTIONS_DIR not in sys.path:
+        sys.path.insert(0, QUESTIONS_DIR)
+    name = os.path.splitext(os.path.basename(path))[0]
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.ITEMS
@@ -142,13 +158,18 @@ def dedupe(records: list[dict]) -> list[dict]:
     return out
 
 
-def build(items: list[dict], cur, orgs: dict, as_of: datetime) -> tuple[list[dict], list[list[str]], list[str]]:
+def build(items: list[dict], cur, orgs: dict, as_of: datetime, split: str = "dev",
+          expected: dict | None = None) -> tuple[list[dict], list[list[str]], list[str]]:
     """Run every query and fill ground truth, relevant records and numbers. Returns the items, the
-    review-sheet rows and the problems found (empty = the build is usable)."""
+    review-sheet rows and the problems found (empty = the build is usable). expected: item counts
+    per value of a field, e.g. {"category": {...}}; split: the split the items are validated for."""
+    expected = {"category": EXPECTED_COUNTS} if expected is None else expected
     problems, sheet = [], []
     counts = {}
     for item in items:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
+        if item["author"] != "claude" and not item["id"].startswith(f"{item['author']}-"):
+            problems.append(f"{item['id']}: the id must start with its author ({item['author']}-)")
         org = orgs[item["asker"]]
         p = params(org, as_of, item["timezone"])
         for n, turn in enumerate(item["turns"], start=1):
@@ -198,10 +219,14 @@ def build(items: list[dict], cur, orgs: dict, as_of: datetime) -> tuple[list[dic
                 "\n".join(labels), "\n".join(shown) if rows is not None else "(no query)", sql or "",
                 item.get("notes", ""), "", "",
             ])
-        check = dict(item, split="dev")
+        check = dict(item, split=split)
         problems += validate_question(check)
-    if counts != EXPECTED_COUNTS:
-        problems.append(f"items per category {counts} differ from PROTOCOL.md {EXPECTED_COUNTS}")
+    for field, want in expected.items():
+        got = {}
+        for item in items:
+            got[item[field]] = got.get(item[field], 0) + 1
+        if got != want:
+            problems.append(f"items per {field} {got} differ from PROTOCOL.md {want}")
     ids = [i["id"] for i in items]
     problems += [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
     unknown = {c for c in counts if c not in CATEGORIES}
@@ -217,7 +242,12 @@ SHEET_HEADER = ["id", "category", "asked as", "turn", "question", "answerable", 
 
 
 def main(argv=None):
+    import argparse
+
     import psycopg2
+    parser = argparse.ArgumentParser(description="Ground truth and review sheet for one question set")
+    parser.add_argument("--items", choices=sorted(ITEM_SETS), default="claude")
+    item_set = ITEM_SETS[parser.parse_args(argv).items]
     try:
         manifest = fixture.load(FIXTURE_MANIFEST)
         orgs = {label: org["id"] for label, org in manifest["orgs"].items()}
@@ -227,7 +257,8 @@ def main(argv=None):
             fixture.check(conn, manifest)  # the branch is still the recorded fixture
             conn.set_session(readonly=True, autocommit=False)
             with conn.cursor() as cur:
-                items, sheet, problems = build(load_source(), cur, orgs, as_of)
+                items, sheet, problems = build(load_source(item_set["source"]), cur, orgs, as_of,
+                                               item_set["split"], item_set["expected"])
             conn.rollback()
         finally:
             conn.close()
@@ -236,14 +267,14 @@ def main(argv=None):
     if problems:
         raise SystemExit("ground truth NOT written:\n  " + "\n  ".join(problems))
 
-    with open(ITEMS_OUT, "w", encoding="utf-8", newline="\n") as f:
+    with open(item_set["out"], "w", encoding="utf-8", newline="\n") as f:
         f.writelines(json.dumps(mask_deep(i), ensure_ascii=False, sort_keys=True) + "\n" for i in items)
-    with open(REVIEW_SHEET, "w", encoding="utf-8-sig", newline="") as f:
+    with open(item_set["sheet"], "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(SHEET_HEADER)
         writer.writerows(mask_deep(sheet))
     turns = sum(len(i["turns"]) for i in items)
-    print(f"{len(items)} items, {turns} turns, as of {manifest['t_eval']} -> {ITEMS_OUT}, {REVIEW_SHEET}")
+    print(f"{len(items)} items, {turns} turns, as of {manifest['t_eval']} -> {item_set['out']}, {item_set['sheet']}")
 
 
 if __name__ == "__main__":
