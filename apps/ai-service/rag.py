@@ -3,10 +3,12 @@ import os
 import re
 from datetime import datetime, timezone
 
-import psycopg2
+import numpy as np
 from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
+
+from assistant import db
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
@@ -39,22 +41,89 @@ def get_groq_client():
     return _groq_client
 
 
-def get_connection(organization_id: str):
-    """A connection whose open transaction is scoped to one organization.
+def _database():
+    """(url, scoped): the restricted role (RAG_DATABASE_URL) with the organization setting, or,
+    without it, the owner role as before row-level security (the setting is then skipped).
 
-    set_config(..., true) is local to the transaction: it ends at commit, so each function below
-    does all its work in one transaction and commits (or closes) once at the end. With the
-    restricted role (RAG_DATABASE_URL), every query then sees only this organization's rows, even
-    one that forgot its WHERE "organizationId" filter. Without RAG_DATABASE_URL (the owner role,
-    which row-level security never applies to) the setting is skipped, so the assistant runs
-    exactly as it did before row-level security.
-    """
-    if not RAG_DATABASE_URL:
-        return psycopg2.connect(DATABASE_URL)
-    conn = psycopg2.connect(RAG_DATABASE_URL)
-    with conn.cursor() as cur:
-        cur.execute("SELECT set_config('app.current_org_id', %s, true)", (organization_id,))
-    return conn
+    With the restricted role every query sees only the asking organization's rows, even one that
+    forgot its WHERE "organizationId" filter. The setting lasts for one query or one transaction
+    and never carries over on a pooled connection (assistant/db.py)."""
+    if RAG_DATABASE_URL:
+        return RAG_DATABASE_URL, True
+    return DATABASE_URL, False
+
+
+def org_transaction(organization_id: str):
+    """A pooled connection inside one transaction scoped to the organization (for writes)."""
+    url, scoped = _database()
+    return db.transaction(url, organization_id, scoped=scoped)
+
+
+# The similar, the unresolved and the recent incidents, in one statement and so one round trip.
+# Each part keeps the order and the cap of the three separate queries it replaces; `part` and
+# `pos` give that order back, and the caller drops repeats, keeping the first.
+# as_of is NULL in the live service (the database's NOW()); the evaluation can pass a fixed time.
+RETRIEVAL_SQL = """
+WITH q AS (SELECT %(vector)s::vector AS v)
+SELECT "incidentId", content, title, severity, status, distance FROM (
+  (SELECT 1 AS part, row_number() OVER (ORDER BY ie.embedding <=> q.v) AS pos,
+          ie."incidentId", ie.content, i.title, i.severity, i.status,
+          (ie.embedding <=> q.v) AS distance
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   CROSS JOIN q
+   WHERE ie."organizationId" = %(org)s
+   ORDER BY distance ASC
+   LIMIT %(top_k)s)
+  UNION ALL
+  (SELECT 2, row_number() OVER (ORDER BY i."createdAt" DESC),
+          ie."incidentId", ie.content, i.title, i.severity, i.status, NULL::double precision
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   WHERE ie."organizationId" = %(org)s AND i.status <> 'RESOLVED'
+   ORDER BY i."createdAt" DESC
+   LIMIT %(max_unresolved)s)
+  UNION ALL
+  (SELECT 3, row_number() OVER (ORDER BY i."createdAt" DESC),
+          ie."incidentId", ie.content, i.title, i.severity, i.status, NULL::double precision
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   WHERE ie."organizationId" = %(org)s
+     AND i."createdAt" >= COALESCE(%(as_of)s::timestamp, NOW() AT TIME ZONE 'UTC')
+                          - make_interval(hours => %(recent_hours)s)
+   ORDER BY i."createdAt" DESC
+   LIMIT %(max_recent)s)
+) parts
+ORDER BY part, pos
+"""
+
+
+def vector_literal(vector: list[float]) -> str:
+    """The question vector in pgvector's text form, each value as its shortest float32 text.
+
+    The embedding column stores float32, so the cast gives exactly the same vector as the full
+    float64 text, with about half the characters. Most of the retrieval time from Pakistan to
+    Neon is transfer, and this vector is most of what is sent."""
+    return "[" + ",".join(np.format_float_positional(np.float32(v), unique=True, trim="-")
+                          for v in vector) + "]"
+
+
+def retrieve_incidents(organization_id: str, question_vector: list[float], top_k: int = 5,
+                       as_of=None) -> list[tuple]:
+    """The incidents the LLM reads: the top_k most similar, every unresolved one and every one
+    from the last RECENT_HOURS (each capped), each once, in that order.
+    Rows are (incidentId, content, title, severity, status, distance)."""
+    url, scoped = _database()
+    rows = db.fetch_all(url, organization_id, RETRIEVAL_SQL, {
+        "vector": vector_literal(question_vector), "org": organization_id, "top_k": top_k,
+        "max_unresolved": MAX_UNRESOLVED, "max_recent": MAX_RECENT, "recent_hours": RECENT_HOURS,
+        "as_of": as_of}, scoped=scoped)
+    seen_ids, unique = set(), []
+    for row in rows:
+        if row[0] not in seen_ids:
+            seen_ids.add(row[0])
+            unique.append(tuple(row))
+    return unique
 
 
 def embed_text(text: str) -> list[float]:
@@ -114,9 +183,12 @@ def reindex_organization(organization_id: str) -> dict:
     Pull every incident for this org, build a summary, embed it, and store/update
     it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates.
     """
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
+    with org_transaction(organization_id) as conn, conn.cursor() as cur:
+        indexed_count = _reindex_all(cur, organization_id)
+    return {"indexed": indexed_count}
 
+
+def _reindex_all(cur, organization_id: str) -> int:
     cur.execute(
         """
         SELECT i.id, i.title, i.severity, i.status, i."createdAt"
@@ -164,73 +236,16 @@ def reindex_organization(organization_id: str) -> dict:
             (incident_id, organization_id, summary, vector),
         )
         indexed_count += 1
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return {"indexed": indexed_count}
+    return indexed_count
 
 
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
     question_vector = embed_text(question)
 
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
-
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status,
-               (ie.embedding <=> %s::vector) AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s
-        ORDER BY distance ASC
-        LIMIT %s
-        """,
-        (question_vector, organization_id, top_k),
-    )
-    semantic_rows = cur.fetchall()
-
     # Questions such as "what happened today?" or "what is still open?" need every incident
     # of that kind, which similarity alone does not find. So the LLM also gets all
     # unresolved incidents and every incident from the last RECENT_HOURS (each capped).
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s AND i.status <> 'RESOLVED'
-        ORDER BY i."createdAt" DESC
-        LIMIT %s
-        """,
-        (organization_id, MAX_UNRESOLVED),
-    )
-    unresolved_rows = cur.fetchall()
-
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s
-          AND i."createdAt" >= (NOW() AT TIME ZONE 'UTC') - make_interval(hours => %s)
-        ORDER BY i."createdAt" DESC
-        LIMIT %s
-        """,
-        (organization_id, RECENT_HOURS, MAX_RECENT),
-    )
-    recent_rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
-
-    seen_ids = set()
-    rows = []
-    for row in semantic_rows + unresolved_rows + recent_rows:
-        if row[0] not in seen_ids:
-            seen_ids.add(row[0])
-            rows.append(row)
+    rows = retrieve_incidents(organization_id, question_vector, top_k)
 
     if not rows:
         return {
@@ -273,9 +288,11 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
     Embed (or re-embed) exactly one incident. Used for auto-indexing right
     after an incident is created, instead of a full org reindex every time.
     """
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
+    with org_transaction(organization_id) as conn, conn.cursor() as cur:
+        return _index_one(cur, incident_id, organization_id)
 
+
+def _index_one(cur, incident_id: str, organization_id: str) -> dict:
     cur.execute(
         """
         SELECT i.id, i.title, i.severity, i.status, i."createdAt"
@@ -286,8 +303,6 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
     )
     incident_row = cur.fetchone()
     if not incident_row:
-        cur.close()
-        conn.close()
         return {"indexed": False, "reason": "incident not found for this organization"}
 
     _, title, severity, status, created_at = incident_row
@@ -322,8 +337,4 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
         """,
         (incident_id, organization_id, summary, vector),
     )
-    conn.commit()
-    cur.close()
-    conn.close()
-
     return {"indexed": True, "incidentId": incident_id}

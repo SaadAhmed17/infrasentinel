@@ -123,6 +123,9 @@ class RagTenantIsolationTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        from assistant import db
+
+        db.close_all()
         org_ids = [o["org"] for o in cls.orgs.values()]
         if not org_ids:
             return
@@ -188,6 +191,33 @@ class RagTenantIsolationTest(unittest.TestCase):
         self.assertEqual([s["incidentId"] for s in result["sources"]], [a["incident"]])
         self.assertIn(f"Secret incident of A {self.run_id}", prompts[0])
         self.assertNotIn(f"Secret incident of B {self.run_id}", prompts[0])
+
+    def test_4_a_pooled_connection_carries_no_organization_to_the_next_question(self):
+        """Connections are reused (assistant/db.py): after A's question, B's sees only B, and a
+        connection back in the pool has no organization set and no open transaction."""
+        from psycopg2 import extensions
+
+        from assistant import db
+
+        a, b = self.orgs["A"], self.orgs["B"]
+        self.rag.reindex_organization(a["org"])
+        self.rag.index_single_incident(b["incident"], b["org"])
+        vector = [1.0] + [0.0] * 383
+        self.assertEqual([r[0] for r in self.rag.retrieve_incidents(a["org"], vector)], [a["incident"]])
+        self.assertEqual([r[0] for r in self.rag.retrieve_incidents(b["org"], vector)], [b["incident"]])
+
+        conn = db._take(self.rag_url)
+        try:
+            self.assertEqual(conn.info.transaction_status, extensions.TRANSACTION_STATUS_IDLE)
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_setting('app.current_org_id', true)")
+                self.assertIn(cur.fetchone()[0], (None, ""))
+                if self.rag_url != self.system_url:  # the restricted role: no setting, no rows
+                    cur.execute('SELECT count(*) FROM "Incident" WHERE id = ANY(%s)',
+                                ([a["incident"], b["incident"]],))
+                    self.assertEqual(cur.fetchone()[0], 0)
+        finally:
+            db._release(self.rag_url, conn)
 
 
 if __name__ == "__main__":

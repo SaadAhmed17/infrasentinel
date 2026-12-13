@@ -10,6 +10,7 @@ import os
 import sys
 import types
 import unittest
+from contextlib import contextmanager
 from unittest import mock
 
 import pytest
@@ -40,22 +41,17 @@ STORED = ("Incident: LSTM Anomaly Detection\nSeverity: HIGH\nStatus: OPEN\nCreat
           "- Alert from rule 'LSTM Anomaly Detection' on server InfraServer01: {\"isAnomaly\": true}")
 
 
-class FakeCursor:
-    """Returns the semantic, then the unresolved, then the recent rows, one list per SELECT,
-    and records each SELECT with its parameters."""
+class FakeRetrieval:
+    """Stands in for the one retrieval statement: returns the semantic, unresolved and recent rows
+    in that order (as its ORDER BY part, pos does) and records the call."""
 
     def __init__(self, semantic, unresolved, recent):
-        self._results = [semantic, unresolved, recent]
-        self.executed = []
+        self.rows = list(semantic or []) + list(unresolved or []) + list(recent or [])
+        self.calls = []
 
-    def execute(self, sql, params=None):
-        self.executed.append((sql, params))
-
-    def fetchall(self):
-        return self._results.pop(0)
-
-    def close(self):
-        pass
+    def __call__(self, url, organization_id, sql, params, scoped=True):
+        self.calls.append({"url": url, "org": organization_id, "sql": sql, "params": params, "scoped": scoped})
+        return self.rows
 
 
 class FakeConnection:
@@ -65,19 +61,13 @@ class FakeConnection:
     def cursor(self):
         return self._cursor
 
-    def commit(self):
-        pass
-
-    def close(self):
-        pass
-
 
 def row(incident_id, title="LSTM Anomaly Detection", status="OPEN", distance=None):
     """One retrieval row: (incidentId, content, title, severity, status, distance)."""
     return (incident_id, STORED, title, "HIGH", status, distance)
 
 
-def run_query(semantic, recent, question="What happened on InfraServer01?", unresolved=(), cursor=None):
+def run_query(semantic, recent, question="What happened on InfraServer01?", unresolved=(), retrieval=None):
     """Run query_incidents with fakes; return (result, the messages sent to the LLM)."""
     sent = {}
 
@@ -87,8 +77,8 @@ def run_query(semantic, recent, question="What happened on InfraServer01?", unre
 
     groq = mock.Mock()
     groq.chat.completions.create.side_effect = create
-    cursor = cursor or FakeCursor(semantic, list(unresolved), recent)
-    with mock.patch.object(rag, "get_connection", return_value=FakeConnection(cursor)), \
+    retrieval = retrieval or FakeRetrieval(semantic, unresolved, recent)
+    with mock.patch.object(rag.db, "fetch_all", retrieval), \
             mock.patch.object(rag, "get_groq_client", return_value=groq), \
             mock.patch.object(rag, "embed_text", return_value=[0.0] * 384):
         result = rag.query_incidents("org-1", question)
@@ -141,19 +131,22 @@ class TestRetrieval(unittest.TestCase):
         self.assertEqual(messages[1]["content"].count("Incident: "), 5)
 
     def test_unresolved_and_recent_queries_use_the_caps_and_the_24_hour_window(self):
-        cursor = FakeCursor([row("sim-1", distance=0.2)], [], [])
-        run_query(None, None, cursor=cursor)
-        (_, semantic_params), (unresolved_sql, unresolved_params), (recent_sql, recent_params) = cursor.executed
-        self.assertEqual(semantic_params[-1], 5)
-        self.assertIn("<> 'RESOLVED'", unresolved_sql)
-        self.assertEqual(unresolved_params, ("org-1", rag.MAX_UNRESOLVED))
-        self.assertIn("make_interval(hours => %s)", recent_sql)
-        self.assertEqual(recent_params, ("org-1", rag.RECENT_HOURS, rag.MAX_RECENT))
+        retrieval = FakeRetrieval([row("sim-1", distance=0.2)], [], [])
+        run_query(None, None, retrieval=retrieval)
+        (call,) = retrieval.calls  # one statement, so one round trip
+        sql, params = call["sql"], call["params"]
+        self.assertIn("<> 'RESOLVED'", sql)
+        self.assertIn("make_interval(hours => %(recent_hours)s)", sql)
+        self.assertIn("NOW() AT TIME ZONE 'UTC'", sql)
+        self.assertEqual(sql.count('ie."organizationId" = %(org)s'), 3)  # every part keeps its filter
+        self.assertEqual((params["org"], params["top_k"], params["max_unresolved"], params["max_recent"],
+                          params["recent_hours"], params["as_of"]),
+                         ("org-1", 5, rag.MAX_UNRESOLVED, rag.MAX_RECENT, rag.RECENT_HOURS, None))
         self.assertEqual((rag.RECENT_HOURS, rag.MAX_RECENT, rag.MAX_UNRESOLVED), (24, 20, 10))
 
     def test_no_incidents_at_all_gives_the_not_indexed_answer_without_calling_the_llm(self):
         with mock.patch.object(rag, "get_groq_client") as groq, \
-                mock.patch.object(rag, "get_connection", return_value=FakeConnection(FakeCursor([], [], []))), \
+                mock.patch.object(rag.db, "fetch_all", FakeRetrieval([], [], [])), \
                 mock.patch.object(rag, "embed_text", return_value=[0.0] * 384):
             result = rag.query_incidents("org-1", "anything?")
         groq.assert_not_called()
@@ -181,26 +174,30 @@ class TestPrompt(unittest.TestCase):
 class TestConnection(unittest.TestCase):
     """The organization setting is sent only with the restricted role (RAG_DATABASE_URL)."""
 
-    def connect(self, rag_url):
-        conn = mock.MagicMock()
-        cursor = conn.cursor.return_value.__enter__.return_value
+    def retrieve(self, rag_url):
+        retrieval = FakeRetrieval([], [], [])
         with mock.patch.object(rag, "DATABASE_URL", "postgresql://owner@db/neondb"), \
                 mock.patch.object(rag, "RAG_DATABASE_URL", rag_url), \
-                mock.patch.object(rag.psycopg2, "connect", return_value=conn) as connect:
-            self.assertIs(rag.get_connection("org-1"), conn)
-        return connect, cursor
+                mock.patch.object(rag.db, "fetch_all", retrieval):
+            rag.retrieve_incidents("org-1", [0.0] * 384)
+        (call,) = retrieval.calls
+        return call
 
-    def test_with_the_restricted_role_the_transaction_is_scoped_to_the_organization(self):
-        connect, cursor = self.connect("postgresql://infrasentinel_app@db/neondb")
-        connect.assert_called_once_with("postgresql://infrasentinel_app@db/neondb")
-        cursor.execute.assert_called_once_with(
-            "SELECT set_config('app.current_org_id', %s, true)", ("org-1",))
+    def test_with_the_restricted_role_the_query_is_scoped_to_the_organization(self):
+        call = self.retrieve("postgresql://infrasentinel_app@db/neondb")
+        self.assertEqual((call["url"], call["org"], call["scoped"]),
+                         ("postgresql://infrasentinel_app@db/neondb", "org-1", True))
 
-    def test_rolled_back_to_the_owner_no_extra_query_is_sent(self):
+    def test_rolled_back_to_the_owner_no_organization_setting_is_sent(self):
         for rag_url in (None, ""):
-            connect, cursor = self.connect(rag_url)
-            connect.assert_called_once_with("postgresql://owner@db/neondb")
-            cursor.execute.assert_not_called()
+            call = self.retrieve(rag_url)
+            self.assertEqual((call["url"], call["scoped"]), ("postgresql://owner@db/neondb", False))
+
+    def test_writes_use_one_pooled_transaction_scoped_the_same_way(self):
+        with mock.patch.object(rag, "RAG_DATABASE_URL", "postgresql://infrasentinel_app@db/neondb"), \
+                mock.patch.object(rag.db, "transaction") as transaction:
+            rag.org_transaction("org-1")
+        transaction.assert_called_once_with("postgresql://infrasentinel_app@db/neondb", "org-1", scoped=True)
 
 
 
@@ -225,15 +222,22 @@ class RecordingCursor:
     def fetchone(self):
         return self._rows[0] if self._rows else None
 
-    def close(self):
-        pass
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 @pytest.fixture
 def db(monkeypatch):
+    """Writes see RecordingCursor (one result set per execute); a question's one retrieval
+    statement returns the result sets given, one after another."""
     def install(*result_sets):
         cursor = RecordingCursor(result_sets)
-        monkeypatch.setattr(rag, "get_connection", lambda _org: FakeConnection(cursor))
+        monkeypatch.setattr(rag, "org_transaction",
+                            contextmanager(lambda _org: (yield FakeConnection(cursor))))
+        monkeypatch.setattr(rag.db, "fetch_all", FakeRetrieval(*(list(result_sets) + [[], [], []])[:3]))
         monkeypatch.setattr(rag, "embed_text", lambda _text: [0.0] * 384)
         return cursor
 

@@ -1,18 +1,32 @@
 import hmac
 import os
+from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from assistant.db import DatabaseUnavailable, close_all
 from inference import score_server
 from rag import index_single_incident, query_incidents, reindex_organization
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-app = FastAPI(title="InfraSentinel AI Service")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    close_all()  # the assistant's pooled database connections
+
+
+app = FastAPI(title="InfraSentinel AI Service", lifespan=lifespan)
+
+
+@app.exception_handler(DatabaseUnavailable)
+async def database_unavailable(_request: Request, err: DatabaseUnavailable):
+    """The assistant's database is unreachable or busy: a clear 503 instead of a 500 with a trace."""
+    return JSONResponse(status_code=503, content={"detail": f"The assistant's database is unavailable: {err}"})
 
 # Paths that stay reachable without the shared secret (liveness checks).
 PUBLIC_PATHS = {"/health"}
