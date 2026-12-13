@@ -501,8 +501,19 @@ def test_the_groq_key_comes_only_from_the_evaluation_settings():
     assert common.groq_key_label("B") == "groq-B"
     with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_A is not set"):
         common.eval_groq_key({"GROQ_API_KEY": "live-key"}, "A")
-    with pytest.raises(common.EvalError, match="unknown Groq key"):
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_C is not set"):
         common.eval_groq_key(env, "C")
+    with pytest.raises(common.EvalError, match="unknown Groq key"):
+        common.eval_groq_key(env, "G")
+
+
+def test_six_evaluation_keys_are_accepted_and_labelled():
+    env = {f"EVAL_GROQ_API_KEY_{n}": f"key-{n}" for n in "ABCDEF"}
+    assert [common.eval_groq_key(env, n) for n in "ABCDEF"] == [f"key-{n}" for n in "ABCDEF"]
+    assert [common.groq_key_label(n) for n in "ABCDEF"] == [f"groq-{n}" for n in "ABCDEF"]
+    assert H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", "F"]).key == "F"
+    with pytest.raises(SystemExit):
+        H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", "G"])
 
 
 def test_a_run_without_its_key_is_refused_before_the_database(tmp_path):

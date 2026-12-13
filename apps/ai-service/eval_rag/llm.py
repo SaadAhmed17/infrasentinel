@@ -61,7 +61,7 @@ class GroqChat:
         if self._client is None:
             from groq import Groq
             if not self._api_key:
-                raise EvalError("no Groq key given (EVAL_GROQ_API_KEY_A or _B in .env.rag-eval)")
+                raise EvalError("no Groq key given (EVAL_GROQ_API_KEY_A ... _F in .env.rag-eval)")
             self._client = Groq(api_key=self._api_key, max_retries=0,
                                 timeout=self.settings["timeout_s"])
         return self._client

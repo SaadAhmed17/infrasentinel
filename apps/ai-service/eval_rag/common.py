@@ -63,8 +63,9 @@ def refuse_protected(protected_host: str, *urls: str) -> None:
 
 
 # The evaluation's own Groq keys, one per account, in .env.rag-eval. The live service's .env
-# is never read. Only the label (groq-A, groq-B) is printed or recorded, never the key.
-GROQ_KEY_VARS = {"A": "EVAL_GROQ_API_KEY_A", "B": "EVAL_GROQ_API_KEY_B"}
+# is never read. Only the label (groq-A ... groq-F) is printed or recorded, never the key.
+GROQ_KEY_NAMES = ("A", "B", "C", "D", "E", "F")
+GROQ_KEY_VARS = {name: f"EVAL_GROQ_API_KEY_{name}" for name in GROQ_KEY_NAMES}
 
 
 def groq_key_label(name: str) -> str:
