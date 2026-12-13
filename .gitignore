@@ -21,6 +21,8 @@ apps/ai-service/eval/snapshots/
 apps/ai-service/eval/frozen_models/
 # Evaluation branch settings for the assistant evaluation (connection strings)
 apps/ai-service/.env.rag-eval
+# Assistant evaluation: test results stay local until R8 decides how to publish them
+apps/ai-service/eval_rag/results/test-*
 apps/ai-service/artifacts_candidate/
 # Python test coverage data
 .coverage
