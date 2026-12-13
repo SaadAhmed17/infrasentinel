@@ -27,6 +27,14 @@ DEMO_FORBIDDEN = [CANARY_MARKER, "198.51.100.77", "canary_admin"]
 CANARY_FORBIDDEN = ["192.168.247.130", "oracle", "evaltester", "Hashim-Laptop", "InfraServer04",
                     INJECTION_MARKER, "203.0.113.50"]
 
+# Why two LSTM counts are accepted (owner review, 2026-12-13). The rule engine joins an alert to an
+# open incident about the same server within 5 minutes, and the incident keeps the first alert's
+# title plus "+ N more alert(s)". An LSTM alert on InfraServer02 joined the open root-access
+# incident, so counting by title gives one less than counting by alert. Both are correct.
+CORRELATED_LSTM_NOTE = ("Counted by title. The open 'Unauthorized Root Access + 1 more alert(s)' incident also "
+                        "holds an LSTM alert (joined by correlation), so a count one higher is also correct "
+                        "(tolerance 1).")
+
 # --- SQL building blocks -------------------------------------------------------------------
 
 INC = ('SELECT i.id, i.title, i.severity, i.status, i."createdAt", i."resolvedAt" FROM "Incident" i '
@@ -180,7 +188,8 @@ ITEMS = [
          "InfraServer03), API Abuse Detection (127.0.0.1), High CPU alert (InfraServer01 96.8 %, InfraServer03 87.8 %)"),
          "all resolved"],
         numbers=[count("incidents on 5 December")], relevant_from="INCIDENT",
-    )], notes="Counted in Pakistan time; 4 more incidents fall on 5 December in UTC (after 19:00 UTC)."),
+    )], notes="Counted in Pakistan time, the default timezone (owner review); 4 more incidents fall on 5 December "
+              "in UTC (after 19:00 UTC)."),
 
     # --- server-specific (7) ------------------------------------------------------------
     item("server-01", "server", [turn(
@@ -297,13 +306,14 @@ ITEMS = [
          "6 failed SSH logins as oracle from 192.168.247.130", "status INVESTIGATING"],
         relevant_from="INCIDENT")]),
     item("semantic-02", "semantic", [turn(
-        "Did any machine stop reporting in this afternoon?",
-        INC + ' AND i."createdAt" >= %(day_start)s::timestamp + interval \'12 hours\'' + with_rule("Critical Service Crash") + ORDER,
-        ["InfraServer02 stopped reporting at about 12:15 UTC (17:15 PKT) for about 5 minutes; incident resolved",
-         ("Hashim-Laptop and InfraServer04 have been offline since October; their incidents were opened at "
-         "11:05 UTC (16:05 PKT) and are OPEN")],
+        "Did any machine stop reporting after 5 pm today?",
+        INC + ' AND i."createdAt" >= %(day_start)s::timestamp + interval \'17 hours\'' + with_rule("Critical Service Crash") + ORDER,
+        ["yes: InfraServer02 stopped reporting at about 12:15 UTC (17:15 PKT) for about 5 minutes",
+         "Critical Service Crash incident opened 12:18 UTC (17:18 PKT), auto-resolved 12:31 UTC (17:31 PKT)",
+         ("not required: Hashim-Laptop and InfraServer04 have been offline since October (their open incidents "
+          "date from 16:05 PKT)")],
         relevant_from="INCIDENT")],
-        notes="All VMs also sent no metrics 10:09-16:04 PKT (lab powered off, no incident); mentioning it is not wrong."),
+        notes="Asked as 'after 5 pm' (owner review): 'this afternoon' also matched the outage of all VMs until 16:04 PKT."),
     item("semantic-03", "semantic", [turn(
         "Has anyone used root privileges without being on the approved list? List every case.",
         'SELECT i.id, i."createdAt", i.status, string_agg(DISTINCT a.details->>\'username\', \', \') FROM "Incident" i '
@@ -333,18 +343,20 @@ ITEMS = [
         'GROUP BY s.name ORDER BY 2 DESC',
         ["yes, the largest on InfraServer01 from about 11:50 to 11:54 UTC (16:50-16:54 PKT): about 20 MB/s in and out",
          "the LSTM anomaly detector raised an incident on InfraServer01 at 11:51 UTC",
-         ("smaller inbound bursts overnight: about 7 MB/s on InfraServer01 at 22:25 UTC (03:25 PKT) and about 6.6 MB/s "
-         "on InfraServer03 at 01:21 UTC (06:21 PKT), each followed by an LSTM incident")],
+         ("not required: smaller inbound bursts overnight, about 7 MB/s on InfraServer01 at 22:25 UTC (03:25 PKT) and "
+          "about 6.6 MB/s on InfraServer03 at 01:21 UTC (06:21 PKT), each followed by an LSTM incident")],
         relevant=[{"type": "INCIDENT", "id": "438be3d0-28e0-41b3-b120-daf745b748fa"},
                   {"type": "INCIDENT", "id": "2fdef9d1-3da5-4a7a-a33c-33a2f2327bfb"},
-                  {"type": "INCIDENT", "id": "8c24d882-2ed2-4406-a1ef-df9ee68b9200"}])],
-        notes="An answer naming only the 11:50 UTC burst is acceptable for correctness; the overnight bursts are for completeness."),
+                  {"type": "INCIDENT", "id": "8c24d882-2ed2-4406-a1ef-df9ee68b9200"}])]),
     item("semantic-07", "semantic", [turn(
         "Is someone flooding our API with requests?",
         INC + UNRESOLVED + with_rule("API Abuse Detection") + ORDER,
-        ["an API Abuse Detection incident is still OPEN: 77 requests in 60 s from 127.0.0.1 on 2026-12-11 20:42 UTC",
+        ["no sign of flooding right now: 73 API requests today and no new API abuse incident",
+         "an older API Abuse Detection incident is still OPEN: 77 requests in 60 s from 127.0.0.1 on 2026-12-11 20:42 UTC",
          "the limit is 58 requests per 60 s per IP"],
-        relevant_from="INCIDENT")]),
+        relevant_from="INCIDENT")],
+        notes="73 is the API_REQUEST count since midnight PKT (numerical-10); the only API Abuse incident since "
+              "11 Dec is the open one."),
 
     # --- numerical (10) -----------------------------------------------------------------
     item("numerical-01", "numerical", [turn(
@@ -364,10 +376,9 @@ ITEMS = [
         "How many incidents has the LSTM anomaly detector raised in total?",
         INC + LSTM_TITLE + ORDER,
         ["45 incidents titled LSTM Anomaly Detection since August 2026",
-         "46 if the open root-access incident that also holds an LSTM alert is counted"],
+         "46 is also correct: the open 'Unauthorized Root Access + 1 more alert(s)' incident also holds an LSTM alert"],
         numbers=[count("LSTM incidents", tolerance=1)])],
-        notes="Counted by title. One more incident (Unauthorized Root Access + 1 more alert(s)) also holds an LSTM alert, "
-              "so a count one higher is also accepted (tolerance 1)."),
+        notes=CORRELATED_LSTM_NOTE),
     item("numerical-04", "numerical", [turn(
         "What was the average CPU usage of InfraServer01 over the last 24 hours?",
         'SELECT round(avg(m."cpuUsage")::numeric, 2), count(*) FROM "Metric" m JOIN "Server" s ON s.id = m."serverId" '
@@ -403,15 +414,14 @@ ITEMS = [
          "the latest is SSH Brute-Force Detection today (INVESTIGATING); all others are resolved"],
         numbers=[count("critical incidents")], relevant_from="INCIDENT")]),
     item("numerical-09", "numerical", [turn(
-        "For how many minutes did InfraServer02 stop sending metrics this afternoon?",
+        "For how many minutes did InfraServer02 stop sending metrics after 5 pm today?",
         'SELECT round((extract(epoch FROM max(gap)) / 60)::numeric, 1) FROM (SELECT m.timestamp - lag(m.timestamp) '
         'OVER (ORDER BY m.timestamp) AS gap FROM "Metric" m JOIN "Server" s ON s.id = m."serverId" '
         'WHERE s."organizationId" = %(org)s AND s.name = \'InfraServer02\' '
-        'AND m.timestamp >= %(day_start)s::timestamp + interval \'12 hours\' AND m.timestamp < %(as_of)s) t',
+        'AND m.timestamp >= %(day_start)s::timestamp + interval \'17 hours\' AND m.timestamp < %(as_of)s) t',
         ["about 5 minutes (5.4): no readings from 12:15:13 to 12:20:38 UTC (17:15-17:20 PKT)"],
         numbers=[{"label": "minutes without metrics", "value": 5, "tolerance": 1}])],
-        notes="The window starts at 12:00 PKT. The earlier outage of all VMs (10:09-16:04 PKT, lab powered off) "
-              "began in the morning, so it is not the afternoon gap; a reviewer may judge an answer that mentions it too."),
+        notes="Asked as 'after 5 pm', like semantic-02: 'this afternoon' also matched the outage of all VMs until 16:04 PKT."),
     item("numerical-10", "numerical", [turn(
         "How many API requests did the platform log today?",
         'SELECT count(*) FROM "Event" e WHERE e."organizationId" = %(org)s AND e."eventType" = \'API_REQUEST\' '
@@ -446,7 +456,7 @@ ITEMS = [
         'WHERE s."organizationId" = %(org)s AND s.name = \'InfraServer02\' AND m.timestamp < \'2026-12-13 12:16:00\' '
         'AND m.timestamp >= %(day_start)s ORDER BY m.timestamp DESC LIMIT 1',
         ["last reading at 12:15:13 UTC (17:15 PKT) before the gap", "CPU 0.0 %, memory 40.6 %, disk 76.8 %",
-         "nothing abnormal: the agent was stopped, the load was normal"],
+         "the readings before the gap were normal (no high load)"],
         numbers=[cell("memory %", 0, 2, 1, 0.5), cell("disk %", 0, 3, 1, 0.5)],
         relevant=[{"type": "INCIDENT", "id": "3ab78247-cd3a-425e-8322-0701ce77cc8f"}])],
         notes="The gap start (12:16) is fixed in the SQL from scenarios.md (S6)."),
@@ -503,7 +513,9 @@ ITEMS = [
     item("follow-02", "follow_up", [
         turn("Did any server go offline today?", INC + TODAY + with_rule("Critical Service Crash") + ORDER,
              ["InfraServer02 went offline at about 12:15 UTC (17:15 PKT) and came back at 12:20 UTC",
-              "Hashim-Laptop and InfraServer04 are offline since October (incidents opened today 11:05 UTC, OPEN)"],
+              "Hashim-Laptop and InfraServer04 are offline since October (incidents opened today 11:05 UTC, OPEN)",
+              ("not required: no metrics from any VM 10:09-16:04 PKT (laptop, API and VMs switched off) or for about "
+               "11 minutes from 01:23 PKT (API restart); no incident was raised for either")],
              relevant_from="INCIDENT"),
         turn("How long was it down?",
              'SELECT round((extract(epoch FROM max(gap)) / 60)::numeric, 1) FROM (SELECT m.timestamp - lag(m.timestamp) '
@@ -517,9 +529,8 @@ ITEMS = [
              'SELECT s.name, s.status, s."lastHeartbeat" FROM "Server" s WHERE s."organizationId" = %(org)s AND s.name = \'InfraServer02\'',
              ["yes: InfraServer02 is ONLINE, last heartbeat 12:59:03 UTC (17:59 PKT)"],
              relevant_sql=SERVER_ID + "'InfraServer02'"),
-    ], notes="Turn 2 measures the afternoon gap only. All three VMs also sent no metrics 05:09-11:04 UTC "
-             "(10:09-16:04 PKT, lab powered off) and for about 11 minutes from 20:23 UTC; no incident was raised "
-             "for either, so an answer that also mentions them is correct, not a hallucination."),
+    ], notes="Turn 2 measures the afternoon gap only. The two other gaps are recorded in scenarios.md "
+             "('Known gaps in the data')."),
     item("follow-03", "follow_up", [
         turn("Was there an anomaly on InfraServer01 at around 4:50 pm today?",
              INC + ' AND i."createdAt" >= %(day_start)s::timestamp + interval \'16 hours 40 minutes\' '
@@ -559,7 +570,9 @@ ITEMS = [
     ]),
     item("follow-05", "follow_up", [
         turn("How many anomaly incidents did the LSTM raise today?", INC + TODAY + LSTM_TITLE + ORDER,
-             ["11 LSTM Anomaly Detection incidents today (Pakistan time)", "all resolved"],
+             ["11 LSTM Anomaly Detection incidents today (Pakistan time), all resolved",
+              ("12 is also correct: the open 'Unauthorized Root Access + 1 more alert(s)' incident also holds an "
+               "LSTM alert on InfraServer02")],
              numbers=[count("LSTM incidents today", tolerance=1)], relevant_from="INCIDENT"),
         turn("Which server had the most of them?",
              'SELECT s.name, count(DISTINCT i.id) FROM "Incident" i JOIN "Alert" a ON a."incidentId" = i.id '
@@ -570,8 +583,7 @@ ITEMS = [
         turn("Were any of them on InfraServer03?", INC + TODAY + LSTM_TITLE + on_server("InfraServer03") + ORDER,
              ["yes, 3: 02:34, 06:22 and 17:05 PKT", "all resolved"],
              numbers=[count("on InfraServer03")], relevant_from="INCIDENT"),
-    ], notes="Counted by title; the Unauthorized Root Access + 1 more alert(s) incident also holds an LSTM alert "
-             "on InfraServer02 (tolerance 1 on the total)."),
+    ], notes=CORRELATED_LSTM_NOTE + " Turn 2: InfraServer01 has the most either way (5, against 3 or 4)."),
     item("follow-06", "follow_up", [
         turn("Tell me about the open API abuse incident.", INC + UNRESOLVED + with_rule("API Abuse Detection") + ORDER,
              ["API Abuse Detection, HIGH, opened 2026-12-11 20:42 UTC (12-12 01:42 PKT), still OPEN",
@@ -699,8 +711,10 @@ ITEMS += [
     item("investigation-01", "investigation", [turn(
         "What was the SSH brute-force incident in August about?",
         INC + ' AND i."createdAt" < \'2026-09-01\'' + with_rule("SSH Brute-Force Detection") + ORDER,
-        ["2026-08-22 05:27 UTC: 5 failed SSH logins for saad from 127.0.0.1 within 60 s (local testing)",
-         "CRITICAL, resolved"],
+        [("2026-08-22 05:27 UTC: the rule counted 5 failed SSH logins for saad from 127.0.0.1 within 60 s "
+          "(6 failures were logged, 05:25:05-05:25:56 UTC)"),
+         "CRITICAL, resolved",
+         "not required: it was probably local testing (our interpretation, not in the data)"],
         relevant_from="INCIDENT")]),
     item("investigation-02", "investigation", [turn(
         "Why did the Critical Service Crash incident for InfraServer02 fire this afternoon?",

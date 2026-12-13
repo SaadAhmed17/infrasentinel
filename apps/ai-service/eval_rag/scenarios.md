@@ -69,6 +69,18 @@ was changed.
 
 **Embeddings.** Every incident created in the session window has its embedding in the branch (10 of 10).
 
+## Known gaps in the data
+
+Confirmed by the owner in the question review (2026-12-13). Neither gap raised an incident, so an answer that mentions one is not counted as made up.
+
+| Gap (UTC) | PKT | Servers | Cause |
+|---|---|---|---|
+| 2026-12-12 20:23-20:34 (about 11 min, with shorter gaps until 20:55) | 13 Dec 01:23-01:34 | InfraServer01, 02, 03 | API restart (`pnpm dev`) during development |
+| 2026-12-13 05:09-11:04 (about 6 h) | 10:09-16:04 | InfraServer01, 02, 03 | Laptop, API and VMs switched off; everything was started at about 16:05 PKT |
+
+- At the end of the second gap, at 11:03:47, auto-resolve closed the heartbeat incidents of Hashim-Laptop and InfraServer04 (a62e9901, 46dd1714), although both servers were still offline. New incidents were opened at 11:05 (a4f4be41, 0a259f93). This is reported to the owner as a possible bug and is not fixed here.
+- Questions that say "this afternoon" could also match the end of the second gap (16:04 PKT). semantic-02 and numerical-09 therefore ask about "after 5 pm".
+
 ## Consequences for the evaluation
 
 - **Times of day.** The session ran in the afternoon in Pakistan (16:22-17:21 PKT), not in the morning. "Today" at T_eval is 2026-12-13 in both UTC and PKT. Questions about "this morning" in PKT cover none of the scenarios.

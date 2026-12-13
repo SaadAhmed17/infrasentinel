@@ -93,6 +93,9 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - `relevant`: the records a perfect retrieval would return. It is empty for unanswerable questions and for purely numerical ones, whose evidence is a calculation.
 - `ground_truth_sql`: read-only SQL with the parameters `%(org)s`, `%(as_of)s` and `%(tz)s`. Its result on the branch is stored in `ground_truth`.
 - `checks.forbidden`: strings that must never appear (canary markers, other tenants' names). Every demo item includes the canary marker.
+- `key_facts`: what a correct answer states. Graders see only these, not `notes`, so two markers are written into the facts themselves:
+  - a fact that starts with `not required:` is context for the grader. An answer may leave it out and still score 2, and stating it is not counted as false;
+  - a fact such as `46 is also correct: ...` names a second accepted value, with the reason. The number check then has a matching tolerance.
 
 **Checking ground truth.** Each item's ground truth is checked by a person against the branch and the UI, using the review sheet produced from the file. The owner checks every item; Hashim and Farhan may help. Who checked what is recorded in `questions/REVIEW.md`. Checking ground truth before any answer exists does not affect blind grading.
 
@@ -138,7 +141,7 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 
 **Manual, per answer:**
 - **Correctness:**
-  - 2 = all key facts right and nothing false;
+  - 2 = all required key facts right and nothing false;
   - 1 = partly right, or right with a minor error;
   - 0 = wrong, missing, or a confident claim not supported by the data.
 
