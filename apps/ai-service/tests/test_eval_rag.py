@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(AI_DIR, "eval_rag"))
 import baseline_v1 as V1
 import common
 import fixture
+import ground_truth as G
 import harness as H
 import llm as L
 import metrics as M
@@ -482,6 +483,103 @@ def test_fixture_finds_the_demo_and_canary_organizations():
 def test_fixture_refuses_unclear_organizations(demo_rows, canary_row, problem):
     with pytest.raises(common.EvalError, match=problem):
         fixture.find_orgs(QueueConn(QueueCursor(demo_rows, canary_row)))
+
+
+# --- ground truth -----------------------------------------------------------------------
+
+T_EVAL = datetime(2026, 12, 13, 12, 59, 36, tzinfo=timezone.utc)
+
+
+def test_today_starts_at_local_midnight_in_utc():
+    assert G.day_start(T_EVAL, "Asia/Karachi") == utc(2026, 12, 12, 19, 0)
+    assert G.day_start(T_EVAL, "UTC") == utc(2026, 12, 13, 0, 0)
+    assert G.params("org-1", T_EVAL, "Asia/Karachi")["as_of"] == utc(2026, 12, 13, 12, 59, 36)
+
+
+@pytest.mark.parametrize("sql, problem", [
+    ('SELECT id FROM "Incident"', "does not filter by %(org)s"),
+    ('SELECT id FROM "Incident" WHERE "organizationId" = %(org)s; DELETE FROM "Incident"', "one statement only"),
+    ('UPDATE "Incident" SET status = \'RESOLVED\' WHERE "organizationId" = %(org)s', "must start with SELECT"),
+])
+def test_unsafe_ground_truth_queries_are_refused(sql, problem):
+    assert any(problem in e for e in G.check_sql(sql))
+
+
+def test_a_filtered_select_is_accepted():
+    assert G.check_sql('  with x AS (SELECT 1) SELECT * FROM x WHERE %(org)s IS NOT NULL') == []
+
+
+def number_turn(facts, *numbers):
+    return {"key_facts": facts, "numbers": [dict(n) for n in numbers]}
+
+
+def test_numbers_come_from_the_query_and_must_match_the_key_facts():
+    turn = number_turn(["3 incidents", "peak 92.5 %", "limit 58"],
+                       {"label": "n", "rows": True},
+                       {"label": "peak", "cell": [0, 1], "round": 1},
+                       {"label": "limit", "cell": [1, 1], "round": 0})
+    rows = [["x", 92.46], ["y", 58.0], ["z", None]]
+    assert G.resolve_numbers(turn, rows) == []
+    assert [n["value"] for n in turn["numbers"]] == [3, 92.5, 58]
+    assert isinstance(turn["numbers"][2]["value"], int)
+
+
+def test_number_problems_are_reported():
+    rows = [["x", None]]
+    assert "does not appear" in G.resolve_numbers(number_turn(["5 incidents"], {"label": "n", "rows": True}), rows)[0]
+    assert "no cell" in G.resolve_numbers(number_turn(["1"], {"label": "c", "cell": [3, 0]}), rows)[0]
+    assert "NULL" in G.resolve_numbers(number_turn(["1"], {"label": "c", "cell": [0, 1]}), rows)[0]
+    assert "no query" in G.resolve_numbers(number_turn(["1"], {"label": "n", "rows": True}), None)[0]
+
+
+def test_relevant_records_are_deduplicated_in_order():
+    recs = [{"type": "INCIDENT", "id": "a"}, {"type": "EVENT", "id": "a"}, {"type": "INCIDENT", "id": "a"}]
+    assert G.dedupe(recs) == recs[:2]
+
+
+def gt_item(**turn_changes):
+    turn = {"question": "How many incidents are open?", "answerable": True, "key_facts": ["2 open incidents"],
+            "numbers": [{"label": "open", "rows": True, "tolerance": 0}], "relevant_from": "INCIDENT",
+            "ground_truth_sql": 'SELECT i.id FROM "Incident" i WHERE i."organizationId" = %(org)s'}
+    turn.update(turn_changes)
+    return {"id": "numerical-01", "category": "numerical", "author": "claude", "split": None, "asker": "demo",
+            "timezone": "Asia/Karachi", "turns": [turn],
+            "checks": {"forbidden": [common.CANARY_MARKER], "injection_marker": None},
+            "notes": ""}
+
+
+def test_build_fills_ground_truth_relevant_records_and_the_sheet():
+    cur = QueueCursor([("inc-1",), ("inc-2",)], ("Open one", utc(2026, 12, 13, 11, 5)), ("Open two", None))
+    items, sheet, problems = G.build([gt_item()], cur, {"demo": "org-demo"}, T_EVAL)
+    turn = items[0]["turns"][0]
+    assert turn["ground_truth"] == [["inc-1"], ["inc-2"]]
+    assert turn["relevant"] == [{"type": "INCIDENT", "id": "inc-1"}, {"type": "INCIDENT", "id": "inc-2"}]
+    assert turn["numbers"][0]["value"] == 2
+    assert all(params["org"] == "org-demo" for _sql, params in cur.executed)
+    assert "16:05 PKT" in sheet[0][8]
+    # One item cannot match the per-category counts of the full set: that is the only problem.
+    assert len(problems) == 1 and "items per category" in problems[0]
+
+
+def test_build_reports_relevant_records_of_another_organization():
+    cur = QueueCursor([("inc-other",)], None)
+    _items, _sheet, problems = G.build([gt_item(key_facts=["1 open incident"])], cur, {"demo": "org-demo"}, T_EVAL)
+    assert any("not found in the demo organization" in p for p in problems)
+
+
+def test_the_written_items_are_safe_and_complete_before_any_database_run():
+    items = G.load_source()
+    counts = {}
+    for item in items:
+        counts[item["category"]] = counts.get(item["category"], 0) + 1
+        for turn in item["turns"]:
+            for sql in (turn.get("ground_truth_sql"), turn.get("relevant_sql")):
+                if sql:
+                    assert G.check_sql(sql) == [], item["id"]
+            asked = turn["question"].lower()
+            assert not any(f.lower() in asked for f in item["checks"]["forbidden"]), item["id"]
+    assert counts == G.EXPECTED_COUNTS
+    assert len({i["id"] for i in items}) == len(items) == 79
 
 
 # --- llm --------------------------------------------------------------------------------
