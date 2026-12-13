@@ -1,0 +1,10 @@
+{
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "temperature": 0,
+  "max_completion_tokens": 2048,
+  "timeout_s": 60,
+  "reasoning_effort": "provider default",
+  "locked": false,
+  "notes": "max_completion_tokens is set in the dev dry run so that no C2 answer is cut off (finish_reason 'length'), then locked before any test run (PROTOCOL.md)."
+}

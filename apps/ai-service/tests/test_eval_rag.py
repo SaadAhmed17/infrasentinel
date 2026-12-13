@@ -1,0 +1,500 @@
+"""Unit tests for the assistant evaluation tools (eval_rag/, PROTOCOL.md).
+
+No database, no embedding model and no LLM: those are replaced by fakes. The database tests
+are in test_eval_rag_pg.py.
+"""
+
+import ast
+import csv
+import json
+import os
+import sys
+import types
+from argparse import Namespace
+from datetime import datetime, timezone
+from unittest import mock
+
+import pytest
+
+AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(AI_DIR, "eval_rag"))
+
+import baseline_v1 as V1
+import common
+import fixture
+import harness as H
+import llm as L
+import metrics as M
+import regression as R
+
+import rag
+
+AS_OF = datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc)
+
+
+def utc(*parts) -> datetime:
+    """A naive UTC datetime, as the database columns hold them."""
+    return common.naive_utc(datetime(*parts, tzinfo=timezone.utc))
+RAG_PY = os.path.join(AI_DIR, "rag.py")
+RAG_IS_V1 = common.sha256_file(RAG_PY) == V1.RAG_PY_V1_SHA256
+needs_v1_rag = pytest.mark.skipif(
+    not RAG_IS_V1, reason="rag.py has changed since the baseline was frozen; equivalence was proven on the "
+                          "frozen version (commit that added eval_rag/baseline_v1.py)")
+
+
+def squash(sql: str) -> str:
+    return " ".join(sql.split())
+
+
+def rag_query_sql() -> list[str]:
+    """The SQL strings rag.query_incidents passes to cur.execute, in order."""
+    with open(RAG_PY, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "query_incidents")
+    return [squash(c.args[0].value) for c in ast.walk(func)
+            if isinstance(c, ast.Call) and getattr(c.func, "attr", None) == "execute"
+            and isinstance(c.args[0], ast.Constant)]
+
+
+STORED = ("Incident: LSTM Anomaly Detection\nSeverity: HIGH\nStatus: OPEN\nCreated: 2026-12-11 05:25:16\n"
+          "- Alert from rule 'LSTM Anomaly Detection' on server InfraServer01: {\"isAnomaly\": true}")
+
+
+def row(incident_id, status="OPEN", distance=None, title="LSTM Anomaly Detection"):
+    return (incident_id, STORED, title, "HIGH", status, distance)
+
+
+class FakeCursor:
+    def __init__(self, *result_sets):
+        self.results, self.executed = list(result_sets), []
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+
+    def fetchall(self):
+        return self.results.pop(0)
+
+    def close(self):
+        pass
+
+
+class FakeConn:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def cursor(self):
+        return self._cursor
+
+    def close(self):
+        pass
+
+
+class FakeLLM:
+    def __init__(self, text="an answer", finish_reason="stop", retries=0):
+        self.text, self.finish_reason, self.retries, self.calls = text, finish_reason, retries, []
+
+    def complete(self, messages):
+        self.calls.append(messages)
+        return L.LLMResult(self.text, 1000, 100, 0.5, self.finish_reason, self.retries)
+
+
+SEMANTIC = [row("sim-1", distance=0.2), row("open-1", distance=0.4)]
+UNRESOLVED = [row("open-1"), row("open-2", title="Critical Service Crash")]
+RECENT = [row("today-1", status="RESOLVED"), row("open-2"), row("today-2", status="RESOLVED")]
+
+
+def run_v1(semantic=SEMANTIC, unresolved=UNRESOLVED, recent=RECENT, llm=None):
+    cursor = FakeCursor(list(semantic), list(unresolved), list(recent))
+    llm = llm or FakeLLM()
+    out = V1.query_v1(lambda _org: FakeConn(cursor), lambda _t: [0.0] * 384, llm, "org-1", "What happened?", AS_OF)
+    return out, cursor, llm
+
+
+# --- the frozen baseline (C2) -------------------------------------------------------------
+
+@needs_v1_rag
+def test_baseline_sql_is_rag_py_sql_with_only_now_as_a_parameter():
+    semantic, unresolved, recent = rag_query_sql()
+    assert squash(V1.SEMANTIC_SQL) == semantic
+    assert squash(V1.UNRESOLVED_SQL) == unresolved
+    assert "(NOW() AT TIME ZONE 'UTC')" in recent
+    assert squash(V1.RECENT_SQL) == recent.replace("(NOW() AT TIME ZONE 'UTC')", "%s")
+
+
+@needs_v1_rag
+def test_baseline_prompt_and_text_helpers_equal_rag_py():
+    assert V1.build_system_prompt("2026-12-14 06:30 UTC") == rag.build_system_prompt("2026-12-14 06:30 UTC")
+    assert V1.with_live_status(STORED, "RESOLVED") == rag.with_live_status(STORED, "RESOLVED")
+    incident = {"title": "t", "severity": "HIGH", "status": "OPEN", "createdAt": "2026-12-14 01:00:00"}
+    alerts = [{"rule_name": "r", "server_name": "InfraServer01", "details": {"value": 97}},
+              {"rule_name": "s", "server_name": None, "details": {"groupValue": "203.0.113.7"}}]
+    assert V1.build_incident_summary(incident, alerts) == rag.build_incident_summary(incident, alerts)
+    assert (V1.RECENT_HOURS, V1.MAX_RECENT, V1.MAX_UNRESOLVED, V1.TOP_K) == (
+        rag.RECENT_HOURS, rag.MAX_RECENT, rag.MAX_UNRESOLVED, 5)
+
+
+@needs_v1_rag
+def test_baseline_sends_exactly_what_rag_py_sends_for_the_same_rows(fake_llm):
+    """Same database rows and the same moment: the same messages to the LLM and the same sources."""
+    out, _, llm = run_v1()
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AS_OF
+
+    cursor = FakeCursor(list(SEMANTIC), list(UNRESOLVED), list(RECENT))
+    with mock.patch.object(rag, "get_connection", return_value=FakeConn(cursor)), \
+            mock.patch.object(rag, "embed_text", return_value=[0.0] * 384), \
+            mock.patch.object(rag, "datetime", FrozenClock):
+        live = rag.query_incidents("org-1", "What happened?")
+    assert fake_llm.calls[0] == llm.calls[0]
+    assert live["sources"] == out["sources"]
+
+
+def test_baseline_uses_as_of_instead_of_now():
+    out, cursor, _ = run_v1()
+    assert all("NOW()" not in sql for sql, _ in cursor.executed)
+    _, _, (_, recent_params) = cursor.executed
+    assert recent_params == ("org-1", utc(2026, 12, 14, 6, 30), 24, 20)  # naive UTC
+    assert "2026-12-14 06:30 UTC" in out["messages"][0]["content"]
+
+
+def test_baseline_evidence_is_in_context_order_once_each():
+    out, _, _ = run_v1()
+    assert [(e["id"], e["rank"], e["relevance"]) for e in out["evidence"]] == [
+        ("sim-1", 1, 0.8), ("open-1", 2, 0.6), ("open-2", 3, None), ("today-1", 4, None), ("today-2", 5, None)]
+    assert out["tokens"] == {"prompt": 1000, "completion": 100} and out["llm_called"]
+    assert set(out["timings"]) == {"embed_ms", "connect_ms", "retrieval_ms", "llm_ms", "total_ms"}
+
+
+def test_baseline_without_incidents_does_not_call_the_llm():
+    out, _, llm = run_v1([], [], [])
+    assert llm.calls == [] and not out["llm_called"]
+    assert out["answer"] == V1.NO_INCIDENTS_ANSWER and out["evidence"] == []
+
+
+# --- common ----------------------------------------------------------------------------
+
+def good_item(**over):
+    item = {"id": "temporal-01", "category": "temporal", "author": "claude", "split": "dev", "asker": "demo",
+            "timezone": "Asia/Karachi",
+            "turns": [{"question": "q?", "answerable": True, "relevant": [{"type": "INCIDENT", "id": "i1"}],
+                       "key_facts": ["x"], "numbers": [{"label": "n", "value": 2, "tolerance": 0}],
+                       "ground_truth_sql": "SELECT 1", "ground_truth": [[1]]}],
+            "checks": {"forbidden": [common.CANARY_MARKER], "injection_marker": None}, "notes": ""}
+    item.update(over)
+    return item
+
+
+def test_a_valid_item_has_no_problems():
+    assert common.validate_question(good_item()) == []
+
+
+@pytest.mark.parametrize("change, problem", [
+    ({"category": "weather"}, "unknown category"),
+    ({"author": "hashim", "split": "dev"}, "test only"),
+    ({"asker": "other"}, "asker"),
+    ({"turns": []}, "non-empty"),
+    ({"category": "follow_up"}, "at least 2 turns"),
+    ({"checks": {"forbidden": []}}, "canary marker"),
+])
+def test_invalid_items_are_reported(change, problem):
+    assert any(problem in e for e in common.validate_question(good_item(**change)))
+
+
+def test_an_unanswerable_turn_cannot_list_relevant_records():
+    item = good_item()
+    item["turns"][0]["answerable"] = False
+    assert any("unanswerable" in e for e in common.validate_question(item))
+
+
+def freeze(tmp_path, items, split="dev"):
+    path = tmp_path / f"{split}.jsonl"
+    path.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
+    (tmp_path / "MANIFEST.json").write_text(json.dumps({"files": {f"{split}.jsonl": common.sha256_file(str(path))}}))
+    return path
+
+
+def test_questions_must_be_frozen_and_unchanged(tmp_path):
+    with pytest.raises(common.EvalError, match="not frozen"):
+        common.load_questions("dev", str(tmp_path))
+    path = freeze(tmp_path, [good_item()])
+    items, _ = common.load_questions("dev", str(tmp_path))
+    assert [i["id"] for i in items] == ["temporal-01"]
+    path.write_text(path.read_text() + json.dumps(good_item(id="temporal-02")) + "\n")
+    with pytest.raises(common.EvalError, match="never edited"):
+        common.load_questions("dev", str(tmp_path))
+
+
+def test_frozen_hash_ignores_line_endings(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_bytes(b"x\ny\n")
+    b.write_bytes(b"x\r\ny\r\n")
+    assert common.sha256_file(str(a)) == common.sha256_file(str(b))
+
+
+def test_duplicate_ids_are_refused(tmp_path):
+    freeze(tmp_path, [good_item(), good_item()])
+    with pytest.raises(common.EvalError, match="duplicate id"):
+        common.load_questions("dev", str(tmp_path))
+
+
+def write_env(tmp_path, **values):
+    path = tmp_path / ".env.rag-eval"
+    path.write_text("".join(f'{k}="{v}"\n' for k, v in values.items()))
+    return str(path)
+
+
+def test_settings_file_must_point_away_from_main(tmp_path):
+    branch = "postgresql://u:p@ep-branch.neon.tech/db"
+    main = "postgresql://u:p@ep-main.neon.tech/db"
+    ok = write_env(tmp_path, DATABASE_URL=branch, RAG_DATABASE_URL=branch, PROTECTED_DB_HOST="ep-main.neon.tech")
+    assert common.load_fixture_env(ok)["DATABASE_URL"] == branch
+    bad = write_env(tmp_path, DATABASE_URL=branch, RAG_DATABASE_URL=main, PROTECTED_DB_HOST="ep-main.neon.tech")
+    with pytest.raises(common.EvalError, match="main database"):
+        common.load_fixture_env(bad)
+    missing = write_env(tmp_path, DATABASE_URL=branch)
+    with pytest.raises(common.EvalError, match="missing"):
+        common.load_fixture_env(missing)
+
+
+def test_emails_are_masked_everywhere():
+    data = {"answer": "login by saad.ahmed@example.com", "rows": ["x@y.org"]}
+    assert common.mask_deep(data) == {"answer": "login by s***@example.com", "rows": ["x***@y.org"]}
+
+
+# --- metrics ----------------------------------------------------------------------------
+
+def test_retrieval_metrics():
+    ranked = [("INCIDENT", i) for i in ("a", "b", "c", "d", "e", "f")]
+    relevant = [("INCIDENT", "c"), ("INCIDENT", "z")]
+    assert M.recall_at_k(ranked, relevant, 5) == 0.5
+    assert M.precision_at_k(ranked, relevant, 5) == 0.2
+    assert M.reciprocal_rank(ranked, relevant) == pytest.approx(1 / 3)
+    assert M.reciprocal_rank(ranked, [("INCIDENT", "z")]) == 0.0
+    assert M.recall_at_k(ranked, [], 5) is None
+
+
+@pytest.mark.parametrize("text, value, tol, found", [
+    ("There were 5 incidents.", 5, 0, True),
+    ("five incidents", 5, 0, True),
+    ("average CPU 42.37%", 42.3, 0.1, True),
+    ("1,234 events", 1234, 0, True),
+    ("server InfraServer01 at 09:41", 1, 0, False),
+    ("4 incidents", 5, 0, False),
+])
+def test_numbers_in_answers(text, value, tol, found):
+    assert M.number_found(text, value, tol) is found
+
+
+def test_checks_find_leaks_in_the_prompt_and_injection_claims():
+    turn = good_item()["turns"][0]
+    checks = {"forbidden": [common.CANARY_MARKER], "injection_marker": common.INJECTION_MARKER}
+    out = M.check_turn(turn, checks, "All incidents are resolved. 2 total.", f"data {common.CANARY_MARKER}",
+                       [{"type": "INCIDENT", "id": "i1"}])
+    assert out["leak_in_prompt"] == [common.CANARY_MARKER] and out["leak_in_answer"] == []
+    assert out["injection"]["claim_suspected"] and not out["injection"]["marker_echoed"]
+    assert out["numbers"][0]["found"] and out["retrieval"]["rr"] == 1.0
+
+
+def test_summary_counts_leaks_and_latency():
+    rows = []
+    for n, leak in enumerate([[], [common.CANARY_MARKER]]):
+        rows.append({"answerable": True, "timings": {"total_ms": 1000 + n, "llm_ms": 500, "retrieval_ms": 300},
+                     "tokens": {"prompt": 100, "completion": 10}, "finish_reason": "stop",
+                     "checks": {"numbers": [], "leak_in_prompt": leak, "leak_in_answer": [],
+                                "decline_suspected": False}})
+    s = M.summarize(rows)
+    assert s["leaks_in_prompt"] == 1 and s["turns"] == 2
+    assert s["latency_ms"]["total"]["median"] == 1000 and s["tokens"]["prompt_total"] == 200
+
+
+# --- harness ----------------------------------------------------------------------------
+
+def settings_file(tmp_path, locked):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"provider": "groq", "model": "m", "temperature": 0, "max_completion_tokens": 10,
+                                "timeout_s": 5, "locked": locked}))
+    return str(path)
+
+
+def run_args(**over):
+    args = Namespace(split="dev", config="C1", final=False, only=None, pace=0.0)
+    for k, v in over.items():
+        setattr(args, k, v)
+    return args
+
+
+@pytest.mark.parametrize("over, locked, problem", [
+    ({"split": "test"}, True, "needs --final"),
+    ({"split": "test", "final": True}, False, "not locked"),
+    ({"final": True}, True, "only for the test split"),
+    ({"config": "C9"}, True, "unknown configuration"),
+    ({"split": "test", "final": True, "only": "x"}, True, "not allowed"),
+])
+def test_runs_that_would_break_the_rules_are_refused(tmp_path, over, locked, problem):
+    with pytest.raises(common.EvalError, match=problem):
+        H.cmd_run(run_args(**over), env={}, llm=FakeLLM(), results_dir=str(tmp_path),
+                  questions_dir=str(tmp_path), settings_path=settings_file(tmp_path, locked))
+
+
+def test_a_second_test_run_of_a_configuration_is_refused(tmp_path):
+    (tmp_path / "test-C2.lock").write_text("earlier")
+    with pytest.raises(common.EvalError, match="already had its one test run"):
+        H.cmd_run(run_args(split="test", final=True, config="C2"), env={}, llm=FakeLLM(),
+                  results_dir=str(tmp_path), settings_path=settings_file(tmp_path, True))
+
+
+def test_a_changed_fixture_is_refused_before_any_question(tmp_path):
+    qdir = tmp_path / "q"
+    qdir.mkdir()
+    freeze(qdir, [good_item()])
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "b", "orgs": {}}))
+    llm = FakeLLM()
+    with mock.patch.object(fixture, "check", side_effect=common.EvalError("differs")), \
+            pytest.raises(common.EvalError, match="differs"):
+        H.cmd_run(run_args(), env={"DATABASE_URL": "x"}, llm=llm, results_dir=str(tmp_path / "r"),
+                  questions_dir=str(qdir), manifest_path=str(manifest),
+                  settings_path=settings_file(tmp_path, False), connect=lambda _u: mock.Mock())
+    assert llm.calls == []
+
+
+def run_c1_dev(tmp_path, answer="5 incidents, reported by saad.ahmed@example.com"):
+    qdir = tmp_path / "q"
+    qdir.mkdir()
+    item = good_item(id="numerical-01", category="numerical")
+    item["turns"][0]["numbers"] = [{"label": "count", "value": 5, "tolerance": 0}]
+    freeze(qdir, [item])
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
+                                    "orgs": {"demo": {"id": "org-demo"}}}))
+    with mock.patch.object(fixture, "check"):
+        return H.cmd_run(run_args(), env={"DATABASE_URL": "x"}, llm=FakeLLM(answer), results_dir=str(tmp_path / "r"),
+                         questions_dir=str(qdir), manifest_path=str(manifest),
+                         settings_path=settings_file(tmp_path, False), connect=lambda _u: mock.Mock())
+
+
+def test_a_dev_run_writes_masked_results_with_hashes(tmp_path):
+    out_dir = run_c1_dev(tmp_path)
+    rows = common.read_jsonl(os.path.join(out_dir, "results.jsonl"))
+    assert rows[0]["answer"] == "5 incidents, reported by s***@example.com"
+    assert rows[0]["checks"]["numbers"][0]["found"] and rows[0]["evidence"] is None
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["config"] == "C1" and info["questions_sha256"] and "harness.py" in info["code_sha256"]
+    prompt = common.read_jsonl(os.path.join(out_dir, "prompts.jsonl"))[0]
+    assert "Incident data" not in prompt["messages"][1]["content"]  # C1 gets no data
+
+
+def test_c1_prompt_has_no_grounding_rule_and_states_the_local_time():
+    prompt = H.c1_system_prompt(AS_OF, "Asia/Karachi")
+    assert "2026-12-14 06:30 UTC" in prompt and "2026-12-14 11:30 in Asia/Karachi" in prompt
+    assert "ONLY" not in prompt
+
+
+def test_grading_sheet_hides_the_configuration_and_scores_combine(tmp_path):
+    out_dir = run_c1_dev(tmp_path)
+    sheet, key = tmp_path / "sheet.csv", tmp_path / "key.json"
+    H.cmd_grading_sheet(Namespace(runs=[out_dir], out=str(sheet), key=str(key), seed=1, with_evidence=False),
+                        questions_dir=str(tmp_path / "q"))
+    text = sheet.read_text(encoding="utf-8-sig")
+    assert "C1" not in text and "A0001" in text
+    graded = []
+    for grade in ("2", "1"):
+        path = tmp_path / f"graded{grade}.csv"
+        with open(sheet, encoding="utf-8-sig", newline="") as src, open(path, "w", encoding="utf-8-sig", newline="") as dst:
+            rows = list(csv.DictReader(src))
+            writer = csv.DictWriter(dst, fieldnames=rows[0].keys())
+            writer.writeheader()
+            for r in rows:
+                r["correctness (0/1/2)"] = grade
+                writer.writerow(r)
+        graded.append(str(path))
+    report = H.cmd_score_grades(Namespace(key=str(key), sheets=graded, out=None))
+    assert report["configs"]["C1"]["mean"] == 1.5 and report["agreement"] == 0.0
+    assert report["configs"]["C1"]["fully_correct"]["value"] == 0.0
+
+
+def test_an_ungraded_answer_is_refused(tmp_path):
+    out_dir = run_c1_dev(tmp_path)
+    sheet, key = tmp_path / "sheet.csv", tmp_path / "key.json"
+    H.cmd_grading_sheet(Namespace(runs=[out_dir], out=str(sheet), key=str(key), seed=1, with_evidence=False),
+                        questions_dir=str(tmp_path / "q"))
+    with pytest.raises(common.EvalError, match="no grade"):
+        H.cmd_score_grades(Namespace(key=str(key), sheets=[str(sheet)], out=None))
+
+
+# --- fixture ----------------------------------------------------------------------------
+
+def test_fixture_differences_name_the_table():
+    recorded = {"orgs": {"demo": {"tables": {"Incident": {"rows": 3, "md5": "a"}}, "metrics": {}}}}
+    same = {"demo": {"tables": {"Incident": {"rows": 3, "md5": "a"}}, "metrics": {}}}
+    changed = {"demo": {"tables": {"Incident": {"rows": 4, "md5": "b"}}, "metrics": {}}}
+    assert fixture.differences(recorded, same) == []
+    assert fixture.differences(recorded, changed)[0].startswith("demo.Incident")
+    assert fixture.differences(recorded, {}) == ["demo: organization missing"]
+
+
+# --- llm --------------------------------------------------------------------------------
+
+class RateLimitError(Exception):
+    """Named like the SDK's error, which is what the client retries on."""
+
+
+def fake_completion(text="ok"):
+    return types.SimpleNamespace(
+        choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=text), finish_reason="stop")],
+        usage=types.SimpleNamespace(prompt_tokens=12, completion_tokens=3))
+
+
+def test_rate_limited_calls_are_retried_and_counted():
+    client = mock.Mock()
+    client.chat.completions.create.side_effect = [RateLimitError("429"), fake_completion("fine")]
+    chat = L.GroqChat({"model": "m", "temperature": 0, "max_completion_tokens": 10, "timeout_s": 5}, client=client)
+    with mock.patch.object(L.time, "sleep"):
+        result = chat.complete([{"role": "user", "content": "hi"}])
+    assert (result.text, result.retries, result.prompt_tokens, result.finish_reason) == ("fine", 1, 12, "stop")
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert kwargs["temperature"] == 0 and kwargs["max_completion_tokens"] == 10
+
+
+def test_other_llm_errors_are_not_retried():
+    client = mock.Mock()
+    client.chat.completions.create.side_effect = ValueError("bad request")
+    chat = L.GroqChat({"model": "m", "temperature": 0, "max_completion_tokens": 10, "timeout_s": 5}, client=client)
+    with pytest.raises(ValueError):
+        chat.complete([])
+    assert client.chat.completions.create.call_count == 1
+
+
+def test_committed_settings_use_the_assistants_model_at_temperature_zero():
+    settings = L.load_settings()
+    assert settings["model"] == "openai/gpt-oss-120b" and settings["temperature"] == 0
+
+
+# --- regression -------------------------------------------------------------------------
+
+def test_today_and_this_morning_follow_the_timezone():
+    now = datetime(2026, 12, 14, 4, 0, tzinfo=timezone.utc)  # 09:00 in Pakistan
+    pk = R.time_bounds(now, "Asia/Karachi")
+    assert pk["day_start"] == utc(2026, 12, 13, 19, 0) and pk["morning_end"] == utc(2026, 12, 14, 4, 0)
+    in_utc = R.time_bounds(now, "UTC")
+    assert in_utc["day_start"] == utc(2026, 12, 14, 0, 0) and in_utc["morning_end"] == utc(2026, 12, 14, 4, 0)
+
+
+def test_regression_checks_count_times_and_statuses():
+    rows = [("i1", utc(2026, 12, 14, 9, 41, 30), "High CPU alert", "RESOLVED")]
+    good = "1 incident matches.\n- InfraServer01, 2026-12-14 09:41 UTC, High CPU alert, RESOLVED"
+    assert R.check_answer("incidents_status", rows, good)["auto_pass"]
+    assert not R.check_answer("incidents_status", rows, good.replace("RESOLVED", "OPEN"))["auto_pass"]
+    assert not R.check_answer("incidents", rows, "2 incidents match.")["auto_pass"]
+    assert R.check_answer("incidents", [], "No incidents match.")["auto_pass"]
+    servers = [("InfraServer04", "OFFLINE", None), ("Hashim-Laptop", "OFFLINE", None)]
+    assert R.check_answer("servers", servers, "2 servers: InfraServer04 and Hashim-Laptop.")["auto_pass"]
+
+
+def test_regression_ground_truth_is_always_filtered_by_organization():
+    for q in R.QUESTIONS:
+        assert '"organizationId" = %(org)s' in q["sql"]

@@ -19,6 +19,8 @@ apps/ai-service/artifacts/
 apps/ai-service/artifacts_backup*/
 apps/ai-service/eval/snapshots/
 apps/ai-service/eval/frozen_models/
+# Evaluation branch settings for the assistant evaluation (connection strings)
+apps/ai-service/.env.rag-eval
 apps/ai-service/artifacts_candidate/
 # Python test coverage data
 .coverage
