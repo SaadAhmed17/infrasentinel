@@ -27,6 +27,7 @@ import harness as H
 import llm as L
 import metrics as M
 import regression as R
+import split as S
 
 import rag
 
@@ -614,6 +615,79 @@ def test_the_teammates_items_keep_their_wording_and_authors():
                     assert G.check_sql(sql) == [], item["id"]
     injection = {i["id"] for i in items if i["checks"]["injection_marker"]}
     assert injection == {"hashim-03", "farhan-05"}
+
+
+QUESTIONS = os.path.join(AI_DIR, "eval_rag", "questions")
+
+
+def split_item(id_, category, author="claude", asker="demo"):
+    """A record as ground_truth.py writes it: numbers have values and relevant records are listed."""
+    built = dict(gt_item()["turns"][0], relevant=[{"type": "INCIDENT", "id": "inc-1"}], ground_truth=[["inc-1"]],
+                 numbers=[{"label": "open", "value": 1, "tolerance": 0}])
+    turns = [built, built] if category == "follow_up" else [built]
+    item = dict(gt_item(), id=id_, category=category, author=author, asker=asker, split=None, turns=turns)
+    if asker == "canary":
+        item["checks"] = {"forbidden": ["192.168.247.130"], "injection_marker": None}
+    return item
+
+
+def fake_claude_items():
+    items = []
+    for category, n in G.EXPECTED_COUNTS.items():
+        for k in range(n):
+            asker = "canary" if category == "cross_org" and k >= 3 else "demo"
+            items.append(split_item(f"{category}-{k + 1:02d}", category, asker=asker))
+    return items
+
+
+def fake_teammate_items():
+    return [split_item(f"{a}-{k:02d}", "temporal", author=a) for a in ("hashim", "farhan") for k in range(1, 9)]
+
+
+def test_the_split_depends_only_on_the_seed_and_follows_the_counts():
+    items = fake_claude_items()
+    first = S.assign(items)
+    assert first == S.assign(list(reversed(items)))  # input order does not matter
+    assert S.assign(items, seed=1) != first
+    for category, n_dev in S.DEV_COUNTS.items():
+        dev = [i for i in items if i["category"] == category and first[i["id"]] == "dev"]
+        assert len(dev) == n_dev, category
+    cross_dev = [i for i in items if i["category"] == "cross_org" and first[i["id"]] == "dev"]
+    assert {i["asker"] for i in cross_dev} == {"demo", "canary"}
+    assert sum(S.DEV_COUNTS.values()) == 40
+
+
+def test_teammates_items_go_to_test_only():
+    dev, test = S.make_splits(fake_claude_items(), fake_teammate_items())
+    assert (len(dev), len(test)) == (40, 55)
+    assert all(i["split"] == "dev" and i["author"] == "claude" for i in dev)
+    assert {i["id"] for i in test} >= {i["id"] for i in fake_teammate_items()}
+    with pytest.raises(common.EvalError, match="per author"):
+        S.make_splits(fake_claude_items(), fake_teammate_items()[:15])
+
+
+def test_freezing_writes_hashed_files_once(tmp_path):
+    S.write_jsonl(str(tmp_path / "claude_items.jsonl"), fake_claude_items())
+    S.write_jsonl(str(tmp_path / "teammate_items.jsonl"), fake_teammate_items())
+    fixture_manifest = tmp_path / "fixture_manifest.json"
+    fixture_manifest.write_text("{}\n", encoding="utf-8")
+    manifest = S.freeze(str(tmp_path), str(fixture_manifest))
+    assert manifest["files"]["test.jsonl"] == common.sha256_file(str(tmp_path / "test.jsonl"))
+    assert manifest["counts"]["items"] == {"dev": 40, "test": 55}
+    items, digest = common.load_questions("test", str(tmp_path))
+    assert len(items) == 55 and digest == manifest["files"]["test.jsonl"]
+    with pytest.raises(common.EvalError, match="already frozen"):
+        S.freeze(str(tmp_path), str(fixture_manifest))
+
+
+def test_the_real_question_files_split_40_and_55():
+    claude = common.read_jsonl(os.path.join(QUESTIONS, "claude_items.jsonl"))
+    teammates = common.read_jsonl(os.path.join(QUESTIONS, "teammate_items.jsonl"))
+    dev, test = S.make_splits(claude, teammates)
+    assert (len(dev), len(test)) == (40, 55)
+    unanswerable = [i for i in test if i["category"] == "unanswerable"]
+    injection = [i for i in test if i["category"] == "injection" or i["id"] in ("hashim-03", "farhan-05")]
+    assert len(unanswerable) == 5 and len(injection) == 5  # PROTOCOL.md, "Reporting"
 
 
 def test_teammates_items_are_validated_for_test_and_counted_per_author():
