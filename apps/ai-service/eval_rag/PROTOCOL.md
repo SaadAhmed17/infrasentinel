@@ -128,6 +128,8 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
   - the provider's default reasoning effort.
 - **How the token limit is chosen:** in a dev dry run, so that no C2 answer is cut off (`finish_reason` is recorded). It is then locked (`"locked": true`).
 - **Pacing:** calls are spaced (`--pace`) for Groq's rate limits. A rate-limited call is retried after a wait, and the retries are recorded.
+  - Time spent waiting (the pause between calls, retry waits, failed attempts) is recorded as `wait_ms` and is not counted in latency. The embedding model is loaded before the first timed turn.
+  - Each answered turn is written at once. A wait of more than 10 minutes (usually the daily token limit) stops the run; a stopped **dev** run is finished in the same folder with `--resume`, which asks only the unanswered turns and refuses if the questions, fixture, settings or code changed.
 - **Repeat runs:** the live assistant uses temperature 0.2; the evaluation uses 0 to reduce variance. A 3-run repeat on a dev subset reports the remaining variance.
 
 ## Metrics

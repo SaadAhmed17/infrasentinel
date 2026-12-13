@@ -6,6 +6,7 @@ are in test_eval_rag_pg.py.
 
 import ast
 import csv
+import glob
 import json
 import os
 import sys
@@ -92,12 +93,15 @@ class FakeConn:
 
 
 class FakeLLM:
-    def __init__(self, text="an answer", finish_reason="stop", retries=0):
+    def __init__(self, text="an answer", finish_reason="stop", retries=0, waited_s=0.0, stop_on_call=None):
         self.text, self.finish_reason, self.retries, self.calls = text, finish_reason, retries, []
+        self.waited_s, self.stop_on_call = waited_s, stop_on_call
 
     def complete(self, messages):
         self.calls.append(messages)
-        return L.LLMResult(self.text, 1000, 100, 0.5, self.finish_reason, self.retries)
+        if self.stop_on_call == len(self.calls):
+            raise L.LLMStopped("the provider asked to wait 3600 s")
+        return L.LLMResult(self.text, 1000, 100, 0.5, self.finish_reason, self.retries, self.waited_s)
 
 
 SEMANTIC = [row("sim-1", distance=0.2), row("open-1", distance=0.4)]
@@ -388,6 +392,78 @@ def test_a_dev_run_writes_masked_results_with_hashes(tmp_path):
     assert info["config"] == "C1" and info["questions_sha256"] and "harness.py" in info["code_sha256"]
     prompt = common.read_jsonl(os.path.join(out_dir, "prompts.jsonl"))[0]
     assert "Incident data" not in prompt["messages"][1]["content"]  # C1 gets no data
+
+
+def two_item_dev_run(tmp_path, llm, **over):
+    qdir = tmp_path / "q"
+    qdir.mkdir(exist_ok=True)
+    if not (qdir / "dev.jsonl").exists():
+        freeze(qdir, [good_item(id="temporal-01"), good_item(id="temporal-02")])
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
+                                    "orgs": {"demo": {"id": "org-demo"}}}))
+    with mock.patch.object(fixture, "check"):
+        return H.cmd_run(run_args(**over), env={"DATABASE_URL": "x"}, llm=llm, results_dir=str(tmp_path / "r"),
+                         questions_dir=str(qdir), manifest_path=str(manifest),
+                         settings_path=settings_file(tmp_path, False), connect=lambda _u: mock.Mock())
+
+
+def test_a_stopped_dev_run_keeps_its_answers_and_resumes_without_asking_them_again(tmp_path):
+    with pytest.raises(common.EvalError, match="--resume"):
+        two_item_dev_run(tmp_path, FakeLLM(stop_on_call=2))
+    (out_dir,) = glob.glob(str(tmp_path / "r" / "dev-C1-*"))
+    assert [r["id"] for r in common.read_jsonl(os.path.join(out_dir, "results.jsonl"))] == ["temporal-01"]
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["complete"] is False and info["stopped"]["error"] == "LLMStopped"
+    assert info["stopped"]["turns_written"] == 1
+
+    llm = FakeLLM()
+    assert two_item_dev_run(tmp_path, llm, resume=out_dir) == out_dir
+    assert len(llm.calls) == 1  # only temporal-02 is asked
+    rows = common.read_jsonl(os.path.join(out_dir, "results.jsonl"))
+    assert [r["id"] for r in rows] == ["temporal-01", "temporal-02"]
+    assert len(common.read_jsonl(os.path.join(out_dir, "prompts.jsonl"))) == 2
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["complete"] is True and info["turns"] == 2 and "stopped" not in info and info["resumed"]
+    with open(os.path.join(out_dir, "summary.json"), encoding="utf-8") as f:
+        assert json.load(f)["turns"] == 2
+
+
+def test_a_run_is_resumed_only_on_dev_and_only_unchanged(tmp_path):
+    with pytest.raises(common.EvalError):
+        two_item_dev_run(tmp_path, FakeLLM(stop_on_call=1))
+    (out_dir,) = glob.glob(str(tmp_path / "r" / "dev-C1-*"))
+    with pytest.raises(common.EvalError, match="only changed"):
+        two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir, only="temporal-01")
+    with pytest.raises(common.EvalError, match="only for the dev split"):
+        H.cmd_run(run_args(split="test", final=True, resume=out_dir), env={}, llm=FakeLLM(),
+                  results_dir=str(tmp_path / "r"), settings_path=settings_file(tmp_path, True))
+    two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
+    with pytest.raises(common.EvalError, match="already complete"):
+        two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
+
+
+def test_waiting_for_the_provider_is_not_counted_as_latency(tmp_path):
+    runner = H.Runner("C1", {}, FakeLLM(waited_s=30.0), AS_OF)
+    timings = runner.answer("org-1", "q?", "UTC")["timings"]
+    assert timings["wait_ms"] == 30000.0 and timings["total_ms"] < 1000
+
+    cursor = FakeCursor(list(SEMANTIC), list(UNRESOLVED), list(RECENT))
+    runner = H.Runner("C2", {"RAG_DATABASE_URL": "x"}, FakeLLM(waited_s=30.0, retries=2), AS_OF,
+                      embed=lambda _t: [0.0] * 384)
+    with mock.patch.object(V1, "connect", lambda _url, _org: FakeConn(cursor)):
+        out = runner.answer("org-1", "q?", "UTC")
+    assert out["timings"]["wait_ms"] == 30000.0 and out["timings"]["total_ms"] < 1000
+    assert out["llm_retries"] == 2
+
+
+def test_the_embedding_model_is_loaded_before_the_first_timed_turn():
+    texts = []
+    H.Runner("C2", {}, FakeLLM(), AS_OF, embed=texts.append).warm_up()
+    H.Runner("C1", {}, FakeLLM(), AS_OF, embed=texts.append).warm_up()
+    assert texts == ["warm-up"]  # C1 has no retrieval
 
 
 def test_c1_prompt_has_no_grounding_rule_and_states_the_local_time():
@@ -723,6 +799,22 @@ def test_rate_limited_calls_are_retried_and_counted():
     assert (result.text, result.retries, result.prompt_tokens, result.finish_reason) == ("fine", 1, 12, "stop")
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["temperature"] == 0 and kwargs["max_completion_tokens"] == 10
+
+
+def test_waits_are_returned_and_a_very_long_wait_stops_instead_of_sleeping():
+    client = mock.Mock()
+    daily = RateLimitError("429")
+    daily.response = types.SimpleNamespace(headers={"retry-after": "3600"})
+    short = RateLimitError("429")
+    short.response = types.SimpleNamespace(headers={"retry-after": "7"})
+    client.chat.completions.create.side_effect = [short, fake_completion("fine"), daily]
+    chat = L.GroqChat({"model": "m", "temperature": 0, "max_completion_tokens": 10, "timeout_s": 5}, client=client)
+    with mock.patch.object(L.time, "sleep") as sleep:
+        result = chat.complete([])
+        assert result.retries == 1 and result.waited_s >= 7
+        with pytest.raises(L.LLMStopped, match="3600 s"):
+            chat.complete([])
+    assert [c.args[0] for c in sleep.call_args_list] == [7.0]
 
 
 def test_other_llm_errors_are_not_retried():

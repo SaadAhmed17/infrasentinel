@@ -3,6 +3,7 @@
 From apps/ai-service, with the venv active:
     python eval_rag/harness.py check
     python eval_rag/harness.py run --split dev --config C2 --pace 3
+    python eval_rag/harness.py run --split dev --config C2 --pace 3 --resume eval_rag/results/<dir>
     python eval_rag/harness.py run --split test --config C2 --final      (once per configuration)
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
     python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
@@ -10,6 +11,10 @@ From apps/ai-service, with the venv active:
 Every run refuses unless the questions are frozen (questions/MANIFEST.json), the evaluation
 branch still matches fixture_manifest.json, and no URL points at the main database. A test run
 also needs --final, locked generation settings, and no earlier test run of that configuration.
+
+Each answered turn is written at once. If a dev run stops (for example on Groq's daily token
+limit), --resume finishes it in the same folder, asking only the turns not yet answered, and
+only if the questions, fixture, settings and code are unchanged.
 """
 
 import argparse
@@ -77,34 +82,46 @@ class Runner:
             self._embed = lambda t: model.encode(t).tolist()
         return self._embed(text)
 
+    def warm_up(self):
+        """Load the embedding model before the first timed turn, so its load time is not latency."""
+        if self.config == "C2":
+            self.embed("warm-up")
+
     def answer(self, org_id: str, question: str, tz_name: str) -> dict:
+        """Timings exclude the time spent waiting for the provider (pause between calls, retry
+        waits, failed attempts); that time is recorded as wait_ms."""
         if self.config == "C1":
             messages = [{"role": "system", "content": c1_system_prompt(self.as_of, tz_name)},
                         {"role": "user", "content": question}]
             started = time.perf_counter()
             result = self.llm.complete(messages)
-            total = (time.perf_counter() - started) * 1000
+            total = (time.perf_counter() - started - result.waited_s) * 1000
             return {"answer": result.text, "evidence": None, "messages": messages, "llm_called": True,
-                    "timings": {"llm_ms": round(result.seconds * 1000, 1), "total_ms": round(total, 1)},
+                    "timings": {"llm_ms": round(result.seconds * 1000, 1), "total_ms": round(total, 1),
+                                "wait_ms": round(result.waited_s * 1000, 1)},
                     "tokens": {"prompt": result.prompt_tokens, "completion": result.completion_tokens},
                     "finish_reason": result.finish_reason, "llm_retries": result.retries}
         if self.config == "C2":
             rag_url = self.env["RAG_DATABASE_URL"]
-            retries = {"n": 0}
-            llm = _RetryCounter(self.llm, retries)
+            llm = _WaitCounter(self.llm)
             out = V1.query_v1(lambda org: V1.connect(rag_url, org), self.embed, llm, org_id, question, self.as_of)
-            out["llm_retries"] = retries["n"]
+            out["timings"]["total_ms"] = round(out["timings"]["total_ms"] - llm.waited_s * 1000, 1)
+            out["timings"]["wait_ms"] = round(llm.waited_s * 1000, 1)
+            out["llm_retries"] = llm.retries
             return out
         raise EvalError(f"configuration {self.config} is not available yet")
 
 
-class _RetryCounter:
-    def __init__(self, llm, box):
-        self.llm, self.box = llm, box
+class _WaitCounter:
+    """Wraps the LLM for baseline_v1, which times the whole call: adds up retries and waits."""
+
+    def __init__(self, llm):
+        self.llm, self.retries, self.waited_s = llm, 0, 0.0
 
     def complete(self, messages):
         result = self.llm.complete(messages)
-        self.box["n"] += result.retries
+        self.retries += result.retries
+        self.waited_s += result.waited_s
         return result
 
 
@@ -126,30 +143,60 @@ def prompt_text(messages: list[dict]) -> str:
     return "\n".join(m["content"] for m in messages)
 
 
-def run_items(items: list[dict], runner: Runner, orgs: dict) -> tuple[list[dict], list[dict]]:
-    """Ask every turn of every item. C1 and C2 have no memory: each turn is asked on its own."""
-    rows, prompts = [], []
+def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=frozenset()) -> list[dict]:
+    """Ask every turn of every item. C1 and C2 have no memory: each turn is asked on its own.
+    write(row, prompt) is called after each turn, so a stopped run keeps what it answered;
+    turns in done ((id, turn) pairs) were answered before and are skipped."""
+    rows = []
     for item in items:
         org_id = orgs[item["asker"]]["id"]
         for n, turn in enumerate(item["turns"], start=1):
+            if (item["id"], n) in done:
+                continue
             out = runner.answer(org_id, turn["question"], item["timezone"])
             checks = M.check_turn(turn, item.get("checks", {}), out["answer"], prompt_text(out["messages"]),
                                   out["evidence"])
-            rows.append({
+            row = {
                 "id": item["id"], "turn": n, "category": item["category"], "author": item["author"],
                 "config": runner.config, "question": turn["question"], "answerable": turn["answerable"],
                 "answer": out["answer"], "evidence": out["evidence"], "llm_called": out["llm_called"],
                 "timings": out["timings"], "tokens": out["tokens"], "finish_reason": out["finish_reason"],
                 "llm_retries": out.get("llm_retries", 0), "checks": checks,
-            })
-            prompts.append({"id": item["id"], "turn": n, "messages": out["messages"]})
+            }
+            if write:
+                write(row, {"id": item["id"], "turn": n, "messages": out["messages"]})
+            rows.append(row)
             print(f"  {item['id']} turn {n}: {out['timings']['total_ms']:.0f} ms", flush=True)
-    return rows, prompts
+    return rows
 
 
-def _write_jsonl(path: str, rows: list[dict]):
+def _append_jsonl(path: str, row: dict):
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(mask_deep(row), ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _write_json(path: str, obj: dict):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(json.dumps(mask_deep(row), ensure_ascii=False, sort_keys=True) + "\n" for row in rows)
+        json.dump(obj, f, indent=2, sort_keys=True)
+
+
+def _read_jsonl(path: str) -> list[dict]:
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def _check_resumable(info: dict, args, settings: dict, questions_sha: str, manifest_path: str):
+    """A stopped dev run is finished only with the same questions, fixture, settings and code."""
+    if info.get("complete"):
+        raise EvalError("this run is already complete")
+    same = {"config": args.config, "split": args.split, "only": args.only, "settings": settings,
+            "questions_sha256": questions_sha, "fixture_manifest_sha256": sha256_file(manifest_path),
+            "code_sha256": code_hashes()}
+    changed = [k for k, v in same.items() if info.get(k) != v]
+    if changed:
+        raise EvalError(f"cannot resume: {', '.join(changed)} changed since the run started")
 
 
 def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, questions_dir=QUESTIONS_DIR,
@@ -157,6 +204,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     if args.config not in CONFIGS:
         raise EvalError(f"unknown configuration {args.config}; available: {', '.join(CONFIGS)}")
     settings = load_settings(settings_path)
+    resume = getattr(args, "resume", None)
     lock_path = os.path.join(results_dir, f"test-{args.config}.lock")
     if args.split == "test":
         if not args.final:
@@ -165,6 +213,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
             raise EvalError("settings.json is not locked: lock the generation settings on dev first")
         if os.path.exists(lock_path):
             raise EvalError(f"configuration {args.config} has already had its one test run ({lock_path})")
+        if resume:
+            raise EvalError("--resume is only for the dev split")
     elif args.final:
         raise EvalError("--final is only for the test split")
 
@@ -174,6 +224,10 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     if args.only:
         wanted = set(args.only.split(","))
         items = [q for q in items if q["id"] in wanted]
+    if resume:
+        with open(os.path.join(resume, "run.json"), encoding="utf-8") as f:
+            run_info = json.load(f)
+        _check_resumable(run_info, args, settings, questions_sha, manifest_path)
     env = env or load_fixture_env()
     manifest = fixture.load(manifest_path)
     conn = (connect or _connect)(env["DATABASE_URL"])
@@ -183,32 +237,54 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         conn.close()
 
     as_of = parse_utc(manifest["t_eval"])
-    os.makedirs(results_dir, exist_ok=True)
-    if args.split == "test":
-        with open(lock_path, "x", encoding="utf-8") as f:
-            f.write(datetime.now(timezone.utc).isoformat())
-
-    started = datetime.now(timezone.utc)
     runner = Runner(args.config, env, llm or GroqChat(settings, pace_s=args.pace), as_of, embed)
-    print(f"{args.config} on {args.split}: {len(items)} items as of {manifest['t_eval']}")
-    rows, prompts = run_items(items, runner, manifest["orgs"])
+    runner.warm_up()
+    os.makedirs(results_dir, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    if resume:
+        out_dir = resume
+        run_info.setdefault("resumed", []).append(now.isoformat())
+        run_info.pop("stopped", None)
+    else:
+        if args.split == "test":
+            with open(lock_path, "x", encoding="utf-8") as f:
+                f.write(now.isoformat())
+        out_dir = os.path.join(results_dir, f"{args.split}-{args.config}-{now.strftime('%Y%m%dT%H%M%SZ')}")
+        os.makedirs(out_dir)
+        run_info = {
+            "config": args.config, "split": args.split, "final": bool(args.final), "only": args.only,
+            "as_of": manifest["t_eval"], "branch": manifest["branch"], "settings": settings,
+            "pace_s": args.pace, "items": len(items),
+            "questions_sha256": questions_sha, "fixture_manifest_sha256": sha256_file(manifest_path),
+            "code_sha256": code_hashes(), "git_head": git_head(),
+            "started": now.isoformat(), "complete": False,
+        }
+    _write_json(os.path.join(out_dir, "run.json"), run_info)
+    results_path, prompts_path = os.path.join(out_dir, "results.jsonl"), os.path.join(out_dir, "prompts.jsonl")
+    done = {(r["id"], r["turn"]) for r in _read_jsonl(results_path)}
 
-    out_dir = os.path.join(results_dir, f"{args.split}-{args.config}-{started.strftime('%Y%m%dT%H%M%SZ')}")
-    os.makedirs(out_dir)
-    _write_jsonl(os.path.join(out_dir, "results.jsonl"), rows)
-    _write_jsonl(os.path.join(out_dir, "prompts.jsonl"), prompts)
+    def write(row, prompt):
+        _append_jsonl(results_path, row)
+        _append_jsonl(prompts_path, prompt)
+
+    print(f"{args.config} on {args.split}: {len(items)} items as of {manifest['t_eval']}"
+          + (f", resuming after {len(done)} answered turns" if done else ""))
+    try:
+        run_items(items, runner, manifest["orgs"], write, done)
+    except Exception as err:
+        # Only our own message is kept: provider errors can name the account.
+        detail = str(err) if isinstance(err, EvalError) else None
+        run_info["stopped"] = {"at": datetime.now(timezone.utc).isoformat(), "error": type(err).__name__,
+                               "detail": detail, "turns_written": len(_read_jsonl(results_path))}
+        _write_json(os.path.join(out_dir, "run.json"), run_info)
+        hint = f"; finish it with --resume {out_dir}" if args.split == "dev" else ""
+        raise EvalError(f"run stopped ({type(err).__name__}: {detail or 'see the traceback'}){hint}") from err
+
+    rows = _read_jsonl(results_path)
     summary = M.summarize(rows)
-    run_info = {
-        "config": args.config, "split": args.split, "final": bool(args.final), "only": args.only,
-        "as_of": manifest["t_eval"], "branch": manifest["branch"], "settings": settings,
-        "pace_s": args.pace, "items": len(items), "turns": len(rows),
-        "questions_sha256": questions_sha, "fixture_manifest_sha256": sha256_file(manifest_path),
-        "code_sha256": code_hashes(), "git_head": git_head(),
-        "started": started.isoformat(), "finished": datetime.now(timezone.utc).isoformat(),
-    }
-    for name, obj in (("run.json", run_info), ("summary.json", summary)):
-        with open(os.path.join(out_dir, name), "w", encoding="utf-8", newline="\n") as f:
-            json.dump(obj, f, indent=2, sort_keys=True)
+    run_info.update(turns=len(rows), complete=True, finished=datetime.now(timezone.utc).isoformat())
+    _write_json(os.path.join(out_dir, "run.json"), run_info)
+    _write_json(os.path.join(out_dir, "summary.json"), summary)
     print(json.dumps(summary, indent=2))
     print(f"written to {out_dir}")
     return out_dir
@@ -349,6 +425,7 @@ def build_parser():
     run.add_argument("--final", action="store_true", help="required for the one test run")
     run.add_argument("--only", help="comma-separated item ids (dev only)")
     run.add_argument("--pace", type=float, default=2.0, help="seconds between LLM calls")
+    run.add_argument("--resume", help="results folder of a stopped dev run to finish")
     sheet = sub.add_parser("grading-sheet", help="blind, shuffled grading sheet")
     sheet.add_argument("--runs", nargs="+", required=True)
     sheet.add_argument("--out", required=True)
