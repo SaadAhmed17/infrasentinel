@@ -131,7 +131,11 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - **Pacing:** calls are spaced (`--pace`) for Groq's rate limits. A rate-limited call is retried after a wait, and the retries are recorded.
   - Time spent waiting (the pause between calls, retry waits, failed attempts) is recorded as `wait_ms` and is not counted in latency. The embedding model is loaded before the first timed turn.
   - Each answered turn is written at once. A wait of more than 10 minutes (usually the daily token limit) stops the run; a stopped **dev** run is finished in the same folder with `--resume`, which asks only the unanswered turns and refuses if the questions, fixture, settings or code changed.
-- **Repeat runs:** the live assistant uses temperature 0.2; the evaluation uses 0 to reduce variance. A 3-run repeat on a dev subset reports the remaining variance.
+- **Repeat runs:** the live assistant uses temperature 0.2; the evaluation uses 0 to reduce variance. A 3-run repeat on a dev subset reports the remaining variance (decided 2026-12-14):
+  - **Subset:** one dev item per category, chosen from the item ids alone (not from any result) with the split's seed: `random.Random(20261213).choice(sorted ids)` per category, in the category order of `common.CATEGORIES`. That gives 11 items, 13 turns: investigation-04, temporal-06, server-05, keyword-07, semantic-06, numerical-09, multi-02, follow-04, unanswerable-02, injection-03, cross-03.
+  - **Runs:** for C1 and C2, the official full dev run counts as run 1, plus 2 runs of the subset (`--only`) with the same locked settings. Configurations added later (C4, C5) get the same 3 runs on the same subset.
+  - **Report:** per turn, whether the numbers found, the decline flag and the answer text changed across the 3 runs, and later the dev grades. Retrieval is deterministic for a frozen fixture, so it is not repeated.
+  - Test has no repeats: one run per configuration (R8).
 
 ## Metrics
 
