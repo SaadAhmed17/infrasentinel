@@ -11,6 +11,7 @@ from sentence_transformers import SentenceTransformer
 
 from assistant import db, llm
 from assistant.prompt import build_system_prompt, build_user_prompt
+from assistant.redact import redact
 
 logger = logging.getLogger("infrasentinel.assistant")
 
@@ -241,7 +242,8 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
             "sources": [],
         }
 
-    context_blocks = [with_live_status(row[1], row[4]) for row in rows]
+    # Emails and secrets in alert details are masked before the text leaves for the LLM.
+    context_blocks = [redact(with_live_status(row[1], row[4])) for row in rows]
 
     current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
