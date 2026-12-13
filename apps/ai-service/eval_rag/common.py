@@ -14,7 +14,6 @@ from dotenv import dotenv_values
 EVAL_RAG_DIR = os.path.dirname(os.path.abspath(__file__))
 AI_DIR = os.path.dirname(EVAL_RAG_DIR)
 ENV_FILE = os.path.join(AI_DIR, ".env.rag-eval")
-SERVICE_ENV_FILE = os.path.join(AI_DIR, ".env")
 QUESTIONS_DIR = os.path.join(EVAL_RAG_DIR, "questions")
 QUESTIONS_MANIFEST = os.path.join(QUESTIONS_DIR, "MANIFEST.json")
 RESULTS_DIR = os.path.join(EVAL_RAG_DIR, "results")
@@ -63,11 +62,23 @@ def refuse_protected(protected_host: str, *urls: str) -> None:
             raise EvalError("Refusing to run: a URL in the settings file points at the main database (or has no host)")
 
 
-def groq_api_key() -> str:
-    """Only the key is read from the service's .env; its database URLs are never used here."""
-    key = os.environ.get("GROQ_API_KEY") or dotenv_values(SERVICE_ENV_FILE).get("GROQ_API_KEY")
+# The evaluation's own Groq keys, one per account, in .env.rag-eval. The live service's .env
+# is never read. Only the label (groq-A, groq-B) is printed or recorded, never the key.
+GROQ_KEY_VARS = {"A": "EVAL_GROQ_API_KEY_A", "B": "EVAL_GROQ_API_KEY_B"}
+
+
+def groq_key_label(name: str) -> str:
+    if name not in GROQ_KEY_VARS:
+        raise EvalError(f"unknown Groq key {name!r}; use one of {', '.join(GROQ_KEY_VARS)}")
+    return f"groq-{name}"
+
+
+def eval_groq_key(env: dict, name: str) -> str:
+    """The key for account `name` from .env.rag-eval (as load_fixture_env returns it)."""
+    groq_key_label(name)
+    key = env.get(GROQ_KEY_VARS[name])
     if not key:
-        raise EvalError("GROQ_API_KEY not found (environment or apps/ai-service/.env)")
+        raise EvalError(f"{GROQ_KEY_VARS[name]} is not set in .env.rag-eval")
     return key
 
 

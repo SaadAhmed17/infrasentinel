@@ -326,7 +326,7 @@ def settings_file(tmp_path, locked):
 
 
 def run_args(**over):
-    args = Namespace(split="dev", config="C1", final=False, only=None, pace=0.0)
+    args = Namespace(split="dev", config="C1", final=False, only=None, pace=0.0, key="A")
     for k, v in over.items():
         setattr(args, k, v)
     return args
@@ -443,6 +443,55 @@ def test_a_run_is_resumed_only_on_dev_and_only_unchanged(tmp_path):
     two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
     with pytest.raises(common.EvalError, match="already complete"):
         two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
+
+
+def test_the_groq_key_comes_only_from_the_evaluation_settings():
+    env = {"EVAL_GROQ_API_KEY_A": "key-a", "EVAL_GROQ_API_KEY_B": "key-b", "GROQ_API_KEY": "live-key"}
+    assert common.eval_groq_key(env, "A") == "key-a" and common.eval_groq_key(env, "B") == "key-b"
+    assert common.groq_key_label("B") == "groq-B"
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_A is not set"):
+        common.eval_groq_key({"GROQ_API_KEY": "live-key"}, "A")
+    with pytest.raises(common.EvalError, match="unknown Groq key"):
+        common.eval_groq_key(env, "C")
+
+
+def test_a_run_without_its_key_is_refused_before_the_database(tmp_path):
+    qdir = tmp_path / "q"
+    qdir.mkdir()
+    freeze(qdir, [good_item()])
+    connect = mock.Mock()
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_B is not set"):
+        H.cmd_run(run_args(key="B"), env={"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_A": "key-a"},
+                  results_dir=str(tmp_path / "r"), questions_dir=str(qdir),
+                  settings_path=settings_file(tmp_path, False), connect=connect)
+    connect.assert_not_called()
+
+
+def test_the_run_records_the_key_label_and_never_the_key(tmp_path):
+    secret = "gsk_not_a_real_key_7731"
+    qdir = tmp_path / "q"
+    qdir.mkdir()
+    freeze(qdir, [good_item()])
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
+                                    "orgs": {"demo": {"id": "org-demo"}}}))
+    built = {}
+
+    def fake_chat(settings, pace_s, api_key):
+        built["api_key"] = api_key
+        return FakeLLM()
+
+    with mock.patch.object(fixture, "check"), mock.patch.object(H, "GroqChat", fake_chat):
+        out_dir = H.cmd_run(run_args(key="B"), env={"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_B": secret},
+                            results_dir=str(tmp_path / "r"), questions_dir=str(qdir),
+                            manifest_path=str(manifest), settings_path=settings_file(tmp_path, False),
+                            connect=lambda _u: mock.Mock())
+    assert built["api_key"] == secret
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        assert json.load(f)["groq_key"] == "groq-B"
+    for name in os.listdir(out_dir):
+        with open(os.path.join(out_dir, name), encoding="utf-8") as f:
+            assert secret not in f.read()
 
 
 def test_waiting_for_the_provider_is_not_counted_as_latency(tmp_path):

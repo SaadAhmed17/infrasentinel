@@ -13,7 +13,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from common import SETTINGS_FILE, EvalError, groq_api_key
+from common import SETTINGS_FILE, EvalError
 
 RETRYABLE = ("RateLimitError", "APIConnectionError", "APITimeoutError", "InternalServerError")
 MAX_WAIT_S = 600.0
@@ -47,8 +47,9 @@ def load_settings(path: str = SETTINGS_FILE) -> dict:
 
 class GroqChat:
     def __init__(self, settings: dict, pace_s: float = 0.0, max_retries: int = 5, client=None,
-                 max_wait_s: float = MAX_WAIT_S):
+                 max_wait_s: float = MAX_WAIT_S, api_key: str | None = None):
         self.settings = settings
+        self._api_key = api_key
         self.pace_s = pace_s
         self.max_retries = max_retries
         self.max_wait_s = max_wait_s
@@ -59,7 +60,9 @@ class GroqChat:
     def client(self):
         if self._client is None:
             from groq import Groq
-            self._client = Groq(api_key=groq_api_key(), max_retries=0,
+            if not self._api_key:
+                raise EvalError("no Groq key given (EVAL_GROQ_API_KEY_A or _B in .env.rag-eval)")
+            self._client = Groq(api_key=self._api_key, max_retries=0,
                                 timeout=self.settings["timeout_s"])
         return self._client
 

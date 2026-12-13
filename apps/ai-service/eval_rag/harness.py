@@ -2,9 +2,13 @@
 
 From apps/ai-service, with the venv active:
     python eval_rag/harness.py check
-    python eval_rag/harness.py run --split dev --config C2 --pace 3
-    python eval_rag/harness.py run --split dev --config C2 --pace 3 --resume eval_rag/results/<dir>
-    python eval_rag/harness.py run --split test --config C2 --final      (once per configuration)
+    python eval_rag/harness.py run --split dev --config C2 --key A --pace 40
+    python eval_rag/harness.py run --split dev --config C2 --key A --pace 40 --resume eval_rag/results/<dir>
+    python eval_rag/harness.py run --split test --config C2 --key A --final      (once per configuration)
+
+The Groq key is the evaluation's own, from .env.rag-eval: EVAL_GROQ_API_KEY_A or EVAL_GROQ_API_KEY_B
+(--key A or B; two accounts, so two runs can share a day). The live service's .env is never read;
+run.json records only the label (groq-A, groq-B). A stopped dev run may be resumed with the other key.
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
     python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
 
@@ -40,6 +44,8 @@ from common import (
     RESULTS_DIR,
     SETTINGS_FILE,
     EvalError,
+    eval_groq_key,
+    groq_key_label,
     load_fixture_env,
     load_questions,
     mask_deep,
@@ -204,6 +210,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     if args.config not in CONFIGS:
         raise EvalError(f"unknown configuration {args.config}; available: {', '.join(CONFIGS)}")
     settings = load_settings(settings_path)
+    key_label = groq_key_label(args.key)
     resume = getattr(args, "resume", None)
     lock_path = os.path.join(results_dir, f"test-{args.config}.lock")
     if args.split == "test":
@@ -229,6 +236,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
             run_info = json.load(f)
         _check_resumable(run_info, args, settings, questions_sha, manifest_path)
     env = env or load_fixture_env()
+    if llm is None:
+        llm = GroqChat(settings, pace_s=args.pace, api_key=eval_groq_key(env, args.key))
     manifest = fixture.load(manifest_path)
     conn = (connect or _connect)(env["DATABASE_URL"])
     try:
@@ -237,13 +246,13 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         conn.close()
 
     as_of = parse_utc(manifest["t_eval"])
-    runner = Runner(args.config, env, llm or GroqChat(settings, pace_s=args.pace), as_of, embed)
+    runner = Runner(args.config, env, llm, as_of, embed)
     runner.warm_up()
     os.makedirs(results_dir, exist_ok=True)
     now = datetime.now(timezone.utc)
     if resume:
         out_dir = resume
-        run_info.setdefault("resumed", []).append(now.isoformat())
+        run_info.setdefault("resumed", []).append({"at": now.isoformat(), "groq_key": key_label})
         run_info.pop("stopped", None)
     else:
         if args.split == "test":
@@ -254,7 +263,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         run_info = {
             "config": args.config, "split": args.split, "final": bool(args.final), "only": args.only,
             "as_of": manifest["t_eval"], "branch": manifest["branch"], "settings": settings,
-            "pace_s": args.pace, "items": len(items),
+            "pace_s": args.pace, "groq_key": key_label, "items": len(items),
             "questions_sha256": questions_sha, "fixture_manifest_sha256": sha256_file(manifest_path),
             "code_sha256": code_hashes(), "git_head": git_head(),
             "started": now.isoformat(), "complete": False,
@@ -267,7 +276,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         _append_jsonl(results_path, row)
         _append_jsonl(prompts_path, prompt)
 
-    print(f"{args.config} on {args.split}: {len(items)} items as of {manifest['t_eval']}"
+    print(f"{args.config} on {args.split} with {key_label}: {len(items)} items as of {manifest['t_eval']}"
           + (f", resuming after {len(done)} answered turns" if done else ""))
     try:
         run_items(items, runner, manifest["orgs"], write, done)
@@ -426,6 +435,8 @@ def build_parser():
     run.add_argument("--only", help="comma-separated item ids (dev only)")
     run.add_argument("--pace", type=float, default=2.0, help="seconds between LLM calls")
     run.add_argument("--resume", help="results folder of a stopped dev run to finish")
+    run.add_argument("--key", required=True, choices=("A", "B"),
+                     help="which evaluation Groq key in .env.rag-eval to use (EVAL_GROQ_API_KEY_A or _B)")
     sheet = sub.add_parser("grading-sheet", help="blind, shuffled grading sheet")
     sheet.add_argument("--runs", nargs="+", required=True)
     sheet.add_argument("--out", required=True)
