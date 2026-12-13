@@ -106,3 +106,63 @@ def check(conn, manifest: dict) -> None:
 def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def find_orgs(conn) -> dict:
+    """The demo organization (owner of InfraServer01) and the canary organization."""
+    from common import EvalError
+    from seed_canary_org import CANARY_ORG_NAME, find_canary_org
+    with conn.cursor() as cur:
+        cur.execute('SELECT DISTINCT "organizationId" FROM "Server" WHERE name = %s', ("InfraServer01",))
+        demo = [row[0] for row in cur.fetchall()]
+        canary = find_canary_org(cur)
+    conn.rollback()
+    if len(demo) != 1:
+        raise EvalError(f"expected one organization owning InfraServer01, found {len(demo)}")
+    if not canary:
+        raise EvalError(f"the canary organization ({CANARY_ORG_NAME}) is not seeded: run seed_canary_org.py first")
+    return {"demo": demo[0], "canary": canary}
+
+
+def main(argv=None):
+    """python eval_rag/fixture.py create --branch rag-eval-20261213 --t-eval 2026-12-13T12:59:36Z"""
+    import argparse
+    import os
+    import sys
+
+    import psycopg2
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from common import (
+        DEFAULT_TIMEZONE,
+        FIXTURE_MANIFEST,
+        EvalError,
+        load_fixture_env,
+        parse_utc,
+    )
+
+    parser = argparse.ArgumentParser(description="Create the fixture manifest (once, after seeding the canary)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    create = sub.add_parser("create")
+    create.add_argument("--branch", required=True)
+    create.add_argument("--t-eval", required=True, help="branch creation time, UTC ISO")
+    create.add_argument("--timezone", default=DEFAULT_TIMEZONE)
+    args = parser.parse_args(argv)
+    try:
+        if os.path.exists(FIXTURE_MANIFEST):
+            raise EvalError("fixture_manifest.json already exists: the fixture is recorded once and never replaced")
+        conn = psycopg2.connect(load_fixture_env()["DATABASE_URL"])  # refuses main
+        try:
+            manifest = create_manifest(conn, args.branch, parse_utc(args.t_eval), args.timezone, find_orgs(conn))
+        finally:
+            conn.close()
+    except EvalError as err:
+        raise SystemExit(f"REFUSED: {err}") from None
+    with open(FIXTURE_MANIFEST, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
+        f.write("\n")
+    for label, org in manifest["orgs"].items():
+        print(label, {t: v["rows"] for t, v in org["tables"].items()}, f"{len(org['metrics'])} servers")
+
+
+if __name__ == "__main__":
+    main()

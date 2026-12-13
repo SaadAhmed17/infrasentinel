@@ -1,0 +1,119 @@
+{
+  "branch": "rag-eval-20261213",
+  "created_at": "2026-12-13T13:41:57Z",
+  "orgs": {
+    "canary": {
+      "id": "df32f336-67ae-4ba3-83fb-36415faf8c72",
+      "metrics": {
+        "a03f2158-4dfc-4c1d-b38e-5f3ecec9af54": {
+          "first": "2026-12-11 12:59:36",
+          "last": "2026-12-13 12:47:36",
+          "rows": 240,
+          "sum_cpu": "23448.0",
+          "sum_disk": "18648.0",
+          "sum_mem": "21312.0"
+        }
+      },
+      "tables": {
+        "Alert": {
+          "md5": "08f22f23384abfda59769e7c3bedd7a1",
+          "rows": 3
+        },
+        "Event": {
+          "md5": "ef9d265522f3e8e35035baa3cb8e5e60",
+          "rows": 10
+        },
+        "Incident": {
+          "md5": "20dcd74850fc5e310d0f11bb7b866cb8",
+          "rows": 3
+        },
+        "IncidentEmbedding": {
+          "md5": "5afe1b783b510bd0a14d39009e4759ce",
+          "rows": 3
+        },
+        "Rule": {
+          "md5": "9277411d3020980d8d5ec9674386572f",
+          "rows": 3
+        },
+        "Server": {
+          "md5": "15c22ecf870b4470c640e558af1b666e",
+          "rows": 1
+        }
+      }
+    },
+    "demo": {
+      "id": "86637bec-a380-4bf5-84f9-a35651b526d4",
+      "metrics": {
+        "1015919d-0c86-43e5-944c-017522a1d4f8": {
+          "first": "2026-08-08 09:39:09.543000",
+          "last": "2026-12-13 12:59:04.172000",
+          "rows": 70091,
+          "sum_cpu": "895553.1",
+          "sum_disk": "4989328.8",
+          "sum_mem": "3343995.2"
+        },
+        "793afa7f-9c3c-4579-9a13-7966d163c3d7": {
+          "first": "2026-10-07 14:43:34.937000",
+          "last": "2026-10-08 20:17:13.584000",
+          "rows": 3863,
+          "sum_cpu": "217687.7",
+          "sum_disk": "380398.9",
+          "sum_mem": "265426.6"
+        },
+        "7a46cf07-104b-41c3-b7e0-9039a899c63f": {
+          "first": "2026-08-08 09:38:35.131000",
+          "last": "2026-12-13 12:59:13.456000",
+          "rows": 70850,
+          "sum_cpu": "1019406.1",
+          "sum_disk": "4073990.1",
+          "sum_mem": "4109014.3"
+        },
+        "b7a48c13-f663-49d9-b37b-4fb3e817eb1f": {
+          "first": "2026-08-08 09:42:01.276000",
+          "last": "2026-12-13 12:59:06.848000",
+          "rows": 68894,
+          "sum_cpu": "1080487.5",
+          "sum_disk": "4063421.6",
+          "sum_mem": "4577322.6"
+        },
+        "e9e5b25b-20de-457e-abae-94d0de588b5a": {
+          "first": "2026-10-04 10:22:41.998000",
+          "last": "2026-10-04 10:22:41.998000",
+          "rows": 1,
+          "sum_cpu": "15",
+          "sum_disk": "50",
+          "sum_mem": "40"
+        }
+      },
+      "tables": {
+        "Alert": {
+          "md5": "f6768197d6c63ef345bcfabb9d4e27ad",
+          "rows": 128
+        },
+        "Event": {
+          "md5": "196a770b1b82d57404fbfbb24345fa4d",
+          "rows": 14293
+        },
+        "Incident": {
+          "md5": "93474e3161ee05e17d9c27bf7c647cf7",
+          "rows": 128
+        },
+        "IncidentEmbedding": {
+          "md5": "1925a8ac5dc99c7089cc88fab8257b60",
+          "rows": 128
+        },
+        "Rule": {
+          "md5": "850739f77e44bd52b4d2913a25fff885",
+          "rows": 14
+        },
+        "Server": {
+          "md5": "3612200e3c3ddbd674864336fa5b38ee",
+          "rows": 5
+        }
+      }
+    }
+  },
+  "schema": 1,
+  "t_eval": "2026-12-13T12:59:36Z",
+  "timezone": "Asia/Karachi"
+}

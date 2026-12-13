@@ -437,6 +437,53 @@ def test_fixture_differences_name_the_table():
     assert fixture.differences(recorded, {}) == ["demo: organization missing"]
 
 
+class QueueCursor:
+    """Answers fetchall/fetchone from a queue, in call order; usable as a context manager."""
+    def __init__(self, *answers):
+        self.answers, self.executed = list(answers), []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+
+    def fetchall(self):
+        return self.answers.pop(0)
+
+    def fetchone(self):
+        return self.answers.pop(0)
+
+
+class QueueConn:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def cursor(self):
+        return self._cursor
+
+    def rollback(self):
+        pass
+
+
+def test_fixture_finds_the_demo_and_canary_organizations():
+    conn = QueueConn(QueueCursor([("org-demo",)], ("org-canary",)))
+    assert fixture.find_orgs(conn) == {"demo": "org-demo", "canary": "org-canary"}
+
+
+@pytest.mark.parametrize("demo_rows, canary_row, problem", [
+    ([("a",), ("b",)], ("c",), "expected one organization"),
+    ([], ("c",), "expected one organization"),
+    ([("a",)], None, "not seeded"),
+])
+def test_fixture_refuses_unclear_organizations(demo_rows, canary_row, problem):
+    with pytest.raises(common.EvalError, match=problem):
+        fixture.find_orgs(QueueConn(QueueCursor(demo_rows, canary_row)))
+
+
 # --- llm --------------------------------------------------------------------------------
 
 class RateLimitError(Exception):
