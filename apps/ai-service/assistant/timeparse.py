@@ -9,7 +9,7 @@ The text must already be normalised by assistant/router.py (lower case, Roman Ur
 English), so this module only knows English phrases. Conventions, chosen so an answer is easy to
 check and stated in the answer itself:
 - a day runs from local midnight to the next; a range never ends after as_of;
-- morning 00:00-12:00 (as eval_rag/regression.py), afternoon 12:00-17:00, evening 17:00-21:00,
+- morning 00:00-12:00 (as eval_rag/regression.py), afternoon 12:00-18:00, evening 18:00-21:00,
   night 21:00-24:00; "last night" is 21:00 yesterday to 06:00 today;
 - "last week" and "last month" are the previous calendar week (Monday to Monday) and month;
   "past week", "last 7 days" and "in the last week" are the 7 days before as_of;
@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 DEFAULT_TIMEZONE = "Asia/Karachi"
 AROUND_MINUTES = 15
 
-PARTS_OF_DAY = {"morning": (0, 12), "afternoon": (12, 17), "evening": (17, 21), "night": (21, 24)}
+PARTS_OF_DAY = {"morning": (0, 12), "afternoon": (12, 18), "evening": (18, 21), "night": (21, 24)}
 MONTHS = {name: n for n, name in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
      "november", "december"], start=1)}
