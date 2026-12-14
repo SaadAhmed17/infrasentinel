@@ -13,6 +13,7 @@ from groq import Groq
 from sentence_transformers import SentenceTransformer
 
 from assistant import db, indexer, llm
+from assistant.indexer import vector_literal
 from assistant.prompt import build_system_prompt, build_user_prompt
 from assistant.redact import redact
 
@@ -110,16 +111,6 @@ SELECT "incidentId", content, title, severity, status, distance FROM (
 ) parts
 ORDER BY part, pos
 """
-
-
-def vector_literal(vector: list[float]) -> str:
-    """The question vector in pgvector's text form, each value as its shortest float32 text.
-
-    The embedding column stores float32, so the cast gives exactly the same vector as the full
-    float64 text, with about half the characters. Most of the retrieval time from Pakistan to
-    Neon is transfer, and this vector is most of what is sent."""
-    return "[" + ",".join(np.format_float_positional(np.float32(v), unique=True, trim="-")
-                          for v in vector) + "]"
 
 
 def retrieve_incidents(organization_id: str, question_vector: list[float], top_k: int = 5,
@@ -233,7 +224,8 @@ def _reindex_all(cur, organization_id: str) -> int:
     vectors = embed_texts(summaries)
     psycopg2.extras.execute_values(
         cur, UPSERT_SQL,
-        [(i, organization_id, summary, vector) for i, summary, vector in zip(ids, summaries, vectors)],
+        [(i, organization_id, summary, vector_literal(vector))
+         for i, summary, vector in zip(ids, summaries, vectors)],
         template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
     return len(ids)
 
@@ -402,6 +394,6 @@ def _index_one(cur, incident_id: str, organization_id: str) -> dict:
         ON CONFLICT ("incidentId")
         DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
         """,
-        (incident_id, organization_id, summary, vector),
+        (incident_id, organization_id, summary, vector_literal(vector)),
     )
     return {"indexed": True, "incidentId": incident_id}

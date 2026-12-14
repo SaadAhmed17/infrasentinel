@@ -12,6 +12,7 @@ on the restricted role (row-level security applies), or the owner connection for
 
 from collections.abc import Callable
 
+import numpy as np
 from psycopg2.extras import execute_values
 
 from assistant.documents import (
@@ -72,6 +73,17 @@ UPSERT_TEMPLATE = ("(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, to_tsvector
                    "%s::text[], %s::text[], %s::text[], %s, %s, %s, NOW())")
 
 
+def vector_literal(vector: list[float]) -> str:
+    """A vector in pgvector's text form, each value as its shortest float32 text.
+
+    The embedding columns store float32, so the cast gives exactly the same vector as the full
+    float64 text, with about half the characters. From Pakistan to Neon, retrieval is mostly
+    transfer time and writes are limited by upload speed (about 34 KB/s measured), and vectors
+    are most of what is sent."""
+    return "[" + ",".join(np.format_float_positional(np.float32(v), unique=True, trim="-")
+                          for v in vector) + "]"
+
+
 def load_incident_documents(cur, organization_id: str, incident_id: str | None = None) -> list[Document]:
     cur.execute(INCIDENTS_SQL, {"org": organization_id, "incident": incident_id})
     incidents: dict[str, tuple[dict, list[dict]]] = {}
@@ -103,7 +115,7 @@ def sync(cur, documents: list[Document], embed: Embed, organization_id: str | No
     if changed:
         vectors = embed([f"{d.title}\n{d.content}" for d in changed])
         rows = [(d.organization_id, d.source_type, d.source_id, d.chunk_index, d.title, d.content,
-                 d.content_hash, DOC_VERSION, EMBEDDING_MODEL, v, f"{d.title} {d.content}",
+                 d.content_hash, DOC_VERSION, EMBEDDING_MODEL, vector_literal(v), f"{d.title} {d.content}",
                  d.server_ids, d.rule_types, d.identifiers, d.severity, d.status, d.occurred_at)
                 for d, v in zip(changed, vectors)]
         execute_values(cur, UPSERT_SQL, rows, template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)

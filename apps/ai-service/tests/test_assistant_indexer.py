@@ -5,6 +5,8 @@ touches only its own scope, and what is stored is redacted and searchable. It al
 restricted role inside an organization's transaction, as the service will.
 """
 
+import random
+import re
 import uuid
 from datetime import datetime, timedelta
 
@@ -191,6 +193,57 @@ def test_the_indexer_runs_as_the_restricted_role_in_an_organization_transaction(
     with pytest.raises(psycopg2.Error, match="row-level security"):
         as_restricted(lambda cur: indexer.sync_runbooks(cur, runbook_documents(
             f"rb-r-{org}", "# R\n\nIntro."), embed), org)
+
+
+def test_vectors_are_sent_in_short_form_and_stored_exactly_as_before(pg_url, monkeypatch):
+    """Both indexes send each vector as its shortest float32 text (about half the bytes of the
+    float64 list psycopg2 would send), and the stored vector is identical to what the full
+    float64 text gives: the column keeps float32 either way."""
+    org = _seed(pg_url)
+    rng = random.Random(7)
+    sent = {}
+
+    def embed(texts):
+        vectors = [[rng.uniform(-0.2, 0.2) for _ in range(384)] for _ in texts]
+        sent.update(zip(texts, vectors))
+        return vectors
+
+    def run_and_capture(run):
+        conn = psycopg2.connect(pg_url)
+        try:
+            with conn, conn.cursor() as cur:
+                run(cur)
+                return cur.query.decode()
+        finally:
+            conn.close()
+
+    knowledge_sql = run_and_capture(lambda cur: indexer.sync_organization(cur, org, embed))
+    monkeypatch.setattr(rag, "embed_texts", embed)
+    incident_sql = run_and_capture(lambda cur: rag._reindex_all(cur, org))
+    for sql in (knowledge_sql, incident_sql):
+        assert not re.search(r"ARRAY\[-?[0-9]", sql) and "::vector" in sql  # no float64 number list
+
+    full = lambda v: "[" + ",".join(repr(x) for x in v) + "]"  # what was sent before
+    conn = psycopg2.connect(pg_url)
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT title, content, embedding::text FROM "KnowledgeDocument" WHERE "organizationId" = %s',
+                        (org,))
+            stored = cur.fetchall()
+            assert len(stored) == 5
+            for title, content, embedding in stored:
+                cur.execute("SELECT %s::vector = %s::vector", (embedding, full(sent[f"{title}\n{content}"])))
+                assert cur.fetchone()[0]
+            cur.execute('SELECT content, embedding::text FROM "IncidentEmbedding" WHERE "organizationId" = %s', (org,))
+            stored = cur.fetchall()
+            assert len(stored) == 3
+            for content, embedding in stored:
+                cur.execute("SELECT %s::vector = %s::vector", (embedding, full(sent[content])))
+                assert cur.fetchone()[0]
+    finally:
+        conn.close()
+    one = next(iter(sent.values()))
+    assert len(indexer.vector_literal(one)) < 0.65 * len(full(one))
 
 
 def test_only_shared_runbook_documents_can_be_synced_as_runbooks():
