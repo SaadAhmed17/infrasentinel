@@ -7,11 +7,12 @@ Needs apps/api/.env.rls-test (git-ignored), as for the API's cross-tenant suite:
     SYSTEM_DATABASE_URL  trusted connection to the rls-test branch (used to add and remove test data)
     DATABASE_URL         optional: the restricted role, once it exists (used by rag.py if set)
     PROTECTED_DB_HOST    the main database's host; any URL pointing at it is refused
-The test is skipped when that file is missing. The embedding model and Groq are replaced by fakes,
-so it needs no model download and makes no LLM call.
+It runs only when RLS_BRANCH_TESTS=1 is set, so a plain `pytest` never connects to a cloud
+database; without it, or without that file, the database tests are skipped. The embedding model
+and Groq are replaced by fakes, so it needs no model download and makes no LLM call.
 
-Run from apps/ai-service with the venv active:
-    python -m unittest tests.test_rag_tenant_isolation -v
+Run from apps/ai-service with the venv active, after checking the file's hosts:
+    RLS_BRANCH_TESTS=1 python -m unittest tests.test_rag_tenant_isolation -v
 """
 
 import os
@@ -46,9 +47,13 @@ def _host(url):
     return match.group(1) if match else ""
 
 
+def _opted_in():
+    return os.environ.get("RLS_BRANCH_TESTS") == "1"
+
+
 def _load_test_db():
     """(system_url, rag_url) for the test branch, or None to skip. Raises if a URL is the main DB."""
-    if not os.path.exists(ENV_FILE):
+    if not _opted_in() or not os.path.exists(ENV_FILE):
         return None
     env = _read_env_file(ENV_FILE)
     system_url, protected = env.get("SYSTEM_DATABASE_URL"), env.get("PROTECTED_DB_HOST")
@@ -83,8 +88,27 @@ def _import_rag():
     return rag
 
 
+def test_the_test_branch_is_not_used_without_the_opt_in(tmp_path, monkeypatch):
+    """Even with a settings file present, nothing is loaded (so nothing connects) unless
+    RLS_BRANCH_TESTS=1 is set."""
+    env_file = tmp_path / ".env.rls-test"
+    env_file.write_text("PROTECTED_DB_HOST=ep-main-db.c-4.us-east-1.aws.neon.tech\n"
+                        "SYSTEM_DATABASE_URL=postgresql://owner:pw@ep-test-branch.c-4.aws.neon.tech/neondb\n",
+                        encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "ENV_FILE", str(env_file))
+    for value in (None, "", "0", "true"):
+        if value is None:
+            monkeypatch.delenv("RLS_BRANCH_TESTS", raising=False)
+        else:
+            monkeypatch.setenv("RLS_BRANCH_TESTS", value)
+        assert _load_test_db() is None, value
+    monkeypatch.setenv("RLS_BRANCH_TESTS", "1")
+    assert _load_test_db() is not None
+
+
 def test_main_database_is_refused_through_its_pooler_or_direct_host(tmp_path, monkeypatch):
     """Both host forms of the protected (main) endpoint are refused, without connecting."""
+    monkeypatch.setenv("RLS_BRANCH_TESTS", "1")
     main_pooler = "ep-main-db-pooler.c-4.us-east-1.aws.neon.tech"
     main_direct = "ep-main-db.c-4.us-east-1.aws.neon.tech"
     branch = "postgresql://owner:pw@ep-test-branch-pooler.c-4.us-east-1.aws.neon.tech/neondb"
@@ -104,7 +128,7 @@ def test_main_database_is_refused_through_its_pooler_or_direct_host(tmp_path, mo
 TEST_DB = _load_test_db()
 
 
-@unittest.skipIf(TEST_DB is None, "apps/api/.env.rls-test not found (test-branch settings)")
+@unittest.skipIf(TEST_DB is None, "needs RLS_BRANCH_TESTS=1 and apps/api/.env.rls-test (test branch)")
 class RagTenantIsolationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -240,6 +264,39 @@ class RagTenantIsolationTest(unittest.TestCase):
                     self.assertEqual(cur.fetchone()[0], 0)
         finally:
             db._release(self.rag_url, conn)
+
+    def test_5_the_knowledge_store_is_written_and_read_only_within_the_organization(self):
+        """KNOWLEDGE_STORE on (migration 20261214120000_add_knowledge_documents needed): A's reindex
+        writes only A's documents, indexing B's incident under A writes nothing, and each
+        organization reads only its own documents. Deleting the organizations in tearDownClass
+        removes the documents too (ON DELETE CASCADE)."""
+        a, b = self.orgs["A"], self.orgs["B"]
+        with mock.patch.object(self.rag, "KNOWLEDGE_STORE", True):
+            self.assertEqual(self.rag.reindex_organization(a["org"])["knowledge"],
+                             {"embedded": 2, "unchanged": 0, "deleted": 0})  # A's incident and rule
+            self.assertEqual(self.rag.index_single_incident(b["incident"], a["org"])["knowledge"],
+                             {"embedded": 0, "unchanged": 0, "deleted": 0})
+            self.rag.reindex_organization(b["org"])
+
+        conn = psycopg2.connect(self.system_url)
+        try:
+            with conn.cursor() as cur:
+                cur.execute('SELECT "organizationId", "sourceType" FROM "KnowledgeDocument" '
+                            'WHERE "organizationId" = ANY(%s) ORDER BY 1, 2', ([a["org"], b["org"]],))
+                stored = cur.fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(sorted(stored), sorted([(a["org"], "INCIDENT"), (a["org"], "RULE"),
+                                                 (b["org"], "INCIDENT"), (b["org"], "RULE")]))
+
+        if self.rag_url != self.system_url:  # read back as the restricted role, per organization
+            from assistant import db
+            for me, other in ((a, b), (b, a)):
+                rows = db.fetch_all(self.rag_url, me["org"],
+                                    'SELECT DISTINCT "organizationId" FROM "KnowledgeDocument" '
+                                    'WHERE "organizationId" IS NOT NULL', {})
+                self.assertEqual([r[0] for r in rows], [me["org"]])
+                self.assertNotIn(other["org"], [r[0] for r in rows])
 
 
 if __name__ == "__main__":
