@@ -160,6 +160,18 @@ After each milestone, report the commit hash, message and verification results.
   report what happened, and do not try to repair it yourself. I decide the
   recovery.
 - Never run a suite "to see what happens" without the host check above.
+- When a run uses `apps/api/.env.rls-test` (API `pnpm test:cross-tenant`, ai-service
+  `tests/test_rag_tenant_isolation.py`), the host check also lists that file's hosts.
+  The ai-service branch tests run only with `RLS_BRANCH_TESTS=1`, set deliberately;
+  a plain `pytest` must never reach a cloud database.
+- Before running the API integration tests on any branch, confirm the guard
+  `apps/api/test/setup/database-guard.ts` exists there (DEF-55: a local run without it
+  wiped main on 2026-12-13). Without it, don't run them.
+- Never use `git stash` (a stray pop once applied an old stash; the old stash from
+  `main` stays untouched).
+- Local LLMs: the owner's laptop (16 GB RAM, ~1.8 GB free with the VMs, Iris Xe only)
+  fits 1.5B–4B CPU models at most. Never install Ollama or models without approval;
+  model files go on D:.
 
 ## 6. LSTM and AI/ML Constraints
 
