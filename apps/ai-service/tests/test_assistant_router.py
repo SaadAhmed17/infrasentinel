@@ -101,6 +101,13 @@ def test_two_servers_with_the_same_number_are_ambiguous_and_an_unknown_one_is_re
     assert r("is server 9 online?").unknown_servers == ["server 9"]
 
 
+def test_a_name_shaped_like_the_servers_but_not_one_of_them_is_reported():
+    result = r("what is the CPU on InfraServer09?")
+    assert result.servers == [] and result.unknown_servers == ["infraserver09"]
+    assert r("cpu on infraserver02 and infraserver1").unknown_servers == []
+    assert r("failed logins from 10.0.0.3 in the last 24 hours").unknown_servers == []
+
+
 def test_ips_and_usernames_are_found_and_validated():
     result = r("did user 'oracle' or the user deploy log in from 198.51.100.4 or 2001:db8::7?")
     assert result.ips == ["198.51.100.4", "2001:db8::7"]

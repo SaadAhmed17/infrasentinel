@@ -253,6 +253,13 @@ def _find_servers(r: Route, catalog: Catalog) -> None:
             r.ambiguous.append((m.group(0), candidates))
         else:
             r.unknown_servers.append(m.group(0))
+    # "InfraServer09" when only InfraServer01-03 exist: named like the servers, but none of them
+    prefixes = {re.sub(r"\d+$", "", key) for key in by_key if re.search(r"[a-z]\d+$", key)}
+    for i, token in enumerate(tokens):
+        m = re.fullmatch(r"([a-z]+)-?0*(\d+)", token)
+        if m and i not in used and m.group(1) in prefixes and _key(token) not in by_key \
+                and token not in r.unknown_servers:
+            r.unknown_servers.append(token)
     r.servers = sorted(found.values(), key=lambda s: s.name)
 
 

@@ -77,6 +77,9 @@ class _Part:
         self.uses_events, self.scope = uses_events, scope or {}
 
 
+Part = _Part  # for callers that add their own part to the statement (assistant/pipeline.py)
+
+
 # --- catalog (for the router) ---------------------------------------------------------------------
 
 CATALOG_SQL = READ_ONLY + """SELECT json_build_object(
@@ -405,7 +408,9 @@ def plan(route: Route) -> list[str]:
     return tools
 
 
-def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_events: bool = True) -> tuple[str, dict, list[_Part]]:
+def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_events: bool = True,
+          extra: tuple[_Part, ...] = ()) -> tuple[str, dict, list[_Part]]:
+    """One statement for the tools, plus any extra parts (the pipeline's incident search)."""
     parts = []
     for name in tools:
         if name == "incidents":
@@ -418,6 +423,7 @@ def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_eve
             parts.append(_servers_part(route, as_of))
         elif name == "rules":
             parts.append(_rules_part(route))
+    parts += extra
     params = {"org": org_id}
     ctes = []
     for part in parts:
@@ -428,27 +434,31 @@ def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_eve
     return sql, params, parts
 
 
-def run(route: Route, org_id: str, as_of: datetime, fetch, tools: list[str] | None = None) -> list[ToolResult]:
+def run(route: Route, org_id: str, as_of: datetime, fetch, tools: list[str] | None = None,
+        extra: tuple[_Part, ...] = ()) -> list[ToolResult]:
     """Run the planned tools in one statement. fetch(sql, params) -> rows, on the restricted role with
     the organization set (pipeline) or a test connection. If the role may not read "Event" (a
     database without the R2 grant), the statement is sent again without the event parts, and those
-    results say "not visible" instead of failing the question."""
+    results say "not visible" instead of failing the question.
+    Extra parts ride in the same statement; their results come back as ToolResult(name, "ok", {}, data)."""
     tools = plan(route) if tools is None else tools
-    if not tools:
+    if not tools and not extra:
         return []
     if as_of.tzinfo is None:
         raise ValueError("as_of must be timezone-aware")
     events_visible = True
-    sql, params, parts = build(route, org_id, as_of, tools)
+    sql, params, parts = build(route, org_id, as_of, tools, extra=extra)
     try:
         data = fetch(sql, params)[0][0]
     except psycopg2.errors.InsufficientPrivilege:
         if not any(p.uses_events for p in parts):
             raise
         events_visible = False
-        sql, params, parts = build(route, org_id, as_of, tools, with_events=False)
+        sql, params, parts = build(route, org_id, as_of, tools, with_events=False, extra=extra)
         data = fetch(sql, params)[0][0] if parts else {}
-    results = [_result(p.name, p.scope, data.get(p.name)) for p in parts]
+    extra_names = {p.name for p in extra}
+    results = [ToolResult(p.name, OK, {}, data.get(p.name)) if p.name in extra_names
+               else _result(p.name, p.scope, data.get(p.name)) for p in parts]
     if not events_visible and "events" in tools:
         results.append(ToolResult("events", NOT_VISIBLE, {"reason": "the assistant may not read security events here"}, {}))
     return results
