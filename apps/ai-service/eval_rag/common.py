@@ -62,10 +62,13 @@ def refuse_protected(protected_host: str, *urls: str) -> None:
             raise EvalError("Refusing to run: a URL in the settings file points at the main database (or has no host)")
 
 
-# The evaluation's own Groq keys, one per account, in .env.rag-eval. The live service's .env
-# is never read. Only the label (groq-A ... groq-F) is printed or recorded, never the key.
-GROQ_KEY_NAMES = ("A", "B", "C", "D", "E", "F")
+# The evaluation's own Groq keys, one per account, in .env.rag-eval. Key F is the live
+# service's key, so the evaluation never uses it. The live .env is read only to refuse an
+# evaluation key that equals the live one. Only the label (groq-A ... groq-E) is printed or
+# recorded, never a key.
+GROQ_KEY_NAMES = ("A", "B", "C", "D", "E")
 GROQ_KEY_VARS = {name: f"EVAL_GROQ_API_KEY_{name}" for name in GROQ_KEY_NAMES}
+LIVE_ENV_FILE = os.path.join(AI_DIR, ".env")
 
 
 def groq_key_label(name: str) -> str:
@@ -74,12 +77,16 @@ def groq_key_label(name: str) -> str:
     return f"groq-{name}"
 
 
-def eval_groq_key(env: dict, name: str) -> str:
-    """The key for account `name` from .env.rag-eval (as load_fixture_env returns it)."""
+def eval_groq_key(env: dict, name: str, live_env_path: str = LIVE_ENV_FILE) -> str:
+    """The key for account `name` from .env.rag-eval (as load_fixture_env returns it).
+    Refuses a key that equals the live service's GROQ_API_KEY, so a run never uses up its allowance."""
     groq_key_label(name)
     key = env.get(GROQ_KEY_VARS[name])
     if not key:
         raise EvalError(f"{GROQ_KEY_VARS[name]} is not set in .env.rag-eval")
+    live_keys = {os.environ.get("GROQ_API_KEY"), dotenv_values(live_env_path).get("GROQ_API_KEY")}
+    if key in live_keys:
+        raise EvalError(f"{GROQ_KEY_VARS[name]} is the live service's GROQ_API_KEY: give the evaluation its own key")
     return key
 
 

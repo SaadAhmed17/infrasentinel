@@ -6,9 +6,10 @@ From apps/ai-service, with the venv active:
     python eval_rag/harness.py run --split dev --config C2 --key A --pace 40 --resume eval_rag/results/<dir>
     python eval_rag/harness.py run --split test --config C2 --key A --final      (once per configuration)
 
-The Groq key is the evaluation's own, from .env.rag-eval: EVAL_GROQ_API_KEY_A ... EVAL_GROQ_API_KEY_F
-(--key A to F; one account each, so several runs can share a day). The live service's .env is never
-read; run.json records only the label (groq-A ... groq-F). A stopped dev run may be resumed with any key.
+The Groq key is the evaluation's own, from .env.rag-eval: EVAL_GROQ_API_KEY_A ... EVAL_GROQ_API_KEY_E
+(--key A to E; one account each, so several runs can share a day). Key F is the live service's and is
+refused, as is any key equal to the live .env's GROQ_API_KEY; run.json records only the label
+(groq-A ... groq-E). A stopped dev run may be resumed with any key.
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
     python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
 
@@ -459,7 +460,7 @@ def build_parser():
     run.add_argument("--pace", type=float, default=2.0, help="seconds between LLM calls")
     run.add_argument("--resume", help="results folder of a stopped dev run to finish")
     run.add_argument("--key", required=True, choices=GROQ_KEY_NAMES,
-                     help="which evaluation Groq key in .env.rag-eval to use (EVAL_GROQ_API_KEY_A ... _F)")
+                     help="which evaluation Groq key in .env.rag-eval to use (EVAL_GROQ_API_KEY_A ... _E; F is the live key)")
     sheet = sub.add_parser("grading-sheet", help="blind, shuffled grading sheet")
     sheet.add_argument("--runs", nargs="+", required=True)
     sheet.add_argument("--out", required=True)

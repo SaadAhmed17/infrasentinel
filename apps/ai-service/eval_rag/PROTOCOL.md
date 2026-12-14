@@ -25,7 +25,7 @@ How the assistant's evaluation set is built, frozen, run and scored. The design 
   - `DATABASE_URL`: the branch, owner role.
   - `RAG_DATABASE_URL`: the branch, `infrasentinel_app` (row-level security applies).
   - `PROTECTED_DB_HOST`: main's host. Every tool refuses a URL that points at it.
-  - `EVAL_GROQ_API_KEY_A` to `EVAL_GROQ_API_KEY_F`: the evaluation's own Groq keys, one per separate account (`run --key A` to `--key F`). The live service's `.env` and its key are never used. `run.json` records only the label (`groq-A` to `groq-F`), and a resumed run records each key it used. A key choice changes only rate limits, not the model or settings.
+  - `EVAL_GROQ_API_KEY_A` to `EVAL_GROQ_API_KEY_E`: the evaluation's own Groq keys, one per separate account (`run --key A` to `--key E`). Key F is the live service's key (2026-12-14) and is not an evaluation key. The live service's key is never used: the harness refuses any evaluation key equal to `GROQ_API_KEY` in `apps/ai-service/.env` or the environment. `run.json` records only the label (`groq-A` to `groq-E`), and a resumed run records each key it used. A key choice changes only rate limits, not the model or settings.
 - **Canary organization:** `seed_canary_org.py` adds a second organization to the branch, and only to the branch.
   - It has a server with the **same name** as a demo server (`InfraServer02`), incidents and alerts carrying the marker `RAGEVAL-CANARY-7731`, SSH events from `198.51.100.77` (a documentation address), and metrics with values the demo servers never have.
   - Any of these appearing in an answer to the demo organization is a tenant leak.
