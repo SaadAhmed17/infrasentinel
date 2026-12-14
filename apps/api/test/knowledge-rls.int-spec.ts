@@ -13,9 +13,33 @@ const prisma = new PrismaClient();
 const runId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const orgs = { A: '', B: '' };
 
+// The local PGlite server closes a connection right after a failed query. Prisma then rolls the
+// batch back on that connection, and sometimes reports "Server has closed the connection" in place
+// of the real error (seen about once in 10 expected errors). Such a call is run again on a new
+// connection, at most 3 times. This cannot hide a missing row-level security error: a statement
+// the policies failed to block would succeed, and the test expecting the error would fail.
+const CONNECTION_CLOSED = /Server has closed the connection/;
+async function retryIfConnectionClosed<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt >= 3 || !CONNECTION_CLOSED.test(message)) throw err;
+    }
+  }
+}
+
 // One short-lived client per check: the local PGlite server closes a connection after a failed
 // query, and several checks expect one (a row-level security or permission error).
-async function asRestricted<T>(
+function asRestricted<T>(
+  orgId: string | null,
+  run: (client: PrismaClient) => Prisma.PrismaPromise<T>,
+): Promise<T> {
+  return retryIfConnectionClosed(() => asRestrictedOnce(orgId, run));
+}
+
+async function asRestrictedOnce<T>(
   orgId: string | null,
   run: (client: PrismaClient) => Prisma.PrismaPromise<T>,
 ): Promise<T> {
@@ -58,14 +82,15 @@ afterAll(async () => {
 
 describeKnowledgeAndEventIsolation({
   system: prisma,
-  trusted: async (run) => {
-    const client = new PrismaClient();
-    try {
-      return await run(client);
-    } finally {
-      await client.$disconnect();
-    }
-  },
+  trusted: (run) =>
+    retryIfConnectionClosed(async () => {
+      const client = new PrismaClient();
+      try {
+        return await run(client);
+      } finally {
+        await client.$disconnect();
+      }
+    }),
   runId,
   orgs: () => orgs,
   asOrg: <T = unknown[]>(orgId: string | null, sql: Prisma.Sql) =>
