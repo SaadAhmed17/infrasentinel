@@ -1,7 +1,9 @@
+import hashlib
 import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 
 import numpy as np
@@ -228,14 +230,19 @@ def _reindex_all(cur, organization_id: str) -> int:
 
 
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
+    t_start = time.perf_counter()
     question_vector = embed_text(question)
+    t_embedded = time.perf_counter()
 
     # Questions such as "what happened today?" or "what is still open?" need every incident
     # of that kind, which similarity alone does not find. So the LLM also gets all
     # unresolved incidents and every incident from the last RECENT_HOURS (each capped).
     rows = retrieve_incidents(organization_id, question_vector, top_k)
+    timings = {"embed_ms": _ms(t_embedded - t_start), "retrieval_ms": _ms(time.perf_counter() - t_embedded)}
 
     if not rows:
+        timings["total_ms"] = _ms(time.perf_counter() - t_start)
+        log_question(organization_id, timings, 0, {"provider": None, "fallback": False})
         return {
             "answer": "No incidents have been indexed yet for this organization, so I don't have any data to answer from.",
             "sources": [],
@@ -253,7 +260,12 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    answer, notice = generate_answer(messages, rows)
+    stats: dict = {}
+    t_llm = time.perf_counter()
+    answer, notice = generate_answer(messages, rows, stats)
+    timings["llm_ms"] = _ms(time.perf_counter() - t_llm)
+    timings["total_ms"] = _ms(time.perf_counter() - t_start)
+    log_question(organization_id, timings, len(rows), stats)
 
     # relevance is None for incidents added only because they are recent or unresolved (not
     # found by similarity): the UI labels them that way instead of showing a made-up percentage.
@@ -269,15 +281,36 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
     return result
 
 
-def generate_answer(messages: list[dict], rows: list[tuple]) -> tuple[str, str | None]:
+def generate_answer(messages: list[dict], rows: list[tuple], stats: dict | None = None) -> tuple[str, str | None]:
     """(answer, notice). The model's answer, or, if the model fails, times out, returns nothing
-    or is cut off, the retrieved incidents listed without it, with a notice (DEF-27, K20)."""
+    or is cut off, the retrieved incidents listed without it, with a notice (DEF-27, K20).
+    `stats`, if given, receives the provider used and the token counts (for the log line)."""
+    stats = {} if stats is None else stats
     try:
-        return llm.GroqProvider(get_groq_client, GROQ_MODEL).complete(messages).text, None
+        completion = llm.GroqProvider(get_groq_client, GROQ_MODEL).complete(messages)
+        stats.update(provider=llm.GroqProvider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
+                     completion_tokens=completion.completion_tokens, finish_reason=completion.finish_reason)
+        return completion.text, None
     except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence
         reason = str(err) if isinstance(err, llm.LLMUnavailable) else "the language model could not be reached"
         logger.warning("assistant answered without the language model: %s (%s)", reason, type(err).__name__)
+        stats.update(provider=llm.NoneProvider.name, fallback=True, fallback_reason=reason,
+                     error=type(err).__name__)
         return llm.NoneProvider().answer(rows, reason), llm.notice(reason)
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
+
+
+def log_question(organization_id: str, timings: dict, evidence_count: int, stats: dict) -> None:
+    """One structured line per question, for measuring the assistant in use: stage times, how
+    much evidence was sent, tokens, the provider and whether the fallback answered. It never
+    holds the question, the answer or any evidence, and the organization only as a short hash."""
+    record = {"event": "assistant_question",
+              "org": hashlib.sha256(organization_id.encode()).hexdigest()[:12],
+              "evidence": evidence_count, **timings, **stats}
+    logger.info(json.dumps(record, sort_keys=True, default=str))  # a log line never breaks a question
 
 
 def index_single_incident(incident_id: str, organization_id: str) -> dict:

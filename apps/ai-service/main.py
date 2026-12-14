@@ -1,4 +1,5 @@
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -13,6 +14,19 @@ from rag import index_single_incident, query_incidents, reindex_organization
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+def _show_assistant_log() -> None:
+    """The assistant's one-line-per-question log (rag.log_question) at INFO, on the console."""
+    log = logging.getLogger("infrasentinel.assistant")
+    log.setLevel(logging.INFO)
+    if not log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        log.addHandler(handler)
+
+
+_show_assistant_log()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):

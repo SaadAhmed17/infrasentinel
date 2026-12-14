@@ -104,6 +104,29 @@ def test_a_normal_answer_has_no_notice(monkeypatch):
     assert rag.generate_answer(MESSAGES, ROWS) == ("All good.", None)
 
 
+@pytest.mark.parametrize("reply, provider, fallback", [(("All good.", "stop"), "groq", False),
+                                                       (("", "stop"), "none", True)])
+def test_each_question_logs_one_line_of_measurements_and_never_its_content(monkeypatch, caplog, reply,
+                                                                          provider, fallback):
+    import json
+    import logging
+
+    monkeypatch.setattr(rag, "retrieve_incidents", lambda *_a, **_k: ROWS)
+    monkeypatch.setattr(rag, "embed_text", lambda _t: [0.0] * 384)
+    monkeypatch.setattr(rag, "get_groq_client", lambda: Client(reply))
+    with caplog.at_level(logging.INFO, logger="infrasentinel.assistant"):
+        rag.query_incidents("org-secret-id", "which server leaked the password?")
+    lines = [r.getMessage() for r in caplog.records if "assistant_question" in r.getMessage()]
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["provider"] == provider and record["fallback"] is fallback and record["evidence"] == 2
+    assert {"embed_ms", "retrieval_ms", "llm_ms", "total_ms"} <= set(record)
+    if not fallback:
+        assert (record["prompt_tokens"], record["completion_tokens"]) == (10, 5)
+    for private in ("org-secret-id", "leaked the password", "All good.", "High CPU", "InfraServer01"):
+        assert private not in lines[0]
+
+
 def test_the_response_carries_the_notice_only_when_the_model_was_not_used(monkeypatch):
     monkeypatch.setattr(rag, "retrieve_incidents", lambda *_a, **_k: ROWS)
     monkeypatch.setattr(rag, "embed_text", lambda _t: [0.0] * 384)

@@ -56,15 +56,20 @@ class GroqProvider:
                 raise LLMUnavailable("the language model's rate limit was reached") from err
         choice = response.choices[0]
         text = choice.message.content or ""
-        finish_reason = getattr(choice, "finish_reason", None)
+        finish_reason = _as(getattr(choice, "finish_reason", None), str)
         usage = getattr(response, "usage", None)
         if finish_reason == "length":
             raise LLMUnavailable("the language model's answer was cut off")
         if not text.strip():
             raise LLMUnavailable("the language model returned an empty answer")
         return Completion(text=text, finish_reason=finish_reason,
-                          prompt_tokens=getattr(usage, "prompt_tokens", None),
-                          completion_tokens=getattr(usage, "completion_tokens", None))
+                          prompt_tokens=_as(getattr(usage, "prompt_tokens", None), int),
+                          completion_tokens=_as(getattr(usage, "completion_tokens", None), int))
+
+
+def _as(value, kind):
+    """The value if it has the expected type, else None (a provider may leave usage fields out)."""
+    return value if isinstance(value, kind) else None
 
 
 _CREATED = re.compile(r"^Created: (.+)$", re.MULTILINE)
