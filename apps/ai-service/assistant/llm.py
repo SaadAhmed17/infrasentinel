@@ -8,6 +8,7 @@ answer, with a notice. The user always gets the evidence, never an error or a bl
 """
 
 import re
+import time
 from dataclasses import dataclass
 
 import groq
@@ -20,6 +21,9 @@ MAX_COMPLETION_TOKENS = 4096
 # The API waits 30 s for the whole question; this leaves time for retrieval. A timeout is not
 # retried (a second one would pass 30 s); a failed connection or a server error is retried once.
 TIMEOUT_S = 20.0
+# A rate limit is retried once, after Groq's retry-after wait, only if the wait still leaves this
+# much of the 20 s for the answer; the retried call gets the time that is left (K21).
+MIN_ANSWER_S = 5.0
 
 
 @dataclass
@@ -37,15 +41,17 @@ class LLMUnavailable(Exception):
 class GroqProvider:
     name = "groq"
 
-    def __init__(self, get_client, model: str):
+    def __init__(self, get_client, model: str, sleep=time.sleep, clock=time.monotonic):
         self._get_client, self.model = get_client, model
+        self._sleep, self._clock = sleep, clock
 
     def complete(self, messages: list[dict]) -> Completion:
+        start, timeout = self._clock(), TIMEOUT_S
         for attempt in (1, 2):
             try:
                 response = self._get_client().chat.completions.create(
                     model=self.model, messages=messages, temperature=TEMPERATURE,
-                    max_completion_tokens=MAX_COMPLETION_TOKENS, timeout=TIMEOUT_S)
+                    max_completion_tokens=MAX_COMPLETION_TOKENS, timeout=timeout)
                 break
             except groq.APITimeoutError as err:
                 raise LLMUnavailable("the language model did not answer in time") from err
@@ -53,7 +59,12 @@ class GroqProvider:
                 if attempt == 2:
                     raise LLMUnavailable("the language model could not be reached") from err
             except groq.RateLimitError as err:
-                raise LLMUnavailable("the language model's rate limit was reached") from err
+                wait = _retry_after(err)
+                left = TIMEOUT_S - (self._clock() - start) - (wait or 0.0)
+                if attempt == 2 or wait is None or left < MIN_ANSWER_S:
+                    raise LLMUnavailable("the language model's rate limit was reached") from err
+                self._sleep(wait)
+                timeout = left
         choice = response.choices[0]
         text = choice.message.content or ""
         finish_reason = _as(getattr(choice, "finish_reason", None), str)
@@ -65,6 +76,15 @@ class GroqProvider:
         return Completion(text=text, finish_reason=finish_reason,
                           prompt_tokens=_as(getattr(usage, "prompt_tokens", None), int),
                           completion_tokens=_as(getattr(usage, "completion_tokens", None), int))
+
+
+def _retry_after(err) -> float | None:
+    """Seconds Groq asks us to wait (its retry-after header), or None if it does not say."""
+    response = getattr(err, "response", None)
+    try:
+        return max(0.0, float(response.headers.get("retry-after")))
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def _as(value, kind):

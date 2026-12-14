@@ -79,6 +79,30 @@ def test_no_usable_answer_raises_with_a_short_reason(replies, reason):
     assert len(client.calls) == len(replies)
 
 
+def rate_limited(retry_after: str):
+    response = httpx.Response(429, request=REQUEST, headers={"retry-after": retry_after})
+    return groq.RateLimitError("error", response=response, body=None)
+
+
+def test_a_rate_limit_is_retried_once_when_the_wait_fits_in_the_time_limit():
+    # K21: Groq says how long to wait; the retried call gets the time that is left of the 20 s.
+    slept, client = [], Client(rate_limited("3"), ("An answer.", "stop"))
+    out = llm.GroqProvider(lambda: client, "m", sleep=slept.append, clock=lambda: 100.0).complete(MESSAGES)
+    assert out.text == "An answer." and slept == [3.0]
+    assert [c["timeout"] for c in client.calls] == [20.0, 17.0]
+
+
+@pytest.mark.parametrize("replies, sleeps", [
+    ((rate_limited("16"),), []),  # 20 - 16 leaves less than 5 s for the answer
+    ((rate_limited("2"), rate_limited("2")), [2.0]),  # retried once only
+])
+def test_a_rate_limit_falls_back_when_the_wait_does_not_fit_or_repeats(replies, sleeps):
+    slept, client = [], Client(*replies)
+    with pytest.raises(llm.LLMUnavailable, match="rate limit"):
+        llm.GroqProvider(lambda: client, "m", sleep=slept.append, clock=lambda: 100.0).complete(MESSAGES)
+    assert slept == sleeps and len(client.calls) == len(replies)
+
+
 def test_the_retrieval_only_answer_lists_what_was_found():
     text = llm.NoneProvider().answer(ROWS, "the language model returned an empty answer")
     assert "returned an empty answer" in text and "2 incidents" in text
