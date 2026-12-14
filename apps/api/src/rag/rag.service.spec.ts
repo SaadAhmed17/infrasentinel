@@ -1,7 +1,9 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import {
   ASSISTANT_UNAVAILABLE,
+  QUERY_TIMEOUT_MS,
   RagService,
+  REINDEX_TIMEOUT_MS,
   REINDEX_UNAVAILABLE,
 } from './rag.service';
 
@@ -71,6 +73,23 @@ describe('RagService', () => {
     },
   );
 
+  it('every call to the AI service has a timeout, longer for reindex', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    await service.query('org-1', 'what happened?');
+    await service.reindex('org-1');
+    await service.indexIncident('inc-1', 'org-1');
+
+    expect(timeout.mock.calls).toEqual([
+      [QUERY_TIMEOUT_MS],
+      [REINDEX_TIMEOUT_MS],
+      [QUERY_TIMEOUT_MS],
+    ]);
+    for (const call of fetchMock.mock.calls as [string, RequestInit][]) {
+      expect(call[1].signal).toBeInstanceOf(AbortSignal);
+    }
+    expect([QUERY_TIMEOUT_MS, REINDEX_TIMEOUT_MS]).toEqual([30_000, 300_000]);
+  });
+
   it('logs a failed auto-index response instead of ignoring it', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 422 });
     const logError = jest
@@ -100,6 +119,18 @@ describe('RagService', () => {
 
     it('query: the service cannot be reached at all', async () => {
       fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
+        ASSISTANT_UNAVAILABLE,
+      );
+    });
+
+    it('query: the service does not answer within the timeout', async () => {
+      fetchMock.mockRejectedValue(
+        new DOMException(
+          'The operation was aborted due to timeout',
+          'TimeoutError',
+        ),
+      );
       await expect(service.query('org-1', 'what happened?')).rejects.toThrow(
         ASSISTANT_UNAVAILABLE,
       );

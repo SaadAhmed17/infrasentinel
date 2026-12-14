@@ -29,9 +29,11 @@ shown only to OWNER, ADMIN and SECURITY_ANALYST; other roles see the data read-o
 Not in the matrix, but covered elsewhere:
 
 - `GET /servers/:id/anomaly-score` — any role, own organization's servers only (TENANT-018, 026).
-- `POST /rag/query` — any role; read-only question answering.
-- `POST /rag/reindex` — any role, including VIEWER. **Open policy question** for the
-  team: re-embedding every incident is expensive; should it be restricted?
+- `POST /rag/query` — any role; read-only question answering. At most 500 characters and
+  10 questions per user per minute (429 beyond that; the count is kept in memory and resets
+  when the API restarts).
+- `POST /rag/reindex` — OWNER and ADMIN only (`RolesGuard`, decided 2026-12-13): re-embedding
+  every incident is the assistant's most expensive action. ANALYST and VIEWER get 403.
 - `/agent/*` — agent API key, not user roles (see ingestion tests).
 - `/auth/*` (incl. `forgot-password`, `reset-password`) and `GET /` — public by design.
 
