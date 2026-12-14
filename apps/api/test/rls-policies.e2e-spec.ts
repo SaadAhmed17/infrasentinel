@@ -6,6 +6,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { TenantPrismaService } from '../src/prisma/tenant-prisma.service';
+import { describeKnowledgeAndEventIsolation } from './helpers/knowledge-rls';
 
 const hasRestrictedRole = process.env.CROSS_TENANT_RESTRICTED_ROLE === '1';
 const describeIfRole = hasRestrictedRole ? describe : describe.skip;
@@ -40,7 +41,11 @@ async function asOrg<T = unknown[]>(
   return rows;
 }
 
-async function execAsOrg(orgId: string, sql: Prisma.Sql): Promise<number> {
+async function execAsOrg(
+  orgId: string | null,
+  sql: Prisma.Sql,
+): Promise<number> {
+  if (orgId === null) return restricted.$executeRaw(sql);
   const [, count] = await restricted.$transaction([
     restricted.$executeRaw`SELECT set_config('app.current_org_id', ${orgId}, true)`,
     restricted.$executeRaw(sql),
@@ -159,8 +164,10 @@ describeIfRole('row-level security policies (restricted role)', () => {
     }
   });
 
+  // "Event" is readable since 20261214120000_add_knowledge_documents, for the current
+  // organization only (describeKnowledgeAndEventIsolation below).
   it('tables for trusted code only cannot be read at all', async () => {
-    for (const table of ['EmailToken', 'Event', '_prisma_migrations']) {
+    for (const table of ['EmailToken', '_prisma_migrations']) {
       await expect(
         asOrg(
           seeded.A.org,
@@ -320,6 +327,15 @@ describeIfRole('row-level security policies (restricted role)', () => {
       await restrictedClient.$disconnect();
       await rolledBack.$disconnect();
     }
+  });
+
+  describeKnowledgeAndEventIsolation({
+    system,
+    trusted: (run) => run(system),
+    asOrg,
+    execAsOrg,
+    orgs: () => ({ A: seeded.A.org, B: seeded.B.org }),
+    runId,
   });
 });
 
