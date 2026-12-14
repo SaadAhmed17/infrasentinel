@@ -26,9 +26,9 @@ converted into a normal regression test.
 |---|---|---|---|---|---|
 | Critical | 3 | 1 | 0 | 2 (DEF-01, DEF-38) | 0 |
 | High | 7 | 6 | 0 | 1 (DEF-02) | 0 |
-| Medium | 27 | 23 | 3 (DEF-12, DEF-18, DEF-29) | 1 | 0 |
+| Medium | 27 | 24 | 2 (DEF-12, DEF-29) | 1 | 0 |
 | Low | 18 | 11 | 0 | 7 | 0 |
-| **Total** | **55** | **41** | **3** | **11** | **0** |
+| **Total** | **55** | **42** | **2** | **11** | **0** |
 
 "Fixed" = the fix is a commit on `team-dev` and its proof test passes (or, for UI-only
 fixes, code review, because the frontend has no test runner yet). "Live" in the evidence
@@ -55,7 +55,7 @@ column means the defect was also observed on the running system (`main`, system 
 | DEF-15 | Medium | SIEM | Metric-threshold "duration" is not enforced when data covers less than the window: one 5-second breach fires a 60-second rule (false-positive risk; cf. Prometheus `for:` semantics). The rule form labels the field "Sustained for (seconds)" | SIEM-011 | **Fixed** `08e072f` — SIEM-011, REG-001, 002 pass |
 | DEF-16 | Medium | SIEM | Credential stuffing is missed (false negative) if any failed attempt follows the compromising success | SIEM-044 | **Fixed** `3c94f53` — SIEM-044 passes |
 | DEF-17 | Medium | Incidents | Incident fragmentation: a new alert on the same server does not join the open incident; the code comment promising a 5-minute window is not implemented | INC-007; **live ST-12** (one server, two incidents 60 s apart) | **Fixed** `e465f9e` — INC-007, REG-030..036 pass |
-| DEF-18 | Medium | RAG | A new incident is sent for RAG indexing *before* its alerts are linked (race), and is never re-indexed when its status changes → incomplete/stale assistant context | INC-006 | **Partly fixed** `0710358`: automatic indexing (merged from `develop`) now runs after the alerts are linked, and again when alerts join an open incident. Re-indexing on a status change is still missing |
+| DEF-18 | Medium | RAG | A new incident is sent for RAG indexing *before* its alerts are linked (race), and is never re-indexed when its status changes → incomplete/stale assistant context | INC-006 | **Fixed** — `0710358`: automatic indexing (merged from `develop`) runs after the alerts are linked, and again when alerts join an open incident. `4efe171` (R2): an incident is also re-indexed when its status changes by hand or by auto-resolve, without waiting (10 s timeout, a failure is only logged); rule-engine.service.spec and incidents.service.spec |
 | DEF-19 | Medium | Ingestion | Agents may submit any `eventType` (e.g. `AUTH_LOGIN_SUCCESS`), so a compromised agent can inject platform auth events | EVENT-003 | **Fixed** `55a66cb` — EVENT-003 passes |
 | DEF-20 | Low | Validation | Primitive body fields read with `@Body('x')` bypass validation: unknown role or incident status → HTTP 500 instead of 400 | RBAC-016, INC-011 | **Fixed** `46a6a49` (role), `a37d689` (status) — RBAC-016, INC-011 pass |
 | DEF-21 | Low | Ingestion | Invalid agent API key returns 404 instead of 401 | AGENT-005 | **Fixed** `2c6c4a8` — AGENT-005 passes |
