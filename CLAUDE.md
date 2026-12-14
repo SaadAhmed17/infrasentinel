@@ -136,6 +136,31 @@ After each milestone, report the commit hash, message and verification results.
 - Prefer isolated test environments or mocks when appropriate.
 - Do not expose agent API keys through unauthorized endpoints.
 
+## Database safety (strict, no exceptions)
+
+- The main/production database (host ep-misty-heart-aiczm5vm) is never
+  written to by you: no tests, scripts, migrations, seeds, resets, TRUNCATE,
+  DELETE, DROP, prisma migrate reset or db push. Read-only queries on main
+  only with the restricted role, and only when the approved plan says so.
+- Before running ANY test suite, script, migration or SQL: print the host
+  (never the credentials) of every database variable the code will use,
+  from the environment AND from any .env file it loads (DATABASE_URL,
+  SYSTEM_DATABASE_URL, RAG_DATABASE_URL, DIRECT_URL, and any other *_URL).
+  If any host is main, or is a cloud host the plan didn't name, stop and ask.
+- Allowed write targets: local test databases (PGlite) and Neon branches the
+  approved plan names for that task (e.g. rls-test). Nothing else.
+- Destructive commands on any cloud database (any branch) need my approval
+  in this conversation for that exact command, every time.
+- When a new database variable or connection is added, add it to the test
+  guard in the same commit.
+- Warning signs mean stop: tests much slower than usual (network latency
+  instead of in-memory), unexpected row counts, data you didn't create, or
+  any connection to a host you didn't expect. Stop, report, do not continue.
+- If anything goes wrong with data: stop all database work immediately,
+  report what happened, and do not try to repair it yourself. I decide the
+  recovery.
+- Never run a suite "to see what happens" without the host check above.
+
 ## 6. LSTM and AI/ML Constraints
 
 Preserve verified project-specific ML conventions and existing implementation decisions.
