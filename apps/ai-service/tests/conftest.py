@@ -8,6 +8,7 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 
+import dotenv
 import numpy as np
 import psycopg2
 import pytest
@@ -33,11 +34,14 @@ def _service_db_endpoints() -> set[str]:
     return endpoints
 
 
-# Tests must never reach a developer's real database or LLM. rag.py and
-# data_pipeline.py load apps/ai-service/.env, but load_dotenv does not override
-# variables that are already set, so these placeholders win. An empty
-# RAG_DATABASE_URL makes rag.py use DATABASE_URL, which the database tests point
-# at their own disposable database.
+# Tests must never reach a developer's real database or LLM. They never load
+# apps/ai-service/.env (it names the main database, DEF-55): rag.py, main.py and
+# data_pipeline.py call load_dotenv when imported, so it is made a no-op here,
+# before any of them is imported. Tests then see only these placeholders, as in
+# CI. An empty RAG_DATABASE_URL makes rag.py use DATABASE_URL, which the
+# database tests point at their own disposable database. The .env file is still
+# read (never loaded) to learn which endpoints to refuse below.
+dotenv.load_dotenv = lambda *args, **kwargs: False
 PROTECTED_DB_ENDPOINTS = _service_db_endpoints()
 os.environ["DATABASE_URL"] = "postgresql://tests-must-not-use-this@127.0.0.1:9/none"
 os.environ["RAG_DATABASE_URL"] = ""
