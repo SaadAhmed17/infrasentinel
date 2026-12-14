@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
 
-from assistant import db, llm
+from assistant import db, indexer, llm
 from assistant.prompt import build_system_prompt, build_user_prompt
 from assistant.redact import redact
 
@@ -28,6 +28,10 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 RAG_DATABASE_URL = os.getenv("RAG_DATABASE_URL")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+# The knowledge store ("KnowledgeDocument", D37) is written next to "IncidentEmbedding" only when
+# KNOWLEDGE_STORE=1, so this code never fails against a database that does not have the table yet.
+# Answers still come from "IncidentEmbedding" until the new pipeline is switched on.
+KNOWLEDGE_STORE = os.getenv("KNOWLEDGE_STORE") == "1"
 
 # Besides the most similar incidents, the assistant always reads the unresolved ones and
 # those from the last RECENT_HOURS. The caps keep the prompt small (a summary is ~300 chars).
@@ -177,7 +181,12 @@ def reindex_organization(organization_id: str) -> dict:
     """
     with org_transaction(organization_id) as conn, conn.cursor() as cur:
         indexed_count = _reindex_all(cur, organization_id)
-    return {"indexed": indexed_count}
+    result = {"indexed": indexed_count}
+    knowledge = sync_knowledge(organization_id, "organization",
+                               lambda cur: indexer.sync_organization(cur, organization_id, embed_texts))
+    if knowledge is not None:
+        result["knowledge"] = knowledge
+    return result
 
 
 # Every incident of the organization with its alerts, in one query: reindexing used to send two
@@ -313,13 +322,41 @@ def log_question(organization_id: str, timings: dict, evidence_count: int, stats
     logger.info(json.dumps(record, sort_keys=True, default=str))  # a log line never breaks a question
 
 
+def sync_knowledge(organization_id: str, scope: str, run) -> dict | None:
+    """Brings the knowledge store up to date in its own transaction, after the incident index
+    ("IncidentEmbedding") is committed. A failure here is logged and never changes what the
+    incident index did or returns. None when KNOWLEDGE_STORE is off."""
+    if not KNOWLEDGE_STORE:
+        return None
+    started = time.perf_counter()
+    record = {"event": "knowledge_sync", "scope": scope,
+              "org": hashlib.sha256(organization_id.encode()).hexdigest()[:12]}
+    try:
+        with org_transaction(organization_id) as conn, conn.cursor() as cur:
+            counts = run(cur)
+    except Exception as err:  # noqa: BLE001 - the incident index must never fail because of this
+        # Only the error type and SQLSTATE: a database message can quote a row's data.
+        record.update(ok=False, error=type(err).__name__, sqlstate=getattr(err, "pgcode", None),
+                      ms=_ms(time.perf_counter() - started))
+        logger.warning(json.dumps(record, sort_keys=True))
+        return {"error": type(err).__name__}
+    record.update(ok=True, ms=_ms(time.perf_counter() - started), **counts)
+    logger.info(json.dumps(record, sort_keys=True))
+    return counts
+
+
 def index_single_incident(incident_id: str, organization_id: str) -> dict:
     """
     Embed (or re-embed) exactly one incident. Used for auto-indexing right
-    after an incident is created, instead of a full org reindex every time.
+    after an incident is created or changes, instead of a full org reindex every time.
     """
     with org_transaction(organization_id) as conn, conn.cursor() as cur:
-        return _index_one(cur, incident_id, organization_id)
+        result = _index_one(cur, incident_id, organization_id)
+    knowledge = sync_knowledge(organization_id, "incident",
+                               lambda cur: indexer.sync_incident(cur, organization_id, incident_id, embed_texts))
+    if knowledge is not None:
+        result["knowledge"] = knowledge
+    return result
 
 
 def _index_one(cur, incident_id: str, organization_id: str) -> dict:
