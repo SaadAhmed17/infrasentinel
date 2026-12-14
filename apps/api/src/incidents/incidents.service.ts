@@ -1,9 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { TenantPrismaService } from '../prisma/tenant-prisma.service';
+import { RagService } from '../rag/rag.service';
 
 @Injectable()
 export class IncidentsService {
-  constructor(private tenantPrisma: TenantPrismaService) {}
+  constructor(
+    private tenantPrisma: TenantPrismaService,
+    private ragService: RagService,
+  ) {}
 
   async listIncidents(organizationId: string) {
     return this.tenantPrisma.forOrg(organizationId).incident.findMany({
@@ -91,6 +95,9 @@ export class IncidentsService {
         data: { status: 'OPEN' },
       });
     }
+    // The assistant's stored document shows the status, so it is re-indexed. Not awaited: the
+    // request never waits for the AI service, and indexIncident only logs a failure (D37).
+    void this.ragService.indexIncident(incidentId, organizationId);
     return result;
   }
 }

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   AUTO_RESOLVE_AFTER_MS,
@@ -28,6 +29,7 @@ describe('RuleEngineService', () => {
     incident: {
       create: jest.Mock;
       findFirst: jest.Mock;
+      findUnique: jest.Mock;
       updateMany: jest.Mock;
     };
   };
@@ -70,6 +72,7 @@ describe('RuleEngineService', () => {
       incident: {
         create: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn().mockResolvedValue({ organizationId: 'org-1' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
@@ -259,6 +262,74 @@ describe('RuleEngineService', () => {
         where: { id: 'inc-done', status: 'OPEN' }, // INVESTIGATING is left to the person on it
         data: { status: 'RESOLVED', resolvedAt: now },
       });
+    });
+
+    it('re-indexes an auto-resolved incident for the assistant, in its own organization', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('a1', 11 * minute, 'inc-done'),
+      ]);
+
+      await service.autoResolveClearedAlerts(now);
+      await new Promise((resolve) => setImmediate(resolve)); // the re-index is not awaited
+
+      expect(prisma.incident.findUnique).toHaveBeenCalledWith({
+        where: { id: 'inc-done' },
+        select: { organizationId: true },
+      });
+      expect(rag.indexIncident).toHaveBeenCalledWith('inc-done', 'org-1');
+    });
+
+    it('does not re-index an incident it did not change', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('a1', 11 * minute, 'inc-investigating'),
+      ]);
+      prisma.incident.updateMany.mockResolvedValue({ count: 0 }); // INVESTIGATING: left alone
+
+      await service.autoResolveClearedAlerts(now);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(rag.indexIncident).not.toHaveBeenCalled();
+    });
+
+    it('a hanging AI service never stalls auto-resolve (the re-index is fire-and-forget)', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('a1', 11 * minute, 'inc-1'),
+        alert('a2', 11 * minute, 'inc-2'),
+      ]);
+      rag.indexIncident.mockImplementation(() => new Promise(() => undefined)); // never answers
+
+      const outcome = await Promise.race([
+        service.autoResolveClearedAlerts(now).then(() => 'finished'),
+        new Promise((resolve) =>
+          setTimeout(() => resolve('stalled'), 1000).unref(),
+        ),
+      ]);
+
+      expect(outcome).toBe('finished');
+      expect(prisma.incident.updateMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('a failed re-index lookup is only logged', async () => {
+      prisma.alert.findMany.mockResolvedValue([
+        alert('a1', 11 * minute, 'inc-done'),
+      ]);
+      prisma.incident.findUnique.mockRejectedValue(new Error('database gone'));
+      const logError = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.autoResolveClearedAlerts(now),
+      ).resolves.toBeUndefined();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(rag.indexIncident).not.toHaveBeenCalled();
+      expect(logError).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Re-indexing incident inc-done after auto-resolve failed',
+        ),
+      );
+      logError.mockRestore();
     });
 
     it('does nothing when every open alert was seen recently', async () => {

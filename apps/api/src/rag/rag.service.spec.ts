@@ -1,6 +1,7 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import {
   ASSISTANT_UNAVAILABLE,
+  INDEX_TIMEOUT_MS,
   QUERY_TIMEOUT_MS,
   RagService,
   REINDEX_TIMEOUT_MS,
@@ -73,7 +74,7 @@ describe('RagService', () => {
     },
   );
 
-  it('every call to the AI service has a timeout, longer for reindex', async () => {
+  it('every call to the AI service has a timeout: longer for reindex, short for indexing one incident', async () => {
     const timeout = jest.spyOn(AbortSignal, 'timeout');
     await service.query('org-1', 'what happened?');
     await service.reindex('org-1');
@@ -82,12 +83,44 @@ describe('RagService', () => {
     expect(timeout.mock.calls).toEqual([
       [QUERY_TIMEOUT_MS],
       [REINDEX_TIMEOUT_MS],
-      [QUERY_TIMEOUT_MS],
+      [INDEX_TIMEOUT_MS],
     ]);
     for (const call of fetchMock.mock.calls as [string, RequestInit][]) {
       expect(call[1].signal).toBeInstanceOf(AbortSignal);
     }
-    expect([QUERY_TIMEOUT_MS, REINDEX_TIMEOUT_MS]).toEqual([30_000, 300_000]);
+    expect([QUERY_TIMEOUT_MS, REINDEX_TIMEOUT_MS, INDEX_TIMEOUT_MS]).toEqual([
+      30_000, 300_000, 10_000,
+    ]);
+  });
+
+  it('a hanging AI service ends an index call at its timeout, which is only logged', async () => {
+    // Like real fetch: the request only ends when its signal aborts. The timeout is shortened
+    // here so the test is fast; the code under test still calls AbortSignal.timeout.
+    jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 50).unref();
+      return controller.signal;
+    });
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(
+              new DOMException('The operation timed out.', 'TimeoutError'),
+            ),
+          );
+        }),
+    );
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      service.indexIncident('inc-1', 'org-1'),
+    ).resolves.toBeUndefined();
+    expect(logError).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to auto-index incident inc-1'),
+    );
   });
 
   it('logs a failed auto-index response instead of ignoring it', async () => {
