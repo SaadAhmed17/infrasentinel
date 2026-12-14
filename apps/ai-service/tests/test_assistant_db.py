@@ -292,6 +292,16 @@ def test_reindex_embeds_every_incident_with_its_alerts_in_time_order(pooled):
     assert _org_setting_on_a_pooled_connection(pooled) in (None, "")
 
 
+def test_a_read_only_query_in_the_same_message_cannot_write(pooled):
+    # eval_rag/regression.py computes ground truth on the live database this way.
+    read_only = "SET LOCAL transaction_read_only = on; "
+    assert db.fetch_all(pooled, "org-z", read_only + "SELECT %(x)s::int", {"x": 7}) == [(7,)]
+    with pytest.raises(psycopg2.errors.ReadOnlySqlTransaction):
+        db.fetch_all(pooled, "org-z", read_only + "INSERT INTO \"Organization\" (id, name) VALUES ('ro', 'ro') "
+                     "RETURNING id", {})
+    assert _org_setting_on_a_pooled_connection(pooled) in (None, "")
+
+
 def _org_setting_on_a_pooled_connection(url):
     conn = db._take(url)
     try:

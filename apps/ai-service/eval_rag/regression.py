@@ -99,9 +99,9 @@ class _Timer:
 
     def __enter__(self):
         rag, t = self.rag, self.t
-        t.update(embed=0.0, connect=0.0, llm=0.0, prompt_tokens=None, completion_tokens=None)
-        self._saved = (rag.embed_text, rag.get_connection, rag.get_groq_client)
-        orig_embed, orig_conn, orig_client = self._saved
+        t.update(embed=0.0, retrieval=0.0, llm=0.0, prompt_tokens=None, completion_tokens=None)
+        self._saved = (rag.embed_text, rag.retrieve_incidents, rag.get_groq_client)
+        orig_embed, orig_retrieve, orig_client = self._saved
 
         def embed(text):
             s = time.perf_counter()
@@ -110,12 +110,12 @@ class _Timer:
             finally:
                 t["embed"] += time.perf_counter() - s
 
-        def connection(org):
+        def retrieve(*args, **kwargs):  # a pooled connection and one query (R1)
             s = time.perf_counter()
             try:
-                return orig_conn(org)
+                return orig_retrieve(*args, **kwargs)
             finally:
-                t["connect"] += time.perf_counter() - s
+                t["retrieval"] += time.perf_counter() - s
 
         def client():
             real = orig_client()
@@ -132,23 +132,20 @@ class _Timer:
                 return completion
             return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 
-        rag.embed_text, rag.get_connection, rag.get_groq_client = embed, connection, client
+        rag.embed_text, rag.retrieve_incidents, rag.get_groq_client = embed, retrieve, client
         return self
 
     def __exit__(self, *exc):
-        self.rag.embed_text, self.rag.get_connection, self.rag.get_groq_client = self._saved
+        self.rag.embed_text, self.rag.retrieve_incidents, self.rag.get_groq_client = self._saved
         return False
 
 
 def ground_truth(rag, org_id: str, sql: str, params: dict) -> list[tuple]:
-    conn = rag.get_connection(org_id)  # the assistant's own (restricted) connection
-    try:
-        with conn.cursor() as cur:
-            cur.execute(sql, {**params, "org": org_id})
-            return cur.fetchall()
-    finally:
-        conn.rollback()
-        conn.close()
+    """On the assistant's own restricted, pooled connection (assistant/db.py), read-only: the
+    query runs in a transaction set to read only, in the same message as the organization."""
+    url, scoped = rag._database()
+    return rag.db.fetch_all(url, org_id, "SET LOCAL transaction_read_only = on; " + sql,
+                            {**params, "org": org_id}, scoped=scoped)
 
 
 def demo_org_id(rag) -> str:
@@ -181,8 +178,8 @@ def run(rag, org_id: str, rounds: int, tz_name: str, pace: float) -> dict:
                 "ground_truth": [[str(c) for c in row] for row in gt], "answer": result["answer"],
                 "sources": len(result["sources"]), "checks": check_answer(q["kind"], gt, result["answer"]),
                 "ms": {"total": round(total * 1000), "embed": round(t["embed"] * 1000),
-                       "connect": round(t["connect"] * 1000), "llm": round(t["llm"] * 1000),
-                       "queries_and_rest": round((total - t["embed"] - t["connect"] - t["llm"]) * 1000)},
+                       "retrieval": round(t["retrieval"] * 1000), "llm": round(t["llm"] * 1000),
+                       "rest": round((total - t["embed"] - t["retrieval"] - t["llm"]) * 1000)},
                 "tokens": {"prompt": t["prompt_tokens"], "completion": t["completion_tokens"]},
             })
             r = records[-1]
@@ -194,7 +191,7 @@ def run(rag, org_id: str, rounds: int, tz_name: str, pace: float) -> dict:
 
 def latency(records: list[dict]) -> dict:
     out = {}
-    for stage in ("total", "embed", "connect", "queries_and_rest", "llm"):
+    for stage in ("total", "embed", "retrieval", "llm", "rest"):
         values = [r["ms"][stage] for r in records]
         out[stage] = {"median": statistics.median(values), "max": max(values)}
     return out
