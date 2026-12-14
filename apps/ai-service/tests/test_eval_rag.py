@@ -7,6 +7,7 @@ are in test_eval_rag_pg.py.
 import ast
 import csv
 import glob
+import io
 import json
 import os
 import sys
@@ -1004,3 +1005,40 @@ def test_regression_checks_count_times_and_statuses():
 def test_regression_ground_truth_is_always_filtered_by_organization():
     for q in R.QUESTIONS:
         assert '"organizationId" = %(org)s' in q["sql"]
+
+
+def _regression_report(answer: str) -> dict:
+    record = {"round": 1, "key": "open_now", "question": "Which incidents are still open right now?",
+              "asked_at": "2026-12-14T10:41:46+00:00", "ground_truth": [], "answer": answer,
+              "sources": 0, "checks": {"auto_pass": True},
+              "ms": {s: 1 for s in ("total", "embed", "retrieval", "llm", "rest")}}
+    return {"timezone": "UTC", "rounds": 1, "records": [record], "latency": R.latency([record])}
+
+
+def test_regression_prints_answers_the_windows_console_code_page_cannot_encode(monkeypatch, tmp_path):
+    # The R2 check on main crashed on a narrow no-break space (U+202F) printing to cp1252.
+    answer = "8 incidents are open. ‑ InfraServer02, INVESTIGATING"
+    monkeypatch.setattr(R, "RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(R, "run", lambda *args: _regression_report(answer))
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", console)
+    R.main(["--org-id", "org-1", "--rounds", "1", "--pace", "0"])
+    console.flush()
+    printed = console.buffer.getvalue().decode("utf-8")
+    assert answer in printed and "1/1" in printed
+    (written,) = list(tmp_path.glob("regression-*.json"))
+    assert json.loads(written.read_text(encoding="utf-8"))["records"][0]["answer"] == answer
+
+
+def test_regression_writes_the_result_file_before_printing(monkeypatch, tmp_path):
+    monkeypatch.setattr(R, "RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(R, "run", lambda *args: _regression_report("2 incidents."))
+
+    def printing_fails(report):
+        raise UnicodeEncodeError("charmap", " ", 0, 1, "character maps to <undefined>")
+
+    monkeypatch.setattr(R, "print_side_by_side", printing_fails)
+    with pytest.raises(UnicodeEncodeError):
+        R.main(["--org-id", "org-1", "--rounds", "1", "--pace", "0"])
+    (written,) = list(tmp_path.glob("regression-*.json"))
+    assert json.loads(written.read_text(encoding="utf-8"))["records"][0]["answer"] == "2 incidents."
