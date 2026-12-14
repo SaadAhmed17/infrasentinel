@@ -1,12 +1,22 @@
+import hashlib
 import json
+import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 
-import psycopg2
+import numpy as np
+import psycopg2.extras
 from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
+
+from assistant import db, llm
+from assistant.prompt import build_system_prompt, build_user_prompt
+from assistant.redact import redact
+
+logger = logging.getLogger("infrasentinel.assistant")
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
@@ -35,26 +45,95 @@ def get_groq_client():
     this module never requires a live API key (e.g. for CI syntax checks)."""
     global _groq_client
     if _groq_client is None:
-        _groq_client = Groq(api_key=GROQ_API_KEY)
+        # No hidden retries inside the SDK: assistant/llm.py decides (one quick retry at most),
+        # so a slow model can never hold the question past the API's 30 s limit.
+        _groq_client = Groq(api_key=GROQ_API_KEY, max_retries=0)
     return _groq_client
 
 
-def get_connection(organization_id: str):
-    """A connection whose open transaction is scoped to one organization.
+def _database():
+    """(url, scoped): the restricted role (RAG_DATABASE_URL) with the organization setting, or,
+    without it, the owner role as before row-level security (the setting is then skipped).
 
-    set_config(..., true) is local to the transaction: it ends at commit, so each function below
-    does all its work in one transaction and commits (or closes) once at the end. With the
-    restricted role (RAG_DATABASE_URL), every query then sees only this organization's rows, even
-    one that forgot its WHERE "organizationId" filter. Without RAG_DATABASE_URL (the owner role,
-    which row-level security never applies to) the setting is skipped, so the assistant runs
-    exactly as it did before row-level security.
-    """
-    if not RAG_DATABASE_URL:
-        return psycopg2.connect(DATABASE_URL)
-    conn = psycopg2.connect(RAG_DATABASE_URL)
-    with conn.cursor() as cur:
-        cur.execute("SELECT set_config('app.current_org_id', %s, true)", (organization_id,))
-    return conn
+    With the restricted role every query sees only the asking organization's rows, even one that
+    forgot its WHERE "organizationId" filter. The setting lasts for one query or one transaction
+    and never carries over on a pooled connection (assistant/db.py)."""
+    if RAG_DATABASE_URL:
+        return RAG_DATABASE_URL, True
+    return DATABASE_URL, False
+
+
+def org_transaction(organization_id: str):
+    """A pooled connection inside one transaction scoped to the organization (for writes)."""
+    url, scoped = _database()
+    return db.transaction(url, organization_id, scoped=scoped)
+
+
+# The similar, the unresolved and the recent incidents, in one statement and so one round trip.
+# Each part keeps the order and the cap of the three separate queries it replaces; `part` and
+# `pos` give that order back, and the caller drops repeats, keeping the first.
+# as_of is NULL in the live service (the database's NOW()); the evaluation can pass a fixed time.
+RETRIEVAL_SQL = """
+WITH q AS (SELECT %(vector)s::vector AS v)
+SELECT "incidentId", content, title, severity, status, distance FROM (
+  (SELECT 1 AS part, row_number() OVER (ORDER BY ie.embedding <=> q.v) AS pos,
+          ie."incidentId", ie.content, i.title, i.severity, i.status,
+          (ie.embedding <=> q.v) AS distance
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   CROSS JOIN q
+   WHERE ie."organizationId" = %(org)s
+   ORDER BY distance ASC
+   LIMIT %(top_k)s)
+  UNION ALL
+  (SELECT 2, row_number() OVER (ORDER BY i."createdAt" DESC),
+          ie."incidentId", ie.content, i.title, i.severity, i.status, NULL::double precision
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   WHERE ie."organizationId" = %(org)s AND i.status <> 'RESOLVED'
+   ORDER BY i."createdAt" DESC
+   LIMIT %(max_unresolved)s)
+  UNION ALL
+  (SELECT 3, row_number() OVER (ORDER BY i."createdAt" DESC),
+          ie."incidentId", ie.content, i.title, i.severity, i.status, NULL::double precision
+   FROM "IncidentEmbedding" ie
+   JOIN "Incident" i ON ie."incidentId" = i.id
+   WHERE ie."organizationId" = %(org)s
+     AND i."createdAt" >= COALESCE(%(as_of)s::timestamp, NOW() AT TIME ZONE 'UTC')
+                          - make_interval(hours => %(recent_hours)s)
+   ORDER BY i."createdAt" DESC
+   LIMIT %(max_recent)s)
+) parts
+ORDER BY part, pos
+"""
+
+
+def vector_literal(vector: list[float]) -> str:
+    """The question vector in pgvector's text form, each value as its shortest float32 text.
+
+    The embedding column stores float32, so the cast gives exactly the same vector as the full
+    float64 text, with about half the characters. Most of the retrieval time from Pakistan to
+    Neon is transfer, and this vector is most of what is sent."""
+    return "[" + ",".join(np.format_float_positional(np.float32(v), unique=True, trim="-")
+                          for v in vector) + "]"
+
+
+def retrieve_incidents(organization_id: str, question_vector: list[float], top_k: int = 5,
+                       as_of=None) -> list[tuple]:
+    """The incidents the LLM reads: the top_k most similar, every unresolved one and every one
+    from the last RECENT_HOURS (each capped), each once, in that order.
+    Rows are (incidentId, content, title, severity, status, distance)."""
+    url, scoped = _database()
+    rows = db.fetch_all(url, organization_id, RETRIEVAL_SQL, {
+        "vector": vector_literal(question_vector), "org": organization_id, "top_k": top_k,
+        "max_unresolved": MAX_UNRESOLVED, "max_recent": MAX_RECENT, "recent_hours": RECENT_HOURS,
+        "as_of": as_of}, scoped=scoped)
+    seen_ids, unique = set(), []
+    for row in rows:
+        if row[0] not in seen_ids:
+            seen_ids.add(row[0])
+            unique.append(tuple(row))
+    return unique
 
 
 def embed_text(text: str) -> list[float]:
@@ -91,171 +170,102 @@ def with_live_status(content: str, status: str) -> str:
     return _STATUS_LINE.sub(lambda _m: f"Status: {status}", content, count=1)
 
 
-def build_system_prompt(current_time: str) -> str:
-    """Grounding rules (answer only from the incidents) plus answer style. The chat page
-    shows plain text, so the model is asked not to use markdown tables or bold text."""
-    return (
-        "You are an incident analysis assistant for InfraSentinel, a server monitoring platform. "
-        f"The current date and time is {current_time}. All times in the incident data are UTC. "
-        "Answer the user's question using ONLY the incident data provided below. "
-        "If the provided incidents don't contain enough information to answer, say so honestly "
-        "rather than guessing or using outside knowledge. "
-        "Answer style: plain text only, no markdown (no tables, no bold, no headings). "
-        "Start with a one-sentence summary that says how many incidents match, then at most 10 short "
-        "bullet lines that start with '- ', newest first. "
-        "For each event name the server, the date and time as YYYY-MM-DD HH:MM UTC, the rule and the "
-        "incident's status. "
-        "Keep the whole answer under 200 words unless the user asks for more detail."
-    )
-
-
 def reindex_organization(organization_id: str) -> dict:
     """
     Pull every incident for this org, build a summary, embed it, and store/update
     it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates.
     """
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
-
-    cur.execute(
-        """
-        SELECT i.id, i.title, i.severity, i.status, i."createdAt"
-        FROM "Incident" i
-        WHERE i."organizationId" = %s
-        """,
-        (organization_id,),
-    )
-    incidents = cur.fetchall()
-
-    indexed_count = 0
-    for incident_row in incidents:
-        incident_id, title, severity, status, created_at = incident_row
-
-        cur.execute(
-            """
-            SELECT r.name, s.name, a.details
-            FROM "Alert" a
-            JOIN "Rule" r ON a."ruleId" = r.id
-            LEFT JOIN "Server" s ON a."serverId" = s.id
-            WHERE a."incidentId" = %s
-            """,
-            (incident_id,),
-        )
-        alert_rows = cur.fetchall()
-        alerts = [
-            {"rule_name": r[0], "server_name": r[1], "details": r[2]}
-            for r in alert_rows
-        ]
-
-        summary = build_incident_summary(
-            {"title": title, "severity": severity,
-                "status": status, "createdAt": str(created_at)},
-            alerts,
-        )
-        vector = embed_text(summary)
-
-        cur.execute(
-            """
-            INSERT INTO "IncidentEmbedding" (id, "incidentId", "organizationId", content, embedding, "createdAt")
-            VALUES (gen_random_uuid(), %s, %s, %s, %s::vector, NOW())
-            ON CONFLICT ("incidentId")
-            DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
-            """,
-            (incident_id, organization_id, summary, vector),
-        )
-        indexed_count += 1
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
+    with org_transaction(organization_id) as conn, conn.cursor() as cur:
+        indexed_count = _reindex_all(cur, organization_id)
     return {"indexed": indexed_count}
 
 
+# Every incident of the organization with its alerts, in one query: reindexing used to send two
+# queries and one upsert per incident (about 3 round trips each, roughly 0.2 s apiece to Neon).
+# Alerts are in a fixed order (time, then id) so a summary is the same on every reindex.
+REINDEX_SQL = """
+SELECT i.id, i.title, i.severity, i.status, i."createdAt", r.name, s.name, a.details
+FROM "Incident" i
+LEFT JOIN ("Alert" a JOIN "Rule" r ON a."ruleId" = r.id) ON a."incidentId" = i.id
+LEFT JOIN "Server" s ON a."serverId" = s.id
+WHERE i."organizationId" = %s
+ORDER BY i."createdAt", i.id, a."createdAt", a.id
+"""
+
+UPSERT_SQL = """
+INSERT INTO "IncidentEmbedding" (id, "incidentId", "organizationId", content, embedding, "createdAt")
+VALUES %s
+ON CONFLICT ("incidentId")
+DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
+"""
+UPSERT_TEMPLATE = "(gen_random_uuid(), %s, %s, %s, %s::vector, NOW())"
+UPSERT_PAGE = 100
+
+
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    """Embed many texts in one batch (much faster than one call per text)."""
+    if not texts:
+        return []
+    return np.asarray(_embedding_model.encode(texts)).tolist()
+
+
+def _reindex_all(cur, organization_id: str) -> int:
+    cur.execute(REINDEX_SQL, (organization_id,))
+    incidents: dict[str, dict] = {}
+    for incident_id, title, severity, status, created_at, rule, server, details in cur.fetchall():
+        incident = incidents.setdefault(incident_id, {
+            "fields": {"title": title, "severity": severity, "status": status, "createdAt": str(created_at)},
+            "alerts": []})
+        if rule is not None:
+            incident["alerts"].append({"rule_name": rule, "server_name": server, "details": details})
+
+    ids = list(incidents)
+    summaries = [build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in ids]
+    vectors = embed_texts(summaries)
+    psycopg2.extras.execute_values(
+        cur, UPSERT_SQL,
+        [(i, organization_id, summary, vector) for i, summary, vector in zip(ids, summaries, vectors)],
+        template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
+    return len(ids)
+
+
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
+    t_start = time.perf_counter()
     question_vector = embed_text(question)
-
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
-
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status,
-               (ie.embedding <=> %s::vector) AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s
-        ORDER BY distance ASC
-        LIMIT %s
-        """,
-        (question_vector, organization_id, top_k),
-    )
-    semantic_rows = cur.fetchall()
+    t_embedded = time.perf_counter()
 
     # Questions such as "what happened today?" or "what is still open?" need every incident
     # of that kind, which similarity alone does not find. So the LLM also gets all
     # unresolved incidents and every incident from the last RECENT_HOURS (each capped).
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s AND i.status <> 'RESOLVED'
-        ORDER BY i."createdAt" DESC
-        LIMIT %s
-        """,
-        (organization_id, MAX_UNRESOLVED),
-    )
-    unresolved_rows = cur.fetchall()
-
-    cur.execute(
-        """
-        SELECT ie."incidentId", ie.content, i.title, i.severity, i.status, NULL AS distance
-        FROM "IncidentEmbedding" ie
-        JOIN "Incident" i ON ie."incidentId" = i.id
-        WHERE ie."organizationId" = %s
-          AND i."createdAt" >= (NOW() AT TIME ZONE 'UTC') - make_interval(hours => %s)
-        ORDER BY i."createdAt" DESC
-        LIMIT %s
-        """,
-        (organization_id, RECENT_HOURS, MAX_RECENT),
-    )
-    recent_rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
-
-    seen_ids = set()
-    rows = []
-    for row in semantic_rows + unresolved_rows + recent_rows:
-        if row[0] not in seen_ids:
-            seen_ids.add(row[0])
-            rows.append(row)
+    rows = retrieve_incidents(organization_id, question_vector, top_k)
+    timings = {"embed_ms": _ms(t_embedded - t_start), "retrieval_ms": _ms(time.perf_counter() - t_embedded)}
 
     if not rows:
+        timings["total_ms"] = _ms(time.perf_counter() - t_start)
+        log_question(organization_id, timings, 0, {"provider": None, "fallback": False})
         return {
             "answer": "No incidents have been indexed yet for this organization, so I don't have any data to answer from.",
             "sources": [],
         }
 
-    context_blocks = [with_live_status(row[1], row[4]) for row in rows]
-    context_text = "\n\n---\n\n".join(context_blocks)
+    # Emails and secrets in alert details are masked before the text leaves for the LLM.
+    context_blocks = [redact(with_live_status(row[1], row[4])) for row in rows]
 
     current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     system_prompt = build_system_prompt(current_time)
-    user_prompt = f"Incident data:\n\n{context_text}\n\nQuestion: {question}"
+    user_prompt = build_user_prompt(context_blocks, question)
 
-    completion = get_groq_client().chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.2,
-    )
-
-    answer = completion.choices[0].message.content
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    stats: dict = {}
+    t_llm = time.perf_counter()
+    answer, notice = generate_answer(messages, rows, stats)
+    timings["llm_ms"] = _ms(time.perf_counter() - t_llm)
+    timings["total_ms"] = _ms(time.perf_counter() - t_start)
+    log_question(organization_id, timings, len(rows), stats)
 
     # relevance is None for incidents added only because they are recent or unresolved (not
     # found by similarity): the UI labels them that way instead of showing a made-up percentage.
@@ -265,7 +275,42 @@ def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict
         for row in rows
     ]
 
-    return {"answer": answer, "sources": sources}
+    result = {"answer": answer, "sources": sources}
+    if notice:
+        result["notice"] = notice
+    return result
+
+
+def generate_answer(messages: list[dict], rows: list[tuple], stats: dict | None = None) -> tuple[str, str | None]:
+    """(answer, notice). The model's answer, or, if the model fails, times out, returns nothing
+    or is cut off, the retrieved incidents listed without it, with a notice (DEF-27, K20).
+    `stats`, if given, receives the provider used and the token counts (for the log line)."""
+    stats = {} if stats is None else stats
+    try:
+        completion = llm.GroqProvider(get_groq_client, GROQ_MODEL).complete(messages)
+        stats.update(provider=llm.GroqProvider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
+                     completion_tokens=completion.completion_tokens, finish_reason=completion.finish_reason)
+        return completion.text, None
+    except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence
+        reason = str(err) if isinstance(err, llm.LLMUnavailable) else "the language model could not be reached"
+        logger.warning("assistant answered without the language model: %s (%s)", reason, type(err).__name__)
+        stats.update(provider=llm.NoneProvider.name, fallback=True, fallback_reason=reason,
+                     error=type(err).__name__)
+        return llm.NoneProvider().answer(rows, reason), llm.notice(reason)
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
+
+
+def log_question(organization_id: str, timings: dict, evidence_count: int, stats: dict) -> None:
+    """One structured line per question, for measuring the assistant in use: stage times, how
+    much evidence was sent, tokens, the provider and whether the fallback answered. It never
+    holds the question, the answer or any evidence, and the organization only as a short hash."""
+    record = {"event": "assistant_question",
+              "org": hashlib.sha256(organization_id.encode()).hexdigest()[:12],
+              "evidence": evidence_count, **timings, **stats}
+    logger.info(json.dumps(record, sort_keys=True, default=str))  # a log line never breaks a question
 
 
 def index_single_incident(incident_id: str, organization_id: str) -> dict:
@@ -273,9 +318,11 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
     Embed (or re-embed) exactly one incident. Used for auto-indexing right
     after an incident is created, instead of a full org reindex every time.
     """
-    conn = get_connection(organization_id)
-    cur = conn.cursor()
+    with org_transaction(organization_id) as conn, conn.cursor() as cur:
+        return _index_one(cur, incident_id, organization_id)
 
+
+def _index_one(cur, incident_id: str, organization_id: str) -> dict:
     cur.execute(
         """
         SELECT i.id, i.title, i.severity, i.status, i."createdAt"
@@ -286,8 +333,6 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
     )
     incident_row = cur.fetchone()
     if not incident_row:
-        cur.close()
-        conn.close()
         return {"indexed": False, "reason": "incident not found for this organization"}
 
     _, title, severity, status, created_at = incident_row
@@ -322,8 +367,4 @@ def index_single_incident(incident_id: str, organization_id: str) -> dict:
         """,
         (incident_id, organization_id, summary, vector),
     )
-    conn.commit()
-    cur.close()
-    conn.close()
-
     return {"indexed": True, "incidentId": incident_id}

@@ -19,7 +19,16 @@ export interface RagQueryResponse {
     // null: included because it is recent or unresolved, not found by similarity
     relevance: number | null;
   }[];
+  // Present only when the answer was written without the language model (it failed, timed
+  // out or returned nothing): the incidents found are listed instead.
+  notice?: string;
 }
+
+// How long the API waits for the AI service. A question normally takes about 5 s; the
+// service gives the language model 20 s before answering without it. Reindexing re-embeds
+// every incident of the organization, so it gets longer.
+export const QUERY_TIMEOUT_MS = 30_000;
+export const REINDEX_TIMEOUT_MS = 5 * 60_000;
 
 export interface RagReindexResponse {
   indexed: number;
@@ -46,13 +55,16 @@ export class RagService {
     path: string,
     body: object,
     unavailableMessage: string,
+    timeoutMs: number,
   ): Promise<T> {
     let response: Response;
     try {
+      // Without a timeout a stuck AI service would hold the request open indefinitely.
       response = await fetch(`${this.aiServiceUrl}${path}`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       this.logger.error(`AI service ${path} unreachable: ${String(err)}`);
@@ -72,6 +84,7 @@ export class RagService {
       '/rag/query',
       { organizationId, question },
       ASSISTANT_UNAVAILABLE,
+      QUERY_TIMEOUT_MS,
     );
   }
 
@@ -80,6 +93,7 @@ export class RagService {
       '/rag/reindex',
       { organizationId },
       REINDEX_UNAVAILABLE,
+      REINDEX_TIMEOUT_MS,
     );
   }
 
@@ -92,6 +106,7 @@ export class RagService {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({ incidentId, organizationId }),
+        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
       });
       if (!response.ok) {
         this.logger.error(

@@ -286,6 +286,38 @@ The removed periods also cut the timeline, so no training or validation window s
 **D17. Incidents are indexed automatically when created** (fire-and-forget from the correlation job, after the incident's alerts are linked), plus a manual "Reindex" button.
 *Trade-off:* apart from the status, which is read live (D15), the stored summary is not rebuilt when an incident changes. Alerts are linked once, at creation, so in practice it stays complete. "Reindex" rebuilds every summary.
 
+**D34. Pooled connections, and each retrieval is one message (R1, 2026-12-14).** `assistant/db.py` keeps up to 5 open connections per database URL (psycopg2's `ThreadedConnectionPool`, no new dependency). The three retrieval queries of D15 are sent as one statement (`UNION ALL` with a part and a position, so the order is unchanged), together with the organization setting.
+- **Row-level security on reused connections:** psycopg2 is not in autocommit mode by default, so a connection would stay inside a transaction that still holds `app.current_org_id`. Pooled connections are in autocommit mode:
+  - a read sends `set_config(..., true)` and the query in one message, which PostgreSQL runs as one implicit transaction, so the setting ends with the query;
+  - writes (reindex) use an explicit transaction, committed or rolled back;
+  - before a connection goes back, anything still open is rolled back, and a connection that can't be cleaned is dropped.
+
+  Tests on PGlite and on the `rls-test` branch check that a returned connection has no organization set. With the restricted role, such a connection sees no rows.
+- **Same results:** on the frozen evaluation branch the new retrieval returned exactly the frozen copy's incidents, in order, for all 46 dev turns.
+- **Speed:** opening a connection cost 1.8 s per question in the baseline. Pooled retrieval took a median of 0.66 to 0.98 s over three rounds of the 46 dev questions, against 2.9 s for connecting plus three queries. A round trip to Neon is about 0.22 s, and the rest is data transfer. The question vector is sent as float32 text, which is exact for the float32 column and about half the size.
+- **Neon closing idle connections:** a pooled connection the server closed is replaced and the query is sent once more. A busy pool or an unreachable database gives a 503 with a clear message.
+- **Reindex:** one query for all incidents with their alerts (alerts in time order), one batch of embeddings, and upserts sent 100 at a time, instead of about 3 round trips per incident.
+
+**D35. The language model step has limits and a fallback (R1, 2026-12-14).** In `assistant/llm.py`:
+- **Limits:** a 20 s timeout, a `max_completion_tokens` cap of 4096, and temperature 0.2 as before.
+  - The cap is not an answer-length limit: gpt-oss counts its reasoning inside it. The evaluation saw answers that needed 2,116 tokens, and a 2048 cap left two answers empty.
+  - The SDK's own retries are off. One quick retry follows a failed connection or a server error, but a timeout is not retried, so a question never passes the API's 30 s limit.
+- **Fallback:** an error, a timeout, a rate limit, an empty answer or a cut-off answer gives a retrieval-only answer (`NoneProvider`). A rate limit is retried once, after Groq's `retry-after` wait, only if the wait still leaves 5 s of the 20 s for the answer; otherwise the fallback answers at once (K21). The live assistant has its own Groq key (key F), separate from the evaluation's keys A–E. It lists the incidents found (title, severity, status, time, server), and the response carries a `notice`, which the Assistant page shows. This fixes DEF-27 and K20.
+- **API limits:** the API waits 30 s for a question and 5 min for a reindex. Questions are limited to 500 characters and 10 per user per minute (429 beyond that; the count is kept in memory). Reindex is for owners and admins only.
+- **Logging:** each question writes one structured log line: stage times, the number of evidence items, tokens, the provider and whether the fallback answered. The organization appears only as a short hash, and the line never holds the question, the answer or any evidence.
+
+**D36. Incident text in the prompt is untrusted data, and emails and secrets are masked (R1, 2026-12-14).**
+- **Untrusted data:** each incident is sent inside `<incident_data><evidence id="E1" trust="untrusted">`, with `<`, `>` and `&` escaped so stored text cannot close the tags, and the question comes last. A system rule says to ignore any instructions inside the evidence (DEF-25).
+- **Plain declines:** a system rule asks the assistant to say plainly what it cannot see:
+  - "InfraSentinel does not record that" for costs, customers, on-call schedules and the like;
+  - for events, metric values and server details, which are recorded but not in incident summaries, that it can only see incident summaries.
+
+  The evaluation had found terse "0 incidents match" replies instead.
+- **Masking:** before the text is sent, emails become `s***@domain` and secrets become `[REDACTED]`: `password=`, `--password`, `mysql -pSECRET`, `user:pass@` in connection strings, `Bearer` tokens, AWS, Groq and GitHub key formats, and JWT-like strings.
+  - IP addresses are kept, by the owner's decision: they are what an investigation is about.
+  - `PWD=` in sudo logs is a directory and is kept.
+  - Stored summaries are redacted when they are stored, in R2.
+
 ## Process
 
 **D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.

@@ -507,13 +507,31 @@ def test_the_groq_key_comes_only_from_the_evaluation_settings():
         common.eval_groq_key(env, "G")
 
 
-def test_six_evaluation_keys_are_accepted_and_labelled():
+def test_five_evaluation_keys_are_accepted_and_labelled_and_the_live_key_f_is_not():
     env = {f"EVAL_GROQ_API_KEY_{n}": f"key-{n}" for n in "ABCDEF"}
-    assert [common.eval_groq_key(env, n) for n in "ABCDEF"] == [f"key-{n}" for n in "ABCDEF"]
-    assert [common.groq_key_label(n) for n in "ABCDEF"] == [f"groq-{n}" for n in "ABCDEF"]
-    assert H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", "F"]).key == "F"
-    with pytest.raises(SystemExit):
-        H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", "G"])
+    assert [common.eval_groq_key(env, n) for n in "ABCDE"] == [f"key-{n}" for n in "ABCDE"]
+    assert [common.groq_key_label(n) for n in "ABCDE"] == [f"groq-{n}" for n in "ABCDE"]
+    assert H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", "E"]).key == "E"
+    for name in ("F", "G"):
+        with pytest.raises(SystemExit):
+            H.build_parser().parse_args(["run", "--split", "dev", "--config", "C1", "--key", name])
+        with pytest.raises(common.EvalError, match="unknown Groq key"):
+            common.eval_groq_key(env, name)
+
+
+def test_an_evaluation_key_equal_to_the_live_key_is_refused(tmp_path, monkeypatch):
+    live_env = tmp_path / ".env"
+    live_env.write_text("GROQ_API_KEY=gsk_live_7731\n", encoding="utf-8")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    env = {"EVAL_GROQ_API_KEY_A": "gsk_eval_a", "EVAL_GROQ_API_KEY_E": "gsk_live_7731"}
+    assert common.eval_groq_key(env, "A", live_env_path=str(live_env)) == "gsk_eval_a"
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_E is the live service's") as refused:
+        common.eval_groq_key(env, "E", live_env_path=str(live_env))
+    assert "gsk_live_7731" not in str(refused.value)
+    missing = str(tmp_path / "no.env")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_eval_a")
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_A is the live service's"):
+        common.eval_groq_key(env, "A", live_env_path=missing)
 
 
 def test_a_run_without_its_key_is_refused_before_the_database(tmp_path):

@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ChevronRight, MessageSquareText, RefreshCw, SendHorizontal, User } from 'lucide-react';
+import { AlertTriangle, Bot, ChevronRight, MessageSquareText, RefreshCw, SendHorizontal, User } from 'lucide-react';
 import { ProtectedRoute } from '@/components/protected-route';
+import { useAuth } from '@/contexts/auth-context';
 import { apiClient } from '@/lib/api-client';
 import { SeverityBadge, StatusBadge } from '@/components/ui/badges';
 import { PageHeader } from '@/components/ui/states';
@@ -18,13 +19,20 @@ interface Source {
 interface RagResponse {
   answer: string;
   sources: Source[];
+  // Set only when the answer was written without the language model (it failed, timed out or
+  // returned nothing): the incidents found are listed instead.
+  notice?: string;
 }
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   sources?: Source[];
+  notice?: string;
 }
+
+// The API refuses longer questions (rag.controller.ts, MAX_QUESTION_LENGTH).
+const MAX_QUESTION_LENGTH = 500;
 
 // Example questions, each checked against the database (docs/PROGRESS.md, 2026-12-11).
 const EXAMPLE_QUESTIONS = [
@@ -54,6 +62,9 @@ function AssistantContent() {
   const [error, setError] = useState('');
   const [reindexing, setReindexing] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const { user } = useAuth();
+  // Reindexing is for owners and admins only (the API answers 403 to other roles).
+  const canReindex = user?.role === 'OWNER' || user?.role === 'ADMIN';
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -76,7 +87,10 @@ function AssistantContent() {
 
     try {
       const result = await apiClient.post<RagResponse>('/rag/query', { question });
-      setMessages((prev) => [...prev, { role: 'assistant', content: result.answer, sources: result.sources }]);
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: result.answer, sources: result.sources, notice: result.notice },
+      ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to get an answer');
     } finally {
@@ -105,14 +119,16 @@ function AssistantContent() {
           title="AI Incident Assistant"
           description="Answers from your own incident history (RAG over pgvector, answered by the Groq LLM)."
           actions={
-            <button
-              onClick={handleReindex}
-              disabled={reindexing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
-              {reindexing ? 'Reindexing...' : 'Reindex incidents'}
-            </button>
+            canReindex ? (
+              <button
+                onClick={handleReindex}
+                disabled={reindexing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
+                {reindexing ? 'Reindexing...' : 'Reindex incidents'}
+              </button>
+            ) : undefined
           }
         />
 
@@ -144,6 +160,15 @@ function AssistantContent() {
                 >
                   <p className="whitespace-pre-wrap">{m.content}</p>
                 </div>
+                {m.notice && (
+                  <p
+                    role="status"
+                    className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                  >
+                    <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
+                    {m.notice}
+                  </p>
+                )}
                 {m.sources && m.sources.length > 0 && (
                   <details className="group mt-2 w-full">
                     <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
@@ -202,6 +227,7 @@ function AssistantContent() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            maxLength={MAX_QUESTION_LENGTH}
             placeholder="Ask about your incidents..."
             className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
           />

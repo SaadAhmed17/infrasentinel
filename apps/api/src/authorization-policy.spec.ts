@@ -43,10 +43,6 @@ const MUTATING_WITHOUT_ROLES = new Map([
     'POST /auth/change-password',
     'every signed-in user may change their own password (needs the current one)',
   ],
-  [
-    'POST /rag/reindex',
-    'OPEN POLICY QUESTION: any role, incl. VIEWER, can trigger a full re-embedding',
-  ],
 ]);
 
 interface Route {
