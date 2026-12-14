@@ -4,6 +4,7 @@ the refusals before any connection, and a sync on the disposable PGlite (or CI) 
 """
 
 from unittest import mock
+from urllib.parse import urlparse
 
 import psycopg2
 import pytest
@@ -48,7 +49,8 @@ def test_a_missing_settings_file_is_refused(tmp_path):
 def test_the_runbooks_are_synced_once_and_then_left_alone(pg_url, tmp_path, capsys):
     env_file = tmp_path / "target.env"
     env_file.write_text(f"DATABASE_URL={pg_url}\n", encoding="utf-8")
-    args = ["--env-file", str(env_file), "--confirm-host", "127.0.0.1"]
+    # The host the test database really has: 127.0.0.1 for local PGlite, localhost for CI's container.
+    args = ["--env-file", str(env_file), "--confirm-host", urlparse(pg_url).hostname]
     sections = len(R.load_runbooks())
     first = R.main(args, embed=rag.embed_texts)
     assert first["embedded"] + first["unchanged"] == sections
