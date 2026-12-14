@@ -11,6 +11,17 @@ How the assistant's evaluation set is built, frozen, run and scored. The design 
   - Test questions are run once per configuration, at the end, with `--final`. A lock file stops a second run.
   - Nothing is tuned on test.
   - **Test is sealed until R8.** During R1-R7 only dev is run and inspected. No test result is looked at or used for tuning before R8. Any exception is recorded in this file, with the date and the reason.
+- **The new pipeline is built from dev only (owner decision, 2026-12-14).** From R3 until R8, the router, the time parser, the tools, the prompts and their tests are designed only from `questions/dev.jsonl` and general administrator language.
+  - Nobody working on the pipeline, Claude included, opens, searches or prints a file that holds test items:
+    - `test.jsonl`;
+    - `claude_items.jsonl`, `claude_items.py` and `review_sheet.csv` (all of Claude's items, test included);
+    - `teammate_items.jsonl`, `teammate_items.py` and `teammate_review_sheet.csv`;
+    - `REVIEW.md` (the owner only);
+    - any results folder of a test run.
+  - Searches in `questions/` leave these files out. A phrase in a test comes from a dev item or is written fresh; wording from a test item is never copied.
+  - Any exception is recorded here, with the date and the reason.
+  - **Limitation:** Claude wrote its 39 test items in R0 (2026-12-13). This rule stops them from being read again or tuned to; it cannot undo that Claude wrote them.
+  - **Disclosure (2026-12-14):** before this rule was written down, one search for file names covered `claude_items.py` and `teammate_items.py`. Nothing from them was printed.
 - **Same generator for every configuration:** the same model and generation settings (`settings.json`), so differences come from retrieval.
 - **Real measurements only.** Every reported number comes from a recorded run. A run records hashes of the questions, the fixture manifest, the settings and the code.
 - **Frozen fixture, not the live database.** The evaluation reads the Neon branch made for it. `regression.py` is the only tool that reads main, and it only reads.
@@ -188,6 +199,18 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
   - the official numerical accuracy is the graders' "numbers correct" mark (Manual, above), on dev by Claude and on test by both blind graders;
   - the automatic check stays as a screening signal only, and now ignores numbers that also appear in the question. Even so it still passes 7 of C1's 24 screened turns, so it is never reported as accuracy;
   - the gate before R5 and criterion 4 at R8 use the hand-judged measure.
+
+**2026-12-14: calculated evidence is not ranked, and C4-R3 is a dev-only snapshot.** Recorded before any C3, C4 or C5 result exists. Owner decisions on the R3 plan.
+- **Calculated items:**
+  - From C4 on, the structured tools also send evidence that is not a record, such as an exact count or an average. These items have type `CALCULATED` and carry no record id that a question's `relevant` list could hold.
+  - Recall@K, Precision@K and MRR rank only the evidence items that are records (incidents, events, servers and so on). `CALCULATED` items are left out of the ranking, and the K positions are counted over the record items alone.
+  - Every other check, such as tenant leaks in the prompt and injection, still covers all the evidence sent.
+  - **Why:** a calculated item can never be relevant by this definition, so ranking it would lower these scores for sending a correct number.
+- **C4-R3:**
+  - The new pipeline as it stands at the end of R3: the router, the structured tools, and the current assistant's incident search.
+  - Run on **dev only**, with keys A–E and `T_eval`, to guide development. It is not a configuration of the final decision; C4 proper starts in R4.
+  - Follow-up turns are asked alone (memory comes in R5) and reported separately.
+  - It reads a child branch of the fixture that has the R2 migration (the restricted role's read access to `Event`), as D37 plans for C4.
 
 ## Adoption criteria (approved 2026-12-13)
 
