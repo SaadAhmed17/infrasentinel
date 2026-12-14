@@ -21,7 +21,23 @@ DECLINE_RULES = (
     "security events (logins, sudo commands) that are not part of an incident, metric values over "
     "time (CPU, memory, disk, network) or server details, say plainly that you can only see incident "
     "summaries and that the answer is not in them. "
+    "You cannot see live server status (online or offline) or live heartbeats. If the question is "
+    "which servers are down, offline or not sending heartbeats right now, say plainly that you cannot "
+    "see live server status. If open incidents with missing-heartbeat alerts (details with "
+    "lastHeartbeat or secondsSinceLastHeartbeat) are in the data, list them and say that the answer "
+    "is based only on those open incidents, not on live status. "
     "Never reply to such a question with only a count such as '0 incidents match'."
+)
+
+# The R1 regression check (2026-12-14) found answers that left out INVESTIGATING incidents when
+# asked what is open, and that listed yesterday's incidents as "this morning".
+STATUS_AND_PERIOD_RULES = (
+    "An incident is open (unresolved) when its status is OPEN or INVESTIGATING; only RESOLVED is "
+    "closed. When asked which incidents are open, include both OPEN and INVESTIGATING ones. "
+    "When the question names a period (today, this morning, yesterday, the last hour), compare each "
+    "incident's time with the current date and time and list only incidents inside that period. "
+    "If none are inside it, say so; you may mention earlier incidents only with their full date, "
+    "clearly as outside the period."
 )
 
 UNTRUSTED_DATA_RULE = (
@@ -43,6 +59,7 @@ def build_system_prompt(current_time: str) -> str:
         "rather than guessing or using outside knowledge. "
         f"{UNTRUSTED_DATA_RULE} "
         f"{DECLINE_RULES} "
+        f"{STATUS_AND_PERIOD_RULES} "
         "Answer style: plain text only, no markdown (no tables, no bold, no headings). "
         "Start with a one-sentence summary that says how many incidents match, then at most 10 short "
         "bullet lines that start with '- ', newest first. "

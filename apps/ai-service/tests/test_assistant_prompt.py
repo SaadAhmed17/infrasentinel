@@ -35,3 +35,16 @@ def test_the_system_prompt_asks_for_plain_declines_not_bare_counts():
     assert "InfraSentinel does not record that" in system  # costs, customers, on-call
     assert "you can only see incident summaries" in system  # events, metrics: recorded, not visible here
     assert "Never reply to such a question with only a count" in system
+
+
+def test_the_system_prompt_says_live_status_and_heartbeats_are_not_visible():
+    system = prompt.build_system_prompt("2026-12-14 06:00 UTC")
+    assert "You cannot see live server status (online or offline) or live heartbeats" in system
+    assert "based only on those open incidents, not on live status" in system
+
+
+def test_the_system_prompt_counts_investigating_as_open_and_keeps_to_the_named_period():
+    system = prompt.build_system_prompt("2026-12-14 06:00 UTC")
+    assert "open (unresolved) when its status is OPEN or INVESTIGATING; only RESOLVED is closed" in system
+    assert "list only incidents inside that period" in system
+    assert "only with their full date, clearly as outside the period" in system
