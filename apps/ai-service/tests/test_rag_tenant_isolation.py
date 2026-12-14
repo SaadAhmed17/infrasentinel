@@ -159,13 +159,24 @@ class RagTenantIsolationTest(unittest.TestCase):
         rule = insert('INSERT INTO "Rule" (id, name, "ruleType", severity, "isActive", "organizationId") '
                       "VALUES (gen_random_uuid()::text, %s, 'HEARTBEAT_MISSING', 'HIGH', false, %s) RETURNING id",
                       (f"rag-rule-{label}", org))
-        incident = insert('INSERT INTO "Incident" (id, title, severity, "organizationId") '
-                          "VALUES (gen_random_uuid()::text, %s, 'HIGH', %s) RETURNING id",
+        incident = insert('INSERT INTO "Incident" (id, title, severity, "organizationId", "createdAt") '
+                          "VALUES (gen_random_uuid()::text, %s, 'HIGH', %s, NOW() AT TIME ZONE 'UTC') RETURNING id",
                           (f"Secret incident of {label} {cls.run_id}", org))
         insert('INSERT INTO "Alert" (id, "ruleId", "serverId", "incidentId", details) '
                "VALUES (gen_random_uuid()::text, %s, %s, %s, %s) RETURNING id",
                (rule, server, incident, Json({"org": label})))
-        return {"org": org, "incident": incident}
+        # For the R3 tools: a heartbeat, a failed SSH login and a metric reading, marked with the org.
+        # Times are stored as UTC without a zone, as Prisma writes them, whatever the session's zone.
+        cur.execute("""UPDATE "Server" SET status = 'ONLINE', "lastHeartbeat" = NOW() AT TIME ZONE 'UTC'
+                       WHERE id = %s""", (server,))
+        insert("""INSERT INTO "Event" (id, "eventType", source, severity, message, metadata, "organizationId",
+                  "createdAt") VALUES (gen_random_uuid()::text, 'SSH_LOGIN_FAILURE', 'ssh-log-agent', 'INFO',
+                  'failed login', %s, %s, NOW() AT TIME ZONE 'UTC') RETURNING id""",
+               (Json({"username": f"user-{label}-{cls.run_id}", "ipAddress": "192.0.2.10", "serverId": server}), org))
+        insert("""INSERT INTO "Metric" (id, "serverId", "cpuUsage", "memUsage", "diskUsage", "timestamp")
+                  VALUES (gen_random_uuid()::text, %s, %s, 50, 50, NOW() AT TIME ZONE 'UTC') RETURNING id""",
+               (server, 11.0 if label == "A" else 99.0))
+        return {"org": org, "incident": incident, "server": server}
 
     @classmethod
     def tearDownClass(cls):
@@ -179,6 +190,9 @@ class RagTenantIsolationTest(unittest.TestCase):
         try:
             with conn, conn.cursor() as cur:
                 cur.execute('DELETE FROM "IncidentEmbedding" WHERE "organizationId" = ANY(%s)', (org_ids,))
+                cur.execute('DELETE FROM "Event" WHERE "organizationId" = ANY(%s)', (org_ids,))
+                cur.execute('DELETE FROM "Metric" WHERE "serverId" = ANY(%s)',
+                            ([o["server"] for o in cls.orgs.values()],))
                 cur.execute('DELETE FROM "Alert" a USING "Rule" r WHERE a."ruleId" = r.id '
                             'AND r."organizationId" = ANY(%s)', (org_ids,))
                 for table in ("Incident", "Rule", "Server"):
@@ -297,6 +311,64 @@ class RagTenantIsolationTest(unittest.TestCase):
                                     'WHERE "organizationId" IS NOT NULL', {})
                 self.assertEqual([r[0] for r in rows], [me["org"]])
                 self.assertNotIn(other["org"], [r[0] for r in rows])
+
+    def test_6_the_new_assistants_tools_read_only_my_organization(self):
+        """R3: every tool (assistant/tools.py) and the new pipeline, through the service's connection
+        (assistant/db.py), return only the asking organization's incidents, events, metrics,
+        servers and rules. With the restricted role, asking for A's id while the connection is set
+        to B returns none of A's rows either."""
+        import json
+        from datetime import datetime, timezone
+
+        from assistant import db, llm, pipeline, tools
+        from assistant.router import route
+
+        a, b = self.orgs["A"], self.orgs["B"]
+        as_of = datetime.now(timezone.utc)
+        every_tool = ["incidents", "events", "metrics", "server_status", "rules"]
+
+        def fetch_as(setting):
+            return lambda sql, params: db.fetch_all(self.rag_url, setting, sql, params, scoped=True)
+
+        def tool_text(org, setting):
+            fetch = fetch_as(setting)
+            r = route("what happened today?", tools.load_catalog(fetch, org), as_of, "Asia/Karachi")
+            return json.dumps([res.__dict__ for res in tools.run(r, org, as_of, fetch, every_tool)], default=str)
+
+        for me, other, label in ((a, b, "A"), (b, a, "B")):
+            text = tool_text(me["org"], me["org"])
+            mine, theirs = label, "B" if label == "A" else "A"
+            self.assertIn(me["incident"], text)
+            self.assertIn(me["server"], text)
+            self.assertIn(f"rag-rule-{mine}", text)
+            self.assertNotIn(other["incident"], text)
+            self.assertNotIn(other["server"], text)
+            self.assertNotIn(f"rag-rule-{theirs}", text)
+            self.assertNotIn(f"user-{theirs}-{self.run_id}", text)
+            self.assertNotIn(other["org"], text)
+
+        if self.rag_url != self.system_url:  # the restricted role: the setting decides, not the parameter
+            text = tool_text(a["org"], b["org"])
+            self.assertNotIn(a["incident"], text)
+            self.assertNotIn(a["server"], text)
+            self.assertNotIn(f"user-A-{self.run_id}", text)
+
+        self.rag.reindex_organization(a["org"])
+        self.rag.index_single_incident(b["incident"], b["org"])
+        prompts = []
+
+        def complete(messages):
+            prompts.append("\n".join(m["content"] for m in messages))
+            return llm.Completion("fake answer", "stop", 1, 1)
+
+        out = pipeline.answer(a["org"], "What happened today?", fetch=fetch_as(a["org"]),
+                              embed=lambda _q: [1.0] + [0.0] * 383, complete=complete,
+                              live_status=self.rag.with_live_status, as_of=as_of, tz_name="Asia/Karachi")
+        self.assertEqual(len(prompts), 1)
+        self.assertIn(f"Secret incident of A {self.run_id}", prompts[0])
+        self.assertNotIn(f"Secret incident of B {self.run_id}", prompts[0])
+        self.assertNotIn(b["server"], prompts[0])
+        self.assertTrue(all(s["incidentId"] == a["incident"] for s in out["sources"]))
 
 
 if __name__ == "__main__":

@@ -8,12 +8,19 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from assistant import pipeline
 from assistant.db import DatabaseUnavailable, close_all
 from inference import score_server
 from rag import index_single_incident, query_incidents, reindex_organization
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+# Which assistant answers /rag/query: v1 (default, rag.query_incidents) or v2 (assistant/pipeline.py).
+# Any other value stops the service here instead of silently answering with the wrong one.
+ASSISTANT_PIPELINE = pipeline.pipeline_setting(os.getenv("ASSISTANT_PIPELINE"))
+if ASSISTANT_PIPELINE == "v2":
+    pipeline.default_timezone()  # an unknown ASSISTANT_TIMEZONE also stops it at start-up
 
 def _show_assistant_log() -> None:
     """The assistant's one-line-per-question log (rag.log_question) at INFO, on the console."""
@@ -98,6 +105,8 @@ def rag_reindex(req: RagReindexRequest):
 
 @app.post("/rag/query")
 def rag_query(req: RagQueryRequest):
+    if ASSISTANT_PIPELINE == "v2":
+        return pipeline.answer_live(req.organizationId, req.question)
     return query_incidents(req.organizationId, req.question)
 
 
