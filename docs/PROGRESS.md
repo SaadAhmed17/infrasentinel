@@ -82,7 +82,7 @@ README/CHANGELOG report real-data detection of SSH brute-force, web-login brute-
 
 ## Known issues
 
-Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12, and K1, K2 and K12 by the team-dev merge on 2026-12-12. The rest are open.
+Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were fixed by the Stage 1 LSTM reliability package; K4, K5 and K13–K15 were fixed on 2026-12-11, K16 and K17 on 2026-12-12, K1, K2 and K12 by the team-dev merge on 2026-12-12, and K20 by the assistant hardening (R1) on 2026-12-14. The rest are open.
 
 | ID | Severity | Issue | Location |
 |---|---|---|---|
@@ -105,7 +105,8 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K17 | **Fixed (2026-12-12)** | CI `Lint (ai-service)` failed with ruff EXE001: `eval/inject_faults.py` has a shebang but was stored in git as not executable. Fixed by marking it executable in git (mode 100755); the file content, and so its sha256 recorded by the evaluation reports, is unchanged. Ruff skips this check on Windows, which is why the local lint passed. | `apps/ai-service/eval/inject_faults.py` |
 | K18 | **Fixed (2026-12-12)**, with tests | Found by the row-level security audit: `PATCH /rules/:id` took `Partial<CreateRuleDto>`, which the validation pipe can't check (a generic type compiles to `Object`). So a body with `organizationId` could move a rule into another organization. Now `UpdateRuleDto` validates and strips unknown fields. RLS would also block it now (D33). | `rules.controller.ts`, `dto/update-rule.dto.ts` |
 | K19 | Medium (found 2026-12-13), **fix after R0** | Auto-resolve can close heartbeat alerts after the laptop sleeps. The K15 pause is timed from the API process start, and a process that sleeps keeps its start time. Seen at 11:03:47 UTC on 2026-12-13, after the laptop had slept from 05:09: the heartbeat alerts of Hashim-Laptop and InfraServer04 (not confirmed for 6 h) were closed although both servers were still offline. New alerts followed 22 s later and new incidents at 11:05. The `pnpm dev` restart at 20:23 UTC on 12 Dec closed nothing, so restarts are covered. Not a regression from the team-dev merge: both functions are unchanged since the K15 fix (`d1b35f1`). Planned fix: time the pause from the rule engine's last successful check, not from process start. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
-| K20 | Low (found 2026-12-13), **fix in R1** | The live assistant doesn't check for an empty model answer. gpt-oss-120b spends part of its completion tokens on reasoning; if reasoning uses all of them, `message.content` is empty and the assistant would return an empty answer. Seen in the assistant evaluation's dry run at a 2048-token cap: 2 of 46 C2 answers came back empty (`eval_rag/results/dev-C2-20261213T193146Z`). The live assistant sets no cap, so it is less likely there, but nothing catches it. R1 should handle it (detect an empty answer and the `length` finish reason, and return a clear message). | `apps/ai-service/rag.py` `query_incidents` |
+| K20 | **Fixed (2026-12-14, R1, `0899153`)** | Was: the live assistant didn't check for an empty model answer. gpt-oss-120b spends part of its completion tokens on reasoning; if reasoning uses all of them, `message.content` is empty. Seen in the assistant evaluation's dry run at a 2048-token cap: 2 of 46 C2 answers came back empty (`eval_rag/results/dev-C2-20261213T193146Z`). Now an empty answer or the `length` finish reason gives the retrieval-only answer with a notice (D35), with a cap of 4096. | `apps/ai-service/assistant/llm.py` |
+| K21 | Low (found 2026-12-14), **owner decision** | Since R1, a rate-limited question gets the retrieval-only answer at once: the Groq SDK's own retries are off, and `assistant/llm.py` doesn't retry a rate limit (D35). Before R1 the SDK waited and retried instead. On the free tier one question uses about 3,300 tokens, and Groq also reserves the 4096-token cap when it checks the limit. Seen in the R1 regression check: 63 of 84 answers were the fallback. The main cause was that the live `GROQ_API_KEY` is the same key as evaluation key A, whose daily allowance the R0 runs had mostly used (a 2-second pace also hit the per-minute limit). Possible fixes: a live key of its own; one retry when Groq's `retry-after` fits in the 20 s budget. | `apps/ai-service/.env`, `assistant/llm.py` `GroqProvider` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -460,6 +461,29 @@ Owner decision: RLS live on the real database before the presentation. Design an
   - Agent pytest: 28 passed, 3 expected failures (known defects). Web lint and build, API lint and build, ruff: pass.
 - **Already failing on team-dev before the merge:** the route-policy unit test (fixed by listing `develop`'s auth routes with their reasons) and the report-only CI job "Dependency audit".
 - **Follow-up (later, own commit):** sign out existing sessions after a password change. `develop` already refuses refresh tokens issued before `passwordChangedAt`; access tokens should get the same check.
+
+### Main database emptied by the integration tests, and restored (2026-12-13/14)
+- **What happened (DEF-55):** from about 23:37 UTC on 2026-12-13, running the API integration suite on the laptop truncated every table on the main database and refilled it with test data. `PrismaService` connects with `SYSTEM_DATABASE_URL`, which the test setup never set, so Prisma took it from `apps/api/.env` (main). The test "hang" seen earlier was this suite working over the network to main.
+- **Recovery (owner):** Neon point-in-time restore of main to 23:00 UTC; Neon kept the emptied state as a backup branch. Checked read-only afterwards: every organization's users, servers, incidents, alerts and rules match the evaluation branch; the demo organization has 14,306 events (14,293 on the branch at 12:59 UTC). The agents had stopped at 19:30 UTC, so no metrics were lost.
+- **Fix:** `d7acc3d` on `rag-r1`, copied to `develop` as `a8b803f` and pushed (CI green): tests never load `apps/api/.env`, every database variable must be local, `resetDatabase()` empties only a database holding the run's marker, and a host check runs before every test command. The AI service tests no longer load their `.env` either (`8c0c084`). Strict database rules are in CLAUDE.md.
+
+### Assistant hardening, R1 (2026-12-14, branch `rag-r1`)
+- **Commits:**
+  - `0ba3064` pooled connections, one-statement retrieval (D34)
+  - `0899153` timeout, token cap, retrieval-only fallback (D35; DEF-27, K20)
+  - `8fb6056` untrusted evidence, plain declines (D36; DEF-25)
+  - `1fff7b4` masking of emails and secrets (D36)
+  - `7ec50bb` API: question length and rate limits, timeouts, reindex for owners and admins (DEF-26 in part)
+  - `5f5f24d` batched reindex
+  - `57022f3` one structured log line per question
+  - `9152695` Assistant page shows the fallback notice and hides reindex from other roles
+  - `884e14d` regression check adapted to the pooled retrieval, ground truth read-only
+- **Tests:** AI service 418 passed, 3 skipped (frozen-equivalence tests, by design), with the `rls-test` class run separately: 5/5 on the branch as the restricted role. API unit 93/93, API integration 364/364 (local PGlite), web type check and lint pass.
+- **Measurements:**
+  - Retrieval on the evaluation branch returned exactly the frozen copy's incidents, in order, for all 46 dev turns.
+  - Retrieval median 0.66–0.98 s over three rounds of the 46 dev questions (connect plus three queries: 2.9 s). In the regression check on main: 0.74–0.77 s median.
+  - About 3,100–3,600 tokens per answered question.
+- **Regression check on main (2026-12-14, restricted role, read-only, 2 × 7 rounds of the 6 demo questions):** **inconclusive.** Only 21 of 84 answers came from the model; the rest were the fallback, because the live key is also evaluation key A and its daily token allowance was mostly used by the R0 runs (K21). Of the 21 model answers, the automatic checks passed for `lstm_today` 4/4, `high_cpu_today` 2/2, `ssh_bruteforce` 2/2, `server01_morning` 1/4, `open_now` 0/3 (the INVESTIGATING incident is left out) and `no_heartbeat` 0/6 (the agents and the API were off, so three servers still showed ONLINE, and the assistant only named servers with incidents instead of saying it can't see heartbeats). Results: `eval_rag/results/regression-20261214T012604Z.json` and `…T014935Z.json`. Owner's pass/fail is still needed before `rag-r1` is merged.
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.

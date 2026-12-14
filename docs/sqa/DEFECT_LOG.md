@@ -26,9 +26,9 @@ converted into a normal regression test.
 |---|---|---|---|---|---|
 | Critical | 3 | 1 | 0 | 2 (DEF-01, DEF-38) | 0 |
 | High | 7 | 6 | 0 | 1 (DEF-02) | 0 |
-| Medium | 27 | 20 | 3 (DEF-12, DEF-18, DEF-29) | 4 | 0 |
+| Medium | 27 | 22 | 4 (DEF-12, DEF-18, DEF-26, DEF-29) | 1 | 0 |
 | Low | 18 | 11 | 0 | 7 | 0 |
-| **Total** | **55** | **38** | **3** | **14** | **0** |
+| **Total** | **55** | **40** | **4** | **11** | **0** |
 
 "Fixed" = the fix is a commit on `team-dev` and its proof test passes (or, for UI-only
 fixes, code review, because the frontend has no test runner yet). "Live" in the evidence
@@ -62,9 +62,9 @@ column means the defect was also observed on the running system (`main`, system 
 | DEF-22 | Low | API | Cross-org toggle/status updates answer 200 `{count: 0}` instead of 404 (data is safe) | TENANT-019 | **Fixed** `a37d689` (incidents), `fa60ab3` (rules) — TENANT-019 passes |
 | DEF-23 | Low | Auth | Accepting an invitation for an e-mail that registered meanwhile → 500 (unhandled unique constraint) | AUTH-044 | Open |
 | DEF-24 | Medium | AI service | The AI service has no authentication and trusts any `organizationId`; isolation depends entirely on it never being network-reachable | AI-API-004; **live** (answered an arbitrary org with no credentials) | **Fixed** `0f39830`, `94e71d2` — shared secret, fail-closed; AI-API-004, SEC-AI-001..003 pass |
-| DEF-25 | Medium | RAG | Indirect prompt injection: attacker-controlled text (e.g. a sudo command line) reaches the LLM prompt with no delimiting or instruction to ignore embedded instructions | RAG-U08 | Open (RAG/LLM changes on hold) |
-| DEF-26 | Medium | Reliability | No timeout on AI-service calls; if it hangs, the rule-engine tick waits forever and later detections stall | anomaly.service.spec | Open (not in the approved scope) |
-| DEF-27 | Medium | RAG | An LLM provider outage surfaces as an unhandled 500 instead of a graceful message; the chat shows "Internal server error" | RAG-U07, rag.service.spec; **live ST-11** | Open (RAG/LLM changes on hold) |
+| DEF-25 | Medium | RAG | Indirect prompt injection: attacker-controlled text (e.g. a sudo command line) reaches the LLM prompt with no delimiting or instruction to ignore embedded instructions | RAG-U08 | **Fixed** `8fb6056` — incident text is sent as untrusted, escaped evidence and a system rule says to ignore instructions inside it; emails and secrets are masked (`1fff7b4`). RAG-U08 passes |
+| DEF-26 | Medium | Reliability | No timeout on AI-service calls; if it hangs, the rule-engine tick waits forever and later detections stall | anomaly.service.spec | **Partly fixed** `7ec50bb`: the API's assistant calls time out (30 s for a question, 5 min for a reindex; 503 with a clear message). The anomaly-score calls (`anomaly.service.ts`) still have no timeout |
+| DEF-27 | Medium | RAG | An LLM provider outage surfaces as an unhandled 500 instead of a graceful message; the chat shows "Internal server error" | RAG-U07, rag.service.spec; **live ST-11** | **Fixed** `0899153` — an error, timeout, rate limit, empty or cut-off answer gives a retrieval-only answer with a notice the Assistant page shows (`9152695`). RAG-U07 passes; seen working live in the R1 regression check (rate limit) |
 | DEF-28 | Low | ML | Training with too little history crashes with `TypeError: Expected state_dict to be dict-like` instead of a clear message | ML-TRN-003 | **Fixed** `60d0fcd` — ML-TRN-003 passes |
 | DEF-29 | Medium | Agent | SSH agent gaps: failed sudo attempts reported as executed commands; public-key logins/failures not parsed; fixed `/var/log/auth.log` path (absent on RHEL, Debian 12); log rotation not handled | AGENT-SSH-020..022 (first three) | **Partly fixed** `95d07f5`: refused sudo attempts are reported as FAILURE (AGENT-SSH-020). Key-based logins (AGENT-SSH-021, 022), log path and rotation still open |
 | DEF-30 | Low | Test code | Two spec files imported `describe` from `node:test`, shadowing Jest's | ran suite | **Fixed** `6c27fd8` |
@@ -99,5 +99,5 @@ column means the defect was also observed on the running system (`main`, system 
 1. DEF-01, DEF-02 (rotate secrets — minutes; placeholders in `.env.example`).
 2. DEF-38, DEF-39, DEF-40, DEF-31 — dependency changes, prepared in cycle 1, waiting for approval.
 3. DEF-13, DEF-12 (rest) — login throttling and refresh-token rotation (needs a small design decision: limits, token store).
-4. DEF-26, DEF-27, DEF-25 — AI-service timeouts and RAG/LLM hardening (on hold).
+4. DEF-26 (rest) — a timeout on the anomaly-score calls to the AI service.
 5. DEF-23, DEF-29 (rest), DEF-35, DEF-44, DEF-45.
