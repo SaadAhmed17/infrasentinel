@@ -273,8 +273,8 @@ model IncidentEmbedding {
 
 // The assistant's searchable knowledge (one row per incident, rule or runbook chunk), written by
 // the AI service's indexer. content is already redacted. organizationId is NULL only for shared
-// runbooks. Row-level security, the source-type checks and the HNSW vector index are in the
-// migration's SQL (20261214120000_add_knowledge_documents).
+// runbooks. Row-level security and the source-type checks are in the migration's SQL
+// (20261214120000_add_knowledge_documents). No vector index: search is an exact scan (D37).
 model KnowledgeDocument {
   id             String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
   organizationId String?

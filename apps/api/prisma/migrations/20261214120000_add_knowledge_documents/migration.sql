@@ -56,10 +56,11 @@ ALTER TABLE "public"."KnowledgeDocument"
   ADD CONSTRAINT "KnowledgeDocument_shared_only_runbooks_check"
     CHECK (("sourceType" = 'RUNBOOK') = ("organizationId" IS NULL));
 
--- Nearest neighbours by cosine distance. Searches that also filter (row-level security, time,
--- servers) set hnsw.iterative_scan (pgvector 0.8) so a filter cannot cut the top k short.
-CREATE INDEX "KnowledgeDocument_embedding_hnsw_idx" ON "public"."KnowledgeDocument"
-  USING hnsw ("embedding" vector_cosine_ops);
+-- No vector index: nearest-neighbour search is an exact scan, which is always correct and takes
+-- under 1 ms at this size. An HNSW index was tested on the rls-test branch and dropped: without
+-- hnsw.iterative_scan, a filtered search (e.g. rules only) returned fewer than k rows. Add one in
+-- its own migration only if the table grows to tens of thousands of rows, together with
+-- hnsw.iterative_scan in the retrieval code.
 
 -- Row-level security for the restricted role (as in 20261212200100_enable_row_level_security).
 -- An organization reads its own rows and the shared runbooks. It writes only its own rows: an
