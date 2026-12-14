@@ -1,6 +1,6 @@
 # LSTM anomaly detection
 
-The LSTM autoencoder learned what normal metric patterns look like for the servers. An anomaly incident means a server's recent readings were reconstructed badly: the reconstruction error was above the model's threshold. It flags unusual combinations or trends, not one metric over a fixed limit. Anomaly incidents are resolved automatically when the readings look normal again.
+The LSTM autoencoder learned what normal metric patterns look like for the servers. An anomaly incident means a server's recent readings were reconstructed badly: the reconstruction error was above the model's threshold. It flags unusual combinations or trends, not one metric over a fixed limit. Only servers that are ONLINE are checked.
 
 ## Check
 
@@ -16,5 +16,5 @@ The LSTM autoencoder learned what normal metric patterns look like for the serve
 
 ## Resolve and record
 
-- The incident resolves itself when the readings return to normal; set it to RESOLVED yourself once the cause is understood.
+- An OPEN incident of this kind resolves itself once the readings have looked normal for 10 minutes (not in the first 10 minutes after the InfraSentinel API starts). An incident set to INVESTIGATING is not closed automatically: set it to RESOLVED yourself once the cause is understood.
 - Record the cause. Repeated false alarms from a regular job are useful feedback for the model's threshold.

@@ -1,6 +1,6 @@
 # High CPU, memory or disk usage
 
-A server's CPU, memory or disk usage stays above a metric-threshold rule's limit (for example CPU above 80 % for 60 seconds). The agent sends these readings every 10 seconds. Metric-threshold incidents are resolved automatically when the value falls back below the limit.
+A server's CPU, memory, disk, load or process count stays beyond a metric-threshold rule's limit for the rule's whole duration: every reading in that time must break the limit, so one short spike is not enough. For example, the project's own "High CPU alert" rule fires when CPU stays above 80 % for 100 seconds, and its "High Memory Alert" when memory stays above 90 % for 60 seconds; your organization's rules may use other values, and the alert shows the value and the threshold. The agent sends readings every 10 seconds and the rules are checked every 30 seconds.
 
 ## Check
 
@@ -18,5 +18,6 @@ A server's CPU, memory or disk usage stays above a metric-threshold rule's limit
 
 ## Resolve and record
 
-- The incident resolves itself when the value returns below the threshold. Set it to RESOLVED yourself only once the cause is handled.
+- An OPEN incident of this kind resolves itself once the condition has been clear for 10 minutes: the alert closes when the value has stayed back within the limit for 10 minutes, and the incident closes when all its alerts are closed. Nothing is closed this way in the first 10 minutes after the InfraSentinel API starts.
+- An incident set to INVESTIGATING is not closed automatically: set it to RESOLVED yourself once the cause is handled.
 - Write down the cause and what was changed, so a repeat can be recognised.

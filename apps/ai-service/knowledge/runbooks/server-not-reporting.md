@@ -1,6 +1,6 @@
 # Server not reporting (missing heartbeat)
 
-A server stopped sending heartbeats. The agent normally reports every 10 seconds; the platform marks a server OFFLINE after about 60 seconds without one, and a heartbeat-missing rule opens an incident. Heartbeat incidents are resolved automatically when the server reports again.
+A server stopped sending data. The agent normally reports every 10 seconds. The platform shows the server OFFLINE after 60 seconds without a report (checked every 30 seconds, so within about 90 seconds; the setting SERVER_OFFLINE_AFTER_SECONDS changes it). Separately, a heartbeat-missing rule opens an incident when the last report is older than the rule's duration; for example, the project's own "Critical Service Crash" rule uses 120 seconds.
 
 ## Check
 
@@ -16,5 +16,6 @@ A server stopped sending heartbeats. The agent normally reports every 10 seconds
 
 ## Resolve and record
 
-- When the server reports again, it shows ONLINE and the incident resolves itself.
+- When the server reports again, it shows ONLINE straight away. The OPEN incident resolves itself once the server has been reporting for 10 minutes (not in the first 10 minutes after the InfraSentinel API starts).
+- An incident set to INVESTIGATING is not closed automatically: set it to RESOLVED yourself.
 - Write down why it stopped reporting. Planned maintenance should be announced so the incident is expected.
