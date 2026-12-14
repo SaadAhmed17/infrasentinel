@@ -181,6 +181,7 @@ class Route:
     metric_fields: list[str] = field(default_factory=list)
     event_types: list[str] = field(default_factory=list)
     aggregate: str | None = None  # count, avg, max, min, duration
+    above: float | None = None  # "above 81%": time spent above this value
     decline: str | None = None  # not_recorded, action_request, future
 
     @property
@@ -369,6 +370,10 @@ def _find_filters(r: Route, catalog: Catalog) -> None:
         r.aggregate = "min"
     if _has(r"\bhow long\b|\bfor how many minutes\b|\bduration\b", t):
         r.aggregate = "duration"
+    m = re.search(r"\b(?:above|over|exceeded|exceeding|more than|greater than|higher than)\s+(?:the\s+)?"
+                  r"(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)", t)
+    if m and float(m.group(1)) <= 100:
+        r.above = float(m.group(1))
 
 
 # Things InfraSentinel never records: a plain decline, no tools, no LLM.

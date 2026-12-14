@@ -119,6 +119,8 @@ def test_status_severity_rule_and_metric_filters():
     assert r("network traffic on InfraServer01 today").metric_fields == ["NETWORK_IN", "NETWORK_OUT"]
     assert [x.name for x in r("incidents raised by the SSH Brute-Force Detection rule").rules] == [
         "SSH Brute-Force Detection"]
+    assert r("for how long was the CPU above 81% today").above == 81.0
+    assert r("cpu above 81 percent").above == 81.0 and r("more than 3 failed logins").above is None
 
 
 def test_event_types_follow_ssh_dashboard_and_outcome():
