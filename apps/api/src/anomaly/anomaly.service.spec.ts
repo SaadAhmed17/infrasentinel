@@ -1,6 +1,5 @@
 import { Logger } from '@nestjs/common';
 import { AnomalyService } from './anomaly.service';
-import { knownDefect } from '../../test/helpers/known-defect';
 
 // The rule engine awaits this client on every tick, so its failure behaviour
 // decides whether an AI-service problem degrades one detection or all of them.
@@ -89,31 +88,26 @@ describe('AnomalyService (AI service client)', () => {
     await expect(service.getAnomalyScore('s1')).resolves.toBeNull();
   });
 
-  knownDefect(
-    'DEF-26',
-    'gives up within 5 seconds when the AI service hangs (the rule engine must not stall)',
-    async () => {
-      // A hanging AI service: like real fetch, the request only ends if aborted.
-      fetchSpy.mockImplementation(
-        (_url: string, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener('abort', () =>
-              reject(
-                new DOMException('The operation timed out.', 'TimeoutError'),
-              ),
-            );
-          }),
-      );
+  it('gives up within 5 seconds when the AI service hangs (DEF-26: the rule engine must not stall)', async () => {
+    // A hanging AI service: like real fetch, the request only ends if aborted.
+    fetchSpy.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(
+              new DOMException('The operation timed out.', 'TimeoutError'),
+            ),
+          );
+        }),
+    );
 
-      const outcome = await Promise.race([
-        service.getAnomalyScore('s1').then(() => 'settled'),
-        new Promise((resolve) =>
-          setTimeout(() => resolve('still waiting'), 5500),
-        ),
-      ]);
+    const outcome = await Promise.race([
+      service.getAnomalyScore('s1').then(() => 'settled'),
+      new Promise((resolve) =>
+        setTimeout(() => resolve('still waiting'), 5500).unref(),
+      ),
+    ]);
 
-      expect(outcome).toBe('settled');
-    },
-    10_000,
-  );
+    expect(outcome).toBe('settled');
+  }, 10_000);
 });
