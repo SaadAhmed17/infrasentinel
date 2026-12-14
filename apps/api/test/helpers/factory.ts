@@ -1,8 +1,17 @@
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
-import { Organization, Prisma, Role, Rule, Server, User } from '@prisma/client';
+import {
+  Organization,
+  Prisma,
+  PrismaClient,
+  Role,
+  Rule,
+  Server,
+  User,
+} from '@prisma/client';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { assertTestDatabase } from '../setup/database-guard';
 
 export const TEST_PASSWORD = 'Correct-Horse-9';
 // Cost factor 4 keeps the suite fast; production uses 10. Only speed differs.
@@ -135,7 +144,11 @@ export async function createIncidentWithAlert(
   return { rule, incident, alert };
 }
 
-export async function resetDatabase(prisma: PrismaService): Promise<void> {
+// Empties every table, but only after checking that this connection is the
+// run's own test database (DEF-55): it refuses anything else, the main database
+// included, whatever URL the client was given.
+export async function resetDatabase(prisma: PrismaClient): Promise<void> {
+  await assertTestDatabase(prisma);
   await prisma.$executeRawUnsafe(
     'TRUNCATE "IncidentEmbedding", "Alert", "Incident", "Metric", "Event", "Rule", "Server", "Invitation", "User", "Organization" CASCADE',
   );

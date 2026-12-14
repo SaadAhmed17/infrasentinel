@@ -24,11 +24,11 @@ converted into a normal regression test.
 
 | Severity | Total | Fixed | Partly fixed | Open | Not applicable |
 |---|---|---|---|---|---|
-| Critical | 2 | 0 | 0 | 2 (DEF-01, DEF-38) | 0 |
+| Critical | 3 | 1 | 0 | 2 (DEF-01, DEF-38) | 0 |
 | High | 7 | 6 | 0 | 1 (DEF-02) | 0 |
 | Medium | 27 | 20 | 3 (DEF-12, DEF-18, DEF-29) | 4 | 0 |
 | Low | 18 | 11 | 0 | 7 | 0 |
-| **Total** | **54** | **37** | **3** | **14** | **0** |
+| **Total** | **55** | **38** | **3** | **14** | **0** |
 
 "Fixed" = the fix is a commit on `team-dev` and its proof test passes (or, for UI-only
 fixes, code review, because the frontend has no test runner yet). "Live" in the evidence
@@ -92,6 +92,7 @@ column means the defect was also observed on the running system (`main`, system 
 | DEF-52 | Medium | Auth | Forgot password answered "check your e-mail" even when no mail server was configured, so no e-mail ever arrived and nothing said why (reported by a team member) | forgot-password.spec | **Fixed** `d66c3e4` — the user is told (503) and the SMTP connection is checked at startup |
 | DEF-53 | Medium | SIEM | Deleting a rule also deleted all of its alerts, so its incidents lost their evidence and the security history of what was detected disappeared with the rule | REG-060 | **Fixed** `aaa41f6` — rules are soft-deleted; REG-060 passes |
 | DEF-54 | Medium | ML | The thresholds saved with the team's trained models (shared outside Git) are about 1.5 × the 99th percentile of validation error, while `train.py` uses the 95th percentile. Measured: the stored thresholds give almost no false alarms but miss CPU and memory spikes; the code's rule catches most spikes but gives about 144 false alarms per server per day | analysis of the shared model files | **Fixed** (2026-10-08): `train.py` uses the 99th percentile, chosen by measurement (benchmark F1 0.890, FPR 1.2%, meets Q6; about 29 instead of 144 flagged normal windows per server per day on the team's data); ML-TRN-002 passes; InfraServer01–03 retrained with it. See ML_VALIDATION.md |
+| DEF-55 | Critical | Test code / Data | Running the API integration suite on a developer laptop emptied the **main (production) database**: from about 23:37 UTC on 2026-12-13 its reset step truncated every table on main and refilled it with test data. Cause: `global-setup.ts` pointed only `DATABASE_URL` at the test database, but `PrismaService` connects with `SYSTEM_DATABASE_URL` first, and Prisma had copied that variable in from `apps/api/.env` (main, owner role) as soon as `@prisma/client` was loaded; the cloud-URL guard checked `DATABASE_URL` only. CI was not affected (it has no `.env`). Recovery: Neon point-in-time restore of main to 23:00 UTC (done by the owner on 2026-12-14); row counts checked read-only against the evaluation branch | live incident 2026-12-13; database-guard.int-spec | **Fixed** — tests never load `apps/api/.env`; every database variable must be local and is pointed at the test database; `resetDatabase()` empties only a database holding this run's marker; a host check runs before every test command. database-guard.int-spec (13 tests) passes |
 
 ## Suggested fix order (what is left)
 

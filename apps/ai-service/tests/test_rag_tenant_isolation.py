@@ -55,8 +55,12 @@ def _load_test_db():
     if not system_url or not protected:
         raise RuntimeError(".env.rls-test must set SYSTEM_DATABASE_URL and PROTECTED_DB_HOST")
     rag_url = env.get("DATABASE_URL") or system_url
+    # Compare Neon endpoints, so main's pooler and direct hosts are both refused.
+    def endpoint(host):
+        return host.lower().split(".")[0].removesuffix("-pooler")
+
     for url in (system_url, rag_url):
-        if not _host(url) or _host(url) == protected:
+        if not _host(url) or endpoint(_host(url)) == endpoint(protected):
             raise RuntimeError("Refusing to run: a URL in .env.rls-test points at the main database")
     return system_url, rag_url
 
@@ -77,6 +81,24 @@ def _import_rag():
         else:
             sys.modules["sentence_transformers"] = saved
     return rag
+
+
+def test_main_database_is_refused_through_its_pooler_or_direct_host(tmp_path, monkeypatch):
+    """Both host forms of the protected (main) endpoint are refused, without connecting."""
+    main_pooler = "ep-main-db-pooler.c-4.us-east-1.aws.neon.tech"
+    main_direct = "ep-main-db.c-4.us-east-1.aws.neon.tech"
+    branch = "postgresql://owner:pw@ep-test-branch-pooler.c-4.us-east-1.aws.neon.tech/neondb"
+    for protected, used in ((main_pooler, main_direct), (main_direct, main_pooler), (main_pooler, main_pooler)):
+        env_file = tmp_path / ".env.rls-test"
+        env_file.write_text(f"PROTECTED_DB_HOST={protected}\nSYSTEM_DATABASE_URL={branch}\n"
+                            f"DATABASE_URL=postgresql://app:pw@{used}/neondb\n", encoding="utf-8")
+        monkeypatch.setattr(sys.modules[__name__], "ENV_FILE", str(env_file))
+        try:
+            _load_test_db()
+        except RuntimeError as error:
+            assert "main database" in str(error)
+        else:
+            raise AssertionError(f"{used} was not refused (protected: {protected})")
 
 
 TEST_DB = _load_test_db()
