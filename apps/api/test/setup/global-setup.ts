@@ -1,9 +1,20 @@
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
 import { promisify } from 'util';
 import * as path from 'path';
 import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import {
+  API_DATABASE_VARIABLES,
+  TEST_DATABASE_TOKEN,
+  hideApiEnvFile,
+  hostOf,
+  markerSql,
+  refuseNonLocalDatabases,
+} from './database-guard';
 
 // Runs once before the whole integration run.
 //
@@ -15,7 +26,15 @@ import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 //
 // Either way the schema comes from `prisma migrate deploy`, i.e. the project's
 // real migration history, never a hand-written test schema.
+//
+// Integration tests TRUNCATE every table, so before anything starts or connects
+// (DEF-55, see database-guard.ts): apps/api/.env is hidden, any database variable
+// that is not local stops the run, and then every database variable the API
+// reads is pointed at the test database.
 export default async function globalSetup() {
+  hideApiEnvFile();
+  refuseNonLocalDatabases(process.env, 'the environment');
+
   let databaseUrl = process.env.TEST_DATABASE_URL;
 
   if (!databaseUrl) {
@@ -33,13 +52,14 @@ export default async function globalSetup() {
     (globalThis as Record<string, unknown>).__PGLITE__ = { db, server };
   }
 
-  // Safety net: integration tests TRUNCATE every table. Refuse to run against
-  // anything that looks like a shared/cloud database.
-  if (/neon\.tech|amazonaws|supabase|render\.com/i.test(databaseUrl)) {
-    throw new Error(
-      'Refusing to run destructive integration tests against a cloud database.',
-    );
-  }
+  // Worker processes are spawned after globalSetup and inherit these.
+  for (const name of API_DATABASE_VARIABLES) process.env[name] = databaseUrl;
+  refuseNonLocalDatabases(process.env, 'the test settings');
+  console.log(
+    `\nIntegration tests use a local test database: ${API_DATABASE_VARIABLES.map(
+      (name) => `${name} -> ${hostOf(databaseUrl)}`,
+    ).join(', ')}`,
+  );
 
   const prismaCli = path.join(
     path.dirname(require.resolve('prisma/package.json')),
@@ -48,15 +68,32 @@ export default async function globalSetup() {
   );
   // Must be async: PGlite serves connections from THIS process's event loop,
   // so a blocking (sync) child process call would deadlock the migration.
-  await promisify(execFile)(
-    process.execPath,
-    [prismaCli, 'migrate', 'deploy'],
-    {
+  // The Prisma CLI reads the database from DATABASE_URL, set above.
+  const prisma = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [prismaCli, ...args], {
       cwd: path.resolve(__dirname, '..', '..'),
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-    },
-  );
+      env: { ...process.env },
+    });
+  await prisma('migrate', 'deploy');
 
-  // Worker processes are spawned after globalSetup and inherit this.
-  process.env.DATABASE_URL = databaseUrl;
+  // resetDatabase() empties a database only if it holds this run's marker.
+  const token = randomUUID();
+  const sqlFile = path.join(
+    os.tmpdir(),
+    `infrasentinel-test-marker-${token}.sql`,
+  );
+  fs.writeFileSync(sqlFile, markerSql(token));
+  try {
+    await prisma(
+      'db',
+      'execute',
+      '--schema',
+      'prisma/schema.prisma',
+      '--file',
+      sqlFile,
+    );
+  } finally {
+    fs.rmSync(sqlFile, { force: true });
+  }
+  process.env[TEST_DATABASE_TOKEN] = token;
 }

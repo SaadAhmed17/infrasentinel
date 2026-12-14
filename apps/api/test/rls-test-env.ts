@@ -10,20 +10,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-
-function readEnvFile(file: string): Record<string, string> {
-  const values: Record<string, string> = {};
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (!match || line.trimStart().startsWith('#')) continue;
-    values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2');
-  }
-  return values;
-}
-
-function hostOf(url: string): string {
-  return /@([^/?:]+)/.exec(url)?.[1] ?? '';
-}
+import { hostOf, readEnvFile, sameEndpoint } from './setup/database-guard';
 
 const apiDir = path.join(__dirname, '..');
 const testEnvFile =
@@ -47,8 +34,9 @@ for (const [name, url] of [
   ['SYSTEM_DATABASE_URL', systemUrl],
   ['DATABASE_URL', appUrl],
 ]) {
+  // Compares endpoints, so main's pooler and direct hosts are both refused (DEF-55).
   const host = hostOf(url);
-  if (!host || host === protectedHost) {
+  if (!host || sameEndpoint(host, protectedHost)) {
     throw new Error(
       `Refusing to run: ${name} in .env.rls-test points at the protected (main) database.`,
     );
