@@ -18,6 +18,7 @@ model Organization {
   servers     Server[]
   rules       Rule[]
   incidents   Incident[]
+  knowledgeDocuments KnowledgeDocument[]
 }
 
 enum ServerStatus {
@@ -268,4 +269,37 @@ model IncidentEmbedding {
   createdAt      DateTime @default(now())
 
   @@index([organizationId])
+}
+
+// The assistant's searchable knowledge (one row per incident, rule or runbook chunk), written by
+// the AI service's indexer. content is already redacted. organizationId is NULL only for shared
+// runbooks. Row-level security, the source-type checks and the HNSW vector index are in the
+// migration's SQL (20261214120000_add_knowledge_documents).
+model KnowledgeDocument {
+  id             String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  organizationId String?
+  organization   Organization?              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceType     String // INCIDENT | RULE | RUNBOOK (checked in SQL)
+  sourceId       String
+  chunkIndex     Int                        @default(0)
+  title          String
+  content        String
+  contentHash    String
+  docVersion     Int
+  embeddingModel String
+  embedding      Unsupported("vector(384)")
+  tsv            Unsupported("tsvector")
+  serverIds      String[]                   @default([])
+  ruleTypes      String[]                   @default([])
+  identifiers    String[]                   @default([])
+  severity       String?
+  status         String?
+  occurredAt     DateTime?
+  indexedAt      DateTime                   @default(now())
+
+  @@unique([sourceType, sourceId, chunkIndex])
+  @@index([organizationId, sourceType, occurredAt])
+  @@index([tsv], type: Gin)
+  @@index([identifiers], type: Gin)
+  @@index([serverIds], type: Gin)
 }
