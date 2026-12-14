@@ -70,7 +70,7 @@ def _import_rag():
     fake = types.ModuleType("sentence_transformers")
     vector = [1.0] + [0.0] * 383
     fake.SentenceTransformer = lambda _name: mock.Mock(
-        encode=lambda _t: mock.Mock(tolist=lambda: list(vector)))
+        encode=lambda t: [list(vector) for _ in t] if isinstance(t, list) else mock.Mock(tolist=lambda: list(vector)))
     saved = sys.modules.get("sentence_transformers")
     sys.modules["sentence_transformers"] = fake
     try:

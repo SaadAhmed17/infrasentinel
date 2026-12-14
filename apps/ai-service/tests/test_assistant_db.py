@@ -249,6 +249,49 @@ def test_the_same_connection_is_reused_for_the_next_question(pooled):
     assert again is first and not first.closed
 
 
+def test_reindex_embeds_every_incident_with_its_alerts_in_time_order(pooled):
+    from psycopg2.extras import Json
+
+    org = f"org-{uuid.uuid4().hex[:8]}"
+    conn = psycopg2.connect(pooled)
+    with conn, conn.cursor() as cur:
+        cur.execute('INSERT INTO "Organization" (id, name) VALUES (%s, %s)', (org, org))
+        cur.execute('INSERT INTO "Server" (id, name, "apiKey", "organizationId") VALUES (%s, %s, %s, %s)',
+                    (f"{org}-s", "InfraServer01", f"isk_{uuid.uuid4().hex}", org))
+        cur.execute('INSERT INTO "Rule" (id, name, "ruleType", severity, "isActive", "organizationId") '
+                    "VALUES (%s, 'High CPU', 'HEARTBEAT_MISSING', 'HIGH', false, %s)", (f"{org}-r", org))
+        for n in range(3):
+            cur.execute('INSERT INTO "Incident" (id, title, severity, status, "organizationId", "createdAt") '
+                        "VALUES (%s, %s, 'HIGH', 'OPEN', %s, %s)",
+                        (f"{org}-i{n}", f"incident {n}", org, AS_OF - timedelta(hours=n)))
+        # incident 0: two alerts inserted newest first; incident 2: none
+        for a, minutes in (("late", 30), ("early", 10)):
+            cur.execute('INSERT INTO "Alert" (id, "ruleId", "serverId", "incidentId", details, "createdAt") '
+                        "VALUES (%s, %s, %s, %s, %s, %s)",
+                        (f"{org}-a-{a}", f"{org}-r", f"{org}-s", f"{org}-i0", Json({"which": a}),
+                         AS_OF + timedelta(minutes=minutes)))
+        cur.execute('INSERT INTO "Alert" (id, "ruleId", "serverId", "incidentId", details) VALUES (%s, %s, NULL, %s, %s)',
+                    (f"{org}-a-x", f"{org}-r", f"{org}-i1", Json({"which": "x"})))
+    conn.close()
+
+    assert rag.reindex_organization(org) == {"indexed": 3}
+    assert rag.reindex_organization(org) == {"indexed": 3}  # upserts, never duplicates
+    conn = psycopg2.connect(pooled)
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT "incidentId", content FROM "IncidentEmbedding" WHERE "organizationId" = %s', (org,))
+            stored = dict(cur.fetchall())
+    finally:
+        conn.close()
+    assert sorted(stored) == [f"{org}-i0", f"{org}-i1", f"{org}-i2"]
+    first = stored[f"{org}-i0"]
+    assert first.index('"which": "early"') < first.index('"which": "late"')
+    assert "on server InfraServer01" in first
+    assert "Alert from rule 'High CPU': " in stored[f"{org}-i1"]  # no server
+    assert "Alert" not in stored[f"{org}-i2"] and "Incident: incident 2" in stored[f"{org}-i2"]
+    assert _org_setting_on_a_pooled_connection(pooled) in (None, "")
+
+
 def _org_setting_on_a_pooled_connection(url):
     conn = db._take(url)
     try:

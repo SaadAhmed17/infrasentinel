@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timezone
 
 import numpy as np
+import psycopg2.extras
 from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
@@ -177,55 +178,53 @@ def reindex_organization(organization_id: str) -> dict:
     return {"indexed": indexed_count}
 
 
+# Every incident of the organization with its alerts, in one query: reindexing used to send two
+# queries and one upsert per incident (about 3 round trips each, roughly 0.2 s apiece to Neon).
+# Alerts are in a fixed order (time, then id) so a summary is the same on every reindex.
+REINDEX_SQL = """
+SELECT i.id, i.title, i.severity, i.status, i."createdAt", r.name, s.name, a.details
+FROM "Incident" i
+LEFT JOIN ("Alert" a JOIN "Rule" r ON a."ruleId" = r.id) ON a."incidentId" = i.id
+LEFT JOIN "Server" s ON a."serverId" = s.id
+WHERE i."organizationId" = %s
+ORDER BY i."createdAt", i.id, a."createdAt", a.id
+"""
+
+UPSERT_SQL = """
+INSERT INTO "IncidentEmbedding" (id, "incidentId", "organizationId", content, embedding, "createdAt")
+VALUES %s
+ON CONFLICT ("incidentId")
+DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
+"""
+UPSERT_TEMPLATE = "(gen_random_uuid(), %s, %s, %s, %s::vector, NOW())"
+UPSERT_PAGE = 100
+
+
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    """Embed many texts in one batch (much faster than one call per text)."""
+    if not texts:
+        return []
+    return np.asarray(_embedding_model.encode(texts)).tolist()
+
+
 def _reindex_all(cur, organization_id: str) -> int:
-    cur.execute(
-        """
-        SELECT i.id, i.title, i.severity, i.status, i."createdAt"
-        FROM "Incident" i
-        WHERE i."organizationId" = %s
-        """,
-        (organization_id,),
-    )
-    incidents = cur.fetchall()
+    cur.execute(REINDEX_SQL, (organization_id,))
+    incidents: dict[str, dict] = {}
+    for incident_id, title, severity, status, created_at, rule, server, details in cur.fetchall():
+        incident = incidents.setdefault(incident_id, {
+            "fields": {"title": title, "severity": severity, "status": status, "createdAt": str(created_at)},
+            "alerts": []})
+        if rule is not None:
+            incident["alerts"].append({"rule_name": rule, "server_name": server, "details": details})
 
-    indexed_count = 0
-    for incident_row in incidents:
-        incident_id, title, severity, status, created_at = incident_row
-
-        cur.execute(
-            """
-            SELECT r.name, s.name, a.details
-            FROM "Alert" a
-            JOIN "Rule" r ON a."ruleId" = r.id
-            LEFT JOIN "Server" s ON a."serverId" = s.id
-            WHERE a."incidentId" = %s
-            """,
-            (incident_id,),
-        )
-        alert_rows = cur.fetchall()
-        alerts = [
-            {"rule_name": r[0], "server_name": r[1], "details": r[2]}
-            for r in alert_rows
-        ]
-
-        summary = build_incident_summary(
-            {"title": title, "severity": severity,
-                "status": status, "createdAt": str(created_at)},
-            alerts,
-        )
-        vector = embed_text(summary)
-
-        cur.execute(
-            """
-            INSERT INTO "IncidentEmbedding" (id, "incidentId", "organizationId", content, embedding, "createdAt")
-            VALUES (gen_random_uuid(), %s, %s, %s, %s::vector, NOW())
-            ON CONFLICT ("incidentId")
-            DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
-            """,
-            (incident_id, organization_id, summary, vector),
-        )
-        indexed_count += 1
-    return indexed_count
+    ids = list(incidents)
+    summaries = [build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in ids]
+    vectors = embed_texts(summaries)
+    psycopg2.extras.execute_values(
+        cur, UPSERT_SQL,
+        [(i, organization_id, summary, vector) for i, summary, vector in zip(ids, summaries, vectors)],
+        template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
+    return len(ids)
 
 
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:

@@ -77,7 +77,9 @@ class FakeEmbedder:
     def __init__(self, *args, **kwargs):
         pass
 
-    def encode(self, text):
+    def encode(self, text, **_kwargs):
+        if isinstance(text, list):  # a batch, as reindexing sends
+            return np.array([self.encode(t) for t in text])
         seed = int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big")
         vec = np.random.default_rng(seed).standard_normal(384)
         return vec / np.linalg.norm(vec)
