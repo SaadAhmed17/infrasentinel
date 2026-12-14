@@ -501,7 +501,33 @@ export class RuleEngineService {
         this.logger.log(
           `Incident ${incidentId} auto-resolved: all its alerts are resolved`,
         );
+        // Not awaited: alerting never waits for the AI service (D37).
+        void this.reindexAfterStatusChange(incidentId);
       }
+    }
+  }
+
+  /**
+   * Re-indexes an incident for the assistant after its status changed, so its stored document
+   * shows the new status. Fire-and-forget: indexIncident has its own short timeout and only
+   * logs a failure, and any error here is logged too, so it can never delay or break alerting.
+   */
+  private async reindexAfterStatusChange(incidentId: string): Promise<void> {
+    try {
+      const incident = await this.prisma.incident.findUnique({
+        where: { id: incidentId },
+        select: { organizationId: true },
+      });
+      if (incident) {
+        await this.ragService.indexIncident(
+          incidentId,
+          incident.organizationId,
+        );
+      }
+    } catch (err) {
+      this.logger.error(
+        `Re-indexing incident ${incidentId} after auto-resolve failed: ${String(err)}`,
+      );
     }
   }
 

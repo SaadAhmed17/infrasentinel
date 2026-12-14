@@ -107,6 +107,7 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K19 | Medium (found 2026-12-13), **fix after R0** | Auto-resolve can close heartbeat alerts after the laptop sleeps. The K15 pause is timed from the API process start, and a process that sleeps keeps its start time. Seen at 11:03:47 UTC on 2026-12-13, after the laptop had slept from 05:09: the heartbeat alerts of Hashim-Laptop and InfraServer04 (not confirmed for 6 h) were closed although both servers were still offline. New alerts followed 22 s later and new incidents at 11:05. The `pnpm dev` restart at 20:23 UTC on 12 Dec closed nothing, so restarts are covered. Not a regression from the team-dev merge: both functions are unchanged since the K15 fix (`d1b35f1`). Planned fix: time the pause from the rule engine's last successful check, not from process start. | `rule-engine.service.ts` `autoResolveClearedAlerts` |
 | K20 | **Fixed (2026-12-14, R1, `0899153`)** | Was: the live assistant didn't check for an empty model answer. gpt-oss-120b spends part of its completion tokens on reasoning; if reasoning uses all of them, `message.content` is empty. Seen in the assistant evaluation's dry run at a 2048-token cap: 2 of 46 C2 answers came back empty (`eval_rag/results/dev-C2-20261213T193146Z`). Now an empty answer or the `length` finish reason gives the retrieval-only answer with a notice (D35), with a cap of 4096. | `apps/ai-service/assistant/llm.py` |
 | K21 | **Fixed (2026-12-14, R1)** | Fix: the live `GROQ_API_KEY` is now key F, used only by the live assistant; the evaluation uses keys A–E (owner, 2026-12-14). A rate limit is retried once when Groq's `retry-after` wait still leaves 5 s of the 20 s for the answer (`assistant/llm.py`, D35). Was: since R1, a rate-limited question got the retrieval-only answer at once: the Groq SDK's own retries are off, and `assistant/llm.py` doesn't retry a rate limit (D35). Before R1 the SDK waited and retried instead. On the free tier one question uses about 3,300 tokens, and Groq also reserves the 4096-token cap when it checks the limit. Seen in the R1 regression check: 63 of 84 answers were the fallback. The main cause was that the live `GROQ_API_KEY` is the same key as evaluation key A, whose daily allowance the R0 runs had mostly used (a 2-second pace also hit the per-minute limit). Possible fixes: a live key of its own; one retry when Groq's `retry-after` fits in the 20 s budget. | `apps/ai-service/.env`, `assistant/llm.py` `GroqProvider` |
+| K22 | Low (found 2026-12-14), backlog | Unusual-access business hours are evaluated in UTC (`event.createdAt.getUTCHours()` against `businessHourStartUTC`/`EndUTC`); they should use the organization's timezone (Asia/Karachi). The draft runbook says "in UTC" until this changes. | `rule-engine.service.ts` `evaluateUnusualAccessRule` |
 
 ## Stage 2 M1 dry run (2026-12-05, InfraServer01)
 
@@ -493,6 +494,53 @@ Owner decision: RLS live on the real database before the presentation. Design an
 - **Rerun of Q1, Q2, Q5 after `407adf2` (2026-12-14 06:42–06:47 UTC, 3 rounds, 30 s pace, same terms):** the API was up and InfraServer01–03 had fresh heartbeats just before (6–14 s old) and just after (5–17 s old). 9/9 model answers, 0 fallbacks. Automatic checks: `server01_morning` 3/3, `open_now` 3/3 (INVESTIGATING included every time), `no_heartbeat` 3/3 (InfraServer04 and Hashim-Laptop). Latency median / max: total 2.9 / 3.5 s, retrieval 0.50 / 1.04 s, model 2.3 / 3.3 s, embedding 11 / 21 ms. None of the three `no_heartbeat` answers said that live server status is not visible.
 - **Owner's verdicts (2026-12-14):** Q1 pass, Q2 pass, Q3 pass, Q4 pass, Q5 pass on facts, Q6 pass. Q1 had an incident this morning, so the "only incidents inside the period asked about" rule (an empty period with earlier incidents) was not exercised. `rag-r1` approved for merge into `develop`.
 - **Known limitation:** the assistant doesn't state it can't see live server status; fixed by the server-status tool in R3. No more prompt changes for this in R1.
+
+### Knowledge store, R2 (2026-12-14, branch `rag-r2`)
+- **Status:** done, tested on `rls-test`, and on main since 2026-12-14 (the owner made the backup branch, ran the migration over the direct host, set `KNOWLEDGE_STORE=1` and pressed Reindex). The runbooks are indexed only after the team approves them (D37).
+- **Commits:**
+  - `1805825` `KnowledgeDocument` table with row-level security; the restricted role may read `Event`
+  - `dd11fcd` isolation tests for knowledge documents and events as the restricted role
+  - `b4fb03f` redacted documents for incidents, rules and runbooks
+  - `baadcc8` batched indexer: hashes, unchanged documents skipped, orphans removed
+  - `5175ca4` written next to the current index when `KNOWLEDGE_STORE=1`
+  - `2eedbbf` six draft runbooks and `index_runbooks.py`
+  - `4efe171` re-index on a status change, fire-and-forget with a 10 s timeout (DEF-18 fixed)
+  - `06c1d95` `test_rag_tenant_isolation.py` runs only with `RLS_BRANCH_TESTS=1`, plus a knowledge-store case
+  - `eb404db` HNSW index dropped from the migration
+  - `7eb6881` vectors sent as short float32 text
+  - `c0fb82e` runbooks corrected to the real rules and auto-resolve
+  - `b0856dd` the incident index skips unchanged incidents
+  - `7e42393` local retry for a PGlite connection drop in one isolation test
+  - `e30233a` docs (D37, this section, DEF-18)
+  - `5c20afe` `.gitattributes`: migration SQL kept as LF
+- **Tests:** API unit 103/103, API integration 371/371 (local PGlite, 3 runs in a row), AI service 455 passed and 8 skipped (3 frozen-model checks, 5 branch tests without the opt-in), ruff, eslint and tsc clean. On `rls-test` as the restricted role: cross-tenant and RLS policy suites 31/31, assistant isolation 7/7, both before and after the rollback test.
+- **Found and fixed during R2:**
+  - Before `06c1d95`, `test_rag_tenant_isolation.py` ran against `rls-test` on every plain `pytest` whenever `apps/api/.env.rls-test` existed. Today's earlier full runs therefore wrote (and cleaned up) test organizations on `rls-test`, an allowed target, without a host check for that file. Now it needs the opt-in, and host checks list that file's hosts whenever a run uses it.
+  - A knowledge isolation test failed about once in 10 expected errors on PGlite ("Server has closed the connection" in place of the RLS error); fixed by `7e42393`.
+- **Migration test on `rls-test`** (reset from main by the owner; Prisma over the direct host, from a folder with no `.env`):
+  - `migrate deploy` 9 s;
+  - the rollback file, run with the owner's approval, removed the table, the Event grant and the migration record, and left `IncidentEmbedding` untouched;
+  - re-applied without HNSW. Local PGlite: no Prisma drift.
+- **Backfill on `rls-test`** (13 organizations, 130 incidents, 14 live rules → 144 documents):
+  - All 144 documents built. Each one's organization matches its source; no secret-like text. As the restricted role each organization sees only its own documents, and 0 with no organization set.
+  - Time, largest organization: 89 s at first. Cause: upload at about 34 KB/s from the laptop. Now about 33 s for the first fill (old index already filled, as on main), and 4.3 s when nothing changed.
+  - About 2.4 s per organization in round trips (about 10 per organization, about 0.22 s each).
+- **HNSW test:** exact scan under 1 ms. HNSW without `iterative_scan` lost results on filtered searches (recall 0.66), so it was dropped (D37).
+- **Line endings:** the 16 checksums recorded on `rls-test` (main's 15 plus the new one) were checked. 15 were recorded from LF files and `20261006090000_add_rule_deleted_at` from a CRLF file. Prisma 6.16 `migrate status` is "up to date" with either form. `5c20afe` keeps migration SQL as LF, so 15 of the 16 checksums match on any fresh clone; the CRLF one is harmless.
+- **Read-only checks on main (2026-12-14, after the owner's migration and Reindex; restricted role `infrasentinel_app`, read-only transactions, `KNOWLEDGE_STORE=0` in the check scripts):**
+  - The role has no BYPASSRLS. With no organization set, 0 knowledge documents are visible.
+  - Demo organization: **146 documents** = 133 incidents + 13 live rules, one per incident and per live rule; 0 missing, 0 from another organization, 0 whose source is gone, 0 whose incident status differs from the incident now, 0 with secret-like text. All version 1, `all-MiniLM-L6-v2`, 384 dimensions.
+  - **Shared runbooks: 0** (none indexed yet, as intended).
+  - Not checked: other organizations' documents (the restricted role only sees an organization whose id it is given). The canary organization exists only on the evaluation branch.
+- **Regression check on main (2026-12-14, 6 demo questions, 3 rounds, 30 s pace, UTC, key F, same read-only terms):**
+  - Run 1 (10:41 UTC): automatic checks 18/18; its result file and most answers were lost when printing crashed (see below).
+  - Run 2 (10:52 UTC): `server01_morning` 3/3, `open_now` 3/3, `high_cpu_today` 3/3, `lstm_today` 3/3, `no_heartbeat` 3/3, **`ssh_bruteforce` 2/3**. The flagged answer (round 2) was lost to the same printing crash, so why it was flagged is unknown.
+  - SSH-only rerun (11:02 UTC): `ssh_bruteforce` 3/3. Round 3 hit Groq's per-minute limit and the retrieval-only fallback answered, as designed.
+  - Latency: runs 1 and 2 total median 2.4 s (max 6.2 s and 3.8 s), model 1.0–5.4 s. SSH rerun: total median 1.9 s, retrieval median 0.22 s (R1 on main: 0.50–0.77 s), embedding 18 ms.
+  - All five servers were OFFLINE (agents stopped at about 08:58 UTC), so `no_heartbeat` was only tested with every server down.
+  - **Owner's verdicts:** all 6 questions pass. The known limitation stands: the `no_heartbeat` answer still doesn't say live server status is not visible (R3).
+  - **Printing crash:** `regression.py` printed answers to the Windows console in cp1252 and wrote its result file only after printing; a narrow no-break space (U+202F) in an answer crashed it. `-X utf8` worked around it for the rerun.
+- **Next:** runbook indexing after the team's OK; then R3 (tools, including events as evidence items with their ids).
 
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.

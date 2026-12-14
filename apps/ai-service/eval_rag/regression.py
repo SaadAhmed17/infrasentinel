@@ -219,7 +219,26 @@ def print_side_by_side(report: dict):
         print(f"   {stage:18s} {v['median']:7.0f} / {v['max']:7.0f}")
 
 
+def use_utf8_output():
+    """Answers can hold characters the Windows console code page (cp1252) lacks, such as a narrow
+    no-break space; printing one crashed the R2 check on main. Print UTF-8, replacing what can't be."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):  # not a text stream that can be reconfigured
+            pass
+
+
+def write_report(report: dict) -> str:
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    path = os.path.join(RESULTS_DIR, f"regression-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(mask_deep(report), f, indent=2, ensure_ascii=False)
+    return path
+
+
 def main(argv=None):
+    use_utf8_output()
     parser = argparse.ArgumentParser(description="The 6 demo questions on the live assistant (read-only)")
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--timezone", default="UTC", help="UTC for the current assistant; Asia/Karachi for v2")
@@ -231,12 +250,9 @@ def main(argv=None):
     import rag  # the live assistant, with the service's own .env
     org_id = args.org_id or demo_org_id(rag)
     report = run(rag, org_id, args.rounds, args.timezone, args.pace)
+    path = write_report(report)  # first, so a printing problem can't lose the answers
+    print(f"written to {path}", flush=True)
     print_side_by_side(report)
-    os.makedirs(RESULTS_DIR, exist_ok=True)
-    path = os.path.join(RESULTS_DIR, f"regression-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(mask_deep(report), f, indent=2, ensure_ascii=False)
-    print(f"written to {path}")
 
 
 if __name__ == "__main__":

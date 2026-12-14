@@ -29,6 +29,9 @@ export interface RagQueryResponse {
 // every incident of the organization, so it gets longer.
 export const QUERY_TIMEOUT_MS = 30_000;
 export const REINDEX_TIMEOUT_MS = 5 * 60_000;
+// Indexing one incident (when it is created, gets alerts or changes status) takes about a second.
+// Callers never wait for it, and a short limit keeps a hanging AI service from piling up requests.
+export const INDEX_TIMEOUT_MS = 10_000;
 
 export interface RagReindexResponse {
   indexed: number;
@@ -106,7 +109,7 @@ export class RagService {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({ incidentId, organizationId }),
-        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+        signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
       });
       if (!response.ok) {
         this.logger.error(

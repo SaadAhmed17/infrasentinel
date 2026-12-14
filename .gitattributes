@@ -10,3 +10,6 @@
 *.yaml text eol=lf
 *.py text eol=lf
 *.sh text eol=lf
+# Prisma records a checksum of each migration file when it is applied: keep them byte-identical
+# on every machine (no CRLF conversion on Windows checkouts).
+apps/api/prisma/migrations/**/*.sql text eol=lf

@@ -150,6 +150,6 @@ export async function createIncidentWithAlert(
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await assertTestDatabase(prisma);
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "IncidentEmbedding", "Alert", "Incident", "Metric", "Event", "Rule", "Server", "Invitation", "User", "Organization" CASCADE',
+    'TRUNCATE "KnowledgeDocument", "IncidentEmbedding", "Alert", "Incident", "Metric", "Event", "Rule", "Server", "Invitation", "User", "Organization" CASCADE',
   );
 }

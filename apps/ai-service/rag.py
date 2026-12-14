@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
 
-from assistant import db, llm
+from assistant import db, indexer, llm
+from assistant.indexer import vector_literal
 from assistant.prompt import build_system_prompt, build_user_prompt
 from assistant.redact import redact
 
@@ -28,6 +29,10 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 RAG_DATABASE_URL = os.getenv("RAG_DATABASE_URL")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+# The knowledge store ("KnowledgeDocument", D37) is written next to "IncidentEmbedding" only when
+# KNOWLEDGE_STORE=1, so this code never fails against a database that does not have the table yet.
+# Answers still come from "IncidentEmbedding" until the new pipeline is switched on.
+KNOWLEDGE_STORE = os.getenv("KNOWLEDGE_STORE") == "1"
 
 # Besides the most similar incidents, the assistant always reads the unresolved ones and
 # those from the last RECENT_HOURS. The caps keep the prompt small (a summary is ~300 chars).
@@ -108,16 +113,6 @@ ORDER BY part, pos
 """
 
 
-def vector_literal(vector: list[float]) -> str:
-    """The question vector in pgvector's text form, each value as its shortest float32 text.
-
-    The embedding column stores float32, so the cast gives exactly the same vector as the full
-    float64 text, with about half the characters. Most of the retrieval time from Pakistan to
-    Neon is transfer, and this vector is most of what is sent."""
-    return "[" + ",".join(np.format_float_positional(np.float32(v), unique=True, trim="-")
-                          for v in vector) + "]"
-
-
 def retrieve_incidents(organization_id: str, question_vector: list[float], top_k: int = 5,
                        as_of=None) -> list[tuple]:
     """The incidents the LLM reads: the top_k most similar, every unresolved one and every one
@@ -173,11 +168,18 @@ def with_live_status(content: str, status: str) -> str:
 def reindex_organization(organization_id: str) -> dict:
     """
     Pull every incident for this org, build a summary, embed it, and store/update
-    it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates.
+    it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates, and an incident
+    whose summary has not changed is left as it is (not re-embedded). "indexed" counts every
+    incident that is now up to date.
     """
     with org_transaction(organization_id) as conn, conn.cursor() as cur:
         indexed_count = _reindex_all(cur, organization_id)
-    return {"indexed": indexed_count}
+    result = {"indexed": indexed_count}
+    knowledge = sync_knowledge(organization_id, "organization",
+                               lambda cur: indexer.sync_organization(cur, organization_id, embed_texts))
+    if knowledge is not None:
+        result["knowledge"] = knowledge
+    return result
 
 
 # Every incident of the organization with its alerts, in one query: reindexing used to send two
@@ -199,6 +201,7 @@ ON CONFLICT ("incidentId")
 DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
 """
 UPSERT_TEMPLATE = "(gen_random_uuid(), %s, %s, %s, %s::vector, NOW())"
+STORED_SUMMARIES_SQL = 'SELECT "incidentId", content FROM "IncidentEmbedding" WHERE "organizationId" = %s'
 UPSERT_PAGE = 100
 
 
@@ -219,14 +222,19 @@ def _reindex_all(cur, organization_id: str) -> int:
         if rule is not None:
             incident["alerts"].append({"rule_name": rule, "server_name": server, "details": details})
 
-    ids = list(incidents)
-    summaries = [build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in ids]
-    vectors = embed_texts(summaries)
-    psycopg2.extras.execute_values(
-        cur, UPSERT_SQL,
-        [(i, organization_id, summary, vector) for i, summary, vector in zip(ids, summaries, vectors)],
-        template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
-    return len(ids)
+    summaries = {i: build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in incidents}
+    # An incident whose stored summary is the same text is skipped: the same text gives the same
+    # vector, so its row stays exactly as it is, and nothing is embedded or uploaded for it.
+    cur.execute(STORED_SUMMARIES_SQL, (organization_id,))
+    stored = dict(cur.fetchall())
+    changed = [i for i, summary in summaries.items() if stored.get(i) != summary]
+    if changed:
+        vectors = embed_texts([summaries[i] for i in changed])
+        psycopg2.extras.execute_values(
+            cur, UPSERT_SQL,
+            [(i, organization_id, summaries[i], vector_literal(vector)) for i, vector in zip(changed, vectors)],
+            template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
+    return len(summaries)
 
 
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
@@ -313,13 +321,41 @@ def log_question(organization_id: str, timings: dict, evidence_count: int, stats
     logger.info(json.dumps(record, sort_keys=True, default=str))  # a log line never breaks a question
 
 
+def sync_knowledge(organization_id: str, scope: str, run) -> dict | None:
+    """Brings the knowledge store up to date in its own transaction, after the incident index
+    ("IncidentEmbedding") is committed. A failure here is logged and never changes what the
+    incident index did or returns. None when KNOWLEDGE_STORE is off."""
+    if not KNOWLEDGE_STORE:
+        return None
+    started = time.perf_counter()
+    record = {"event": "knowledge_sync", "scope": scope,
+              "org": hashlib.sha256(organization_id.encode()).hexdigest()[:12]}
+    try:
+        with org_transaction(organization_id) as conn, conn.cursor() as cur:
+            counts = run(cur)
+    except Exception as err:  # noqa: BLE001 - the incident index must never fail because of this
+        # Only the error type and SQLSTATE: a database message can quote a row's data.
+        record.update(ok=False, error=type(err).__name__, sqlstate=getattr(err, "pgcode", None),
+                      ms=_ms(time.perf_counter() - started))
+        logger.warning(json.dumps(record, sort_keys=True))
+        return {"error": type(err).__name__}
+    record.update(ok=True, ms=_ms(time.perf_counter() - started), **counts)
+    logger.info(json.dumps(record, sort_keys=True))
+    return counts
+
+
 def index_single_incident(incident_id: str, organization_id: str) -> dict:
     """
     Embed (or re-embed) exactly one incident. Used for auto-indexing right
-    after an incident is created, instead of a full org reindex every time.
+    after an incident is created or changes, instead of a full org reindex every time.
     """
     with org_transaction(organization_id) as conn, conn.cursor() as cur:
-        return _index_one(cur, incident_id, organization_id)
+        result = _index_one(cur, incident_id, organization_id)
+    knowledge = sync_knowledge(organization_id, "incident",
+                               lambda cur: indexer.sync_incident(cur, organization_id, incident_id, embed_texts))
+    if knowledge is not None:
+        result["knowledge"] = knowledge
+    return result
 
 
 def _index_one(cur, incident_id: str, organization_id: str) -> dict:
@@ -365,6 +401,6 @@ def _index_one(cur, incident_id: str, organization_id: str) -> dict:
         ON CONFLICT ("incidentId")
         DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
         """,
-        (incident_id, organization_id, summary, vector),
+        (incident_id, organization_id, summary, vector_literal(vector)),
     )
     return {"indexed": True, "incidentId": incident_id}
