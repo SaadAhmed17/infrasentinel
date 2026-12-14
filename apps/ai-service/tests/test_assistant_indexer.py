@@ -5,6 +5,7 @@ touches only its own scope, and what is stored is redacted and searchable. It al
 restricted role inside an organization's transaction, as the service will.
 """
 
+import os
 import random
 import re
 import uuid
@@ -244,6 +245,43 @@ def test_vectors_are_sent_in_short_form_and_stored_exactly_as_before(pg_url, mon
         conn.close()
     one = next(iter(sent.values()))
     assert len(indexer.vector_literal(one)) < 0.65 * len(full(one))
+
+
+def test_the_incident_index_skips_unchanged_incidents_and_keeps_their_rows_identical(pg_url, monkeypatch):
+    """The old index ("IncidentEmbedding") re-embeds only incidents whose summary changed. The
+    rows of the others stay byte-for-byte the same, so the evaluation fixture's fingerprint
+    (eval_rag/fixture.py) does not change when a reindex finds nothing new."""
+    monkeypatch.syspath_prepend(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_rag"))
+    import fixture
+
+    org = _seed(pg_url)
+    original = rag.embed_texts
+    embed = CountingEmbed()
+    monkeypatch.setattr(rag, "embed_texts", lambda texts: embed.texts.extend(texts) or original(texts))
+    reindex = lambda: _owner_sync(pg_url, lambda cur: rag._reindex_all(cur, org))
+
+    def snapshot():
+        def read(cur):
+            cur.execute('SELECT id, "incidentId", "organizationId", content, embedding::text, "createdAt" '
+                        'FROM "IncidentEmbedding" WHERE "organizationId" = %s ORDER BY "incidentId"', (org,))
+            rows = cur.fetchall()
+            return rows, fixture.digest_org(cur, org)
+        return _owner_sync(pg_url, read)
+
+    assert reindex() == 3 and len(embed.texts) == 3
+    rows, digest = snapshot()
+    assert len(rows) == 3
+
+    assert reindex() == 3 and len(embed.texts) == 3  # nothing embedded the second time
+    assert snapshot() == (rows, digest)
+
+    _owner_sync(pg_url, lambda cur: cur.execute(
+        "UPDATE \"Incident\" SET status = 'RESOLVED' WHERE id = %s", (f"{org}-i1",)))
+    assert reindex() == 3 and len(embed.texts) == 4  # only the changed incident
+    after, _ = snapshot()
+    assert [r for r in after if r[1] != f"{org}-i1"] == [r for r in rows if r[1] != f"{org}-i1"]
+    changed = next(r for r in after if r[1] == f"{org}-i1")
+    assert "Status: RESOLVED" in changed[3] and changed[0] == next(r for r in rows if r[1] == f"{org}-i1")[0]
 
 
 def test_only_shared_runbook_documents_can_be_synced_as_runbooks():

@@ -168,7 +168,9 @@ def with_live_status(content: str, status: str) -> str:
 def reindex_organization(organization_id: str) -> dict:
     """
     Pull every incident for this org, build a summary, embed it, and store/update
-    it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates.
+    it in IncidentEmbedding. Safe to re-run — it upserts, never duplicates, and an incident
+    whose summary has not changed is left as it is (not re-embedded). "indexed" counts every
+    incident that is now up to date.
     """
     with org_transaction(organization_id) as conn, conn.cursor() as cur:
         indexed_count = _reindex_all(cur, organization_id)
@@ -199,6 +201,7 @@ ON CONFLICT ("incidentId")
 DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
 """
 UPSERT_TEMPLATE = "(gen_random_uuid(), %s, %s, %s, %s::vector, NOW())"
+STORED_SUMMARIES_SQL = 'SELECT "incidentId", content FROM "IncidentEmbedding" WHERE "organizationId" = %s'
 UPSERT_PAGE = 100
 
 
@@ -219,15 +222,19 @@ def _reindex_all(cur, organization_id: str) -> int:
         if rule is not None:
             incident["alerts"].append({"rule_name": rule, "server_name": server, "details": details})
 
-    ids = list(incidents)
-    summaries = [build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in ids]
-    vectors = embed_texts(summaries)
-    psycopg2.extras.execute_values(
-        cur, UPSERT_SQL,
-        [(i, organization_id, summary, vector_literal(vector))
-         for i, summary, vector in zip(ids, summaries, vectors)],
-        template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
-    return len(ids)
+    summaries = {i: build_incident_summary(incidents[i]["fields"], incidents[i]["alerts"]) for i in incidents}
+    # An incident whose stored summary is the same text is skipped: the same text gives the same
+    # vector, so its row stays exactly as it is, and nothing is embedded or uploaded for it.
+    cur.execute(STORED_SUMMARIES_SQL, (organization_id,))
+    stored = dict(cur.fetchall())
+    changed = [i for i, summary in summaries.items() if stored.get(i) != summary]
+    if changed:
+        vectors = embed_texts([summaries[i] for i in changed])
+        psycopg2.extras.execute_values(
+            cur, UPSERT_SQL,
+            [(i, organization_id, summaries[i], vector_literal(vector)) for i, vector in zip(changed, vectors)],
+            template=UPSERT_TEMPLATE, page_size=UPSERT_PAGE)
+    return len(summaries)
 
 
 def query_incidents(organization_id: str, question: str, top_k: int = 5) -> dict:
