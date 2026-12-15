@@ -351,6 +351,12 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Assistant page:** restyled by class names only (2026-12-15). Its state, requests and chat text are untouched, because a separate RAG session owns its behaviour.
 - **Checked by lint, tests and build only:** the signed-in pages have not yet been viewed in a browser (see PROGRESS.md, "Ledger web redesign").
 
+**D41. Live LSTM alerting uses the trained threshold × 1.4 (owner decision, 2026-12-16).**
+- **Why:** with the three Ubuntu VMs and their agents running, normal desktop use such as opening a browser raised the reconstruction error just above the trained threshold (P95 × 1.0, D20), so the badge showed an anomaly. With no time left before the demo, the owner chose a 30–40 % higher threshold for every server.
+- **What:** `inference.score_server` compares the error with `anomaly_threshold × LIVE_THRESHOLD_MULTIPLIER` (1.4 in `lstm_config.py`). `LSTM_THRESHOLD_MULTIPLIER` in the environment overrides it, between 1.0 and 3.0 (e.g. 1.3). The response gives both `threshold` (the one used) and `trainedThreshold`.
+- **Not changed:** the trained models, their stored thresholds, training and the Stage 2 evaluation (which reads the stored threshold). D20 still describes how the threshold is trained.
+- **Trade-off, not measured:** a real fault whose error lies between 1.0× and 1.4× the trained threshold is no longer flagged. The CPU, memory and other rules still catch threshold breaches. Stage 2 evidence would be needed to pick the factor properly.
+
 ## Process
 
 **D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.

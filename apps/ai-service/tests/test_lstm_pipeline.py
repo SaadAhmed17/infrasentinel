@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -447,6 +448,10 @@ class TestInference(TempArtifactsTest):
         self.assertEqual(result["status"], "ok")
         self.assertIn("isAnomaly", result)
         self.assertEqual(calls, [C.INFERENCE_FETCH_ROWS])
+        # live alerting compares against the stored threshold times the live multiplier
+        self.assertAlmostEqual(result["threshold"], round(result["trainedThreshold"] * C.live_threshold_multiplier(), 6),
+                               places=5)
+        self.assertEqual(result["isAnomaly"], result["reconstructionError"] > result["threshold"])
 
     def test_stale_data_gives_no_verdict(self):
         self._trained()
@@ -531,3 +536,16 @@ class TestInference(TempArtifactsTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveThresholdMultiplierTest(unittest.TestCase):
+    def test_default_is_forty_percent_above_the_trained_threshold(self):
+        with mock.patch.dict(os.environ, {"LSTM_THRESHOLD_MULTIPLIER": ""}):
+            self.assertEqual(C.live_threshold_multiplier(), 1.4)
+
+    def test_the_environment_can_set_it_within_limits(self):
+        with mock.patch.dict(os.environ, {"LSTM_THRESHOLD_MULTIPLIER": "1.3"}):
+            self.assertEqual(C.live_threshold_multiplier(), 1.3)
+        for bad in ("0.9", "3.5"):
+            with mock.patch.dict(os.environ, {"LSTM_THRESHOLD_MULTIPLIER": bad}), self.assertRaises(ValueError):
+                C.live_threshold_multiplier()

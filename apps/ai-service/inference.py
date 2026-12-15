@@ -136,12 +136,14 @@ def score_server(server_id: str, loader=None, now: datetime | None = None,
 
     error = window_error(artifacts, model_input(artifacts, recent))
 
-    threshold = artifacts["config"]["anomaly_threshold"]
+    trained = artifacts["config"]["anomaly_threshold"]
+    threshold = trained * C.live_threshold_multiplier()  # live alerting margin (lstm_config.py)
     return {
         "serverId": server_id,
         "status": "ok",
         "reconstructionError": round(error, 6),
         "threshold": round(threshold, 6),
+        "trainedThreshold": round(trained, 6),
         "isAnomaly": error > threshold,
         "windowSize": window,
         "features": features,
