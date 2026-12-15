@@ -22,6 +22,35 @@ export interface RagQueryResponse {
   // Present only when the answer was written without the language model (it failed, timed
   // out or returned nothing): the incidents found are listed instead.
   notice?: string;
+  // The fields below come only from the new pipeline (ASSISTANT_PIPELINE=v2 in the AI service).
+  pipeline?: 'v2';
+  // What was searched: the router's intents, period, timezone and servers.
+  scope?: Record<string, unknown>;
+  // The evidence items sent to the model, numbered E1, E2, ... in prompt order.
+  evidence?: RagEvidence[];
+  // The [E#] citations in the answer that point to evidence that was sent (invented ones are
+  // removed by the AI service), each with the record behind it and a page link when one exists.
+  citations?: RagCitation[];
+  // "cited": every fact line cites evidence; null when no model wrote the answer.
+  groundedness?: 'cited' | 'partly cited' | 'uncited' | null;
+  // true: nothing matched, so the answer says so without calling the model.
+  insufficientEvidence?: boolean;
+}
+
+export interface RagEvidence {
+  id: string;
+  type: string; // INCIDENT, EVENT, SERVER, RULE, RUNBOOK or CALCULATED
+  sourceId: string | null;
+  label: string;
+  calculated: boolean;
+}
+
+export interface RagCitation {
+  id: string;
+  sourceType: string;
+  sourceId: string | null;
+  label: string;
+  link: string | null;
 }
 
 // How long the API waits for the AI service. A question normally takes about 5 s; the

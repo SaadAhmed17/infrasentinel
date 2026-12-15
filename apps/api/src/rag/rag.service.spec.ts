@@ -49,6 +49,50 @@ describe('RagService', () => {
     });
   });
 
+  it("returns the new pipeline's citations and evidence unchanged", async () => {
+    const reply = {
+      answer: 'One incident is open [E2].',
+      sources: [],
+      pipeline: 'v2',
+      evidence: [
+        {
+          id: 'E1',
+          type: 'CALCULATED',
+          sourceId: null,
+          label: 'Incidents: 1',
+          calculated: true,
+        },
+        {
+          id: 'E2',
+          type: 'INCIDENT',
+          sourceId: 'inc-1',
+          label: 'Incident X',
+          calculated: false,
+        },
+      ],
+      citations: [
+        {
+          id: 'E2',
+          sourceType: 'INCIDENT',
+          sourceId: 'inc-1',
+          label: 'Incident X',
+          link: '/incidents?incident=inc-1',
+        },
+      ],
+      groundedness: 'cited',
+      insufficientEvidence: false,
+    };
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(reply),
+    });
+
+    await expect(
+      service.query('org-1', 'Which incidents are open?'),
+    ).resolves.toEqual(reply);
+  });
+
   it('reindex is scoped to the given organization', async () => {
     await service.reindex('org-A');
 
