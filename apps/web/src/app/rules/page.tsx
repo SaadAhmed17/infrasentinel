@@ -20,7 +20,7 @@ import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { SeverityBadge } from '@/components/ui/badges';
 import { Card, EmptyState, PageHeader, SkeletonRows } from '@/components/ui/states';
-import { FIELD, LABEL } from '@/components/ui/styles';
+import { FIELD, LABEL, TABLE, TD, TH, THEAD_ROW, TR } from '@/components/ui/styles';
 
 interface Rule {
   id: string;
@@ -72,8 +72,8 @@ const METRIC_FIELDS = [
   { value: 'LOAD_AVERAGE', label: 'Load Average' },
 ];
 
-const NOTE = 'rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800';
-const ROW_BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors';
+const NOTE = 'rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-3 text-xs leading-relaxed text-slate-700';
+const ROW_BUTTON = 'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors';
 
 function describeCondition(r: Rule) {
   switch (r.ruleType) {
@@ -228,10 +228,12 @@ function RulesContent() {
   const activeCount = rules.filter((r) => r.isActive).length;
 
   return (
-    <div className="p-6 lg:p-8">
+    <div className="p-6 lg:p-10">
       <div className="mx-auto max-w-6xl">
         <PageHeader
-          title="Detection Rules"
+          eyebrow="Rules"
+          title="Detection"
+          accent="rules."
           description={
             loaded
               ? `${activeCount} of ${rules.length} rules active. SIEM-style rules and the LSTM model are checked every evaluation cycle.`
@@ -240,20 +242,25 @@ function RulesContent() {
           actions={
             <button
               onClick={() => { if (editingRuleId) resetForm(); else setShowForm(!showForm); }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+              aria-expanded={showForm}
+              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700"
             >
               <Plus className="size-4" aria-hidden />
-              New Rule
+              New rule
             </button>
           }
         />
 
-        {error && !showForm && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+        {error && !showForm && (
+          <p className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>
+        )}
 
         {showForm && (
           <Card className="mb-6 overflow-hidden">
-            <div className="border-b border-slate-100 px-5 py-4">
-              <h2 className="text-base font-semibold text-slate-900">{editingRuleId ? 'Edit rule' : 'New rule'}</h2>
+            <div className="border-b border-slate-100 px-6 py-5">
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-900">
+                {editingRuleId ? 'Edit' : 'New'} <em className="accent-serif">rule</em>
+              </h2>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
                   <Sparkles className="size-3.5" aria-hidden />
@@ -264,7 +271,7 @@ function RulesContent() {
                     key={p.label}
                     type="button"
                     onClick={() => applyPreset(p)}
-                    className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                    className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700"
                   >
                     {p.label}
                   </button>
@@ -272,7 +279,7 @@ function RulesContent() {
               </div>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-4 p-5">
+            <form onSubmit={handleCreate} className="space-y-5 px-6 py-5">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
                   <label className={LABEL}>Rule name</label>
@@ -417,19 +424,19 @@ function RulesContent() {
                 </select>
               </div>
 
-              {error && <p className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+              {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
               <div className="flex gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                  className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : editingRuleId ? 'Update rule' : 'Create rule'}
                 </button>
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
+                  className="rounded-full border border-slate-200 px-5 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
@@ -442,46 +449,46 @@ function RulesContent() {
           {!loaded ? (
             <SkeletonRows rows={5} />
           ) : rules.length === 0 ? (
-            <EmptyState icon={ShieldCheck} title="No rules yet" hint="Click New Rule and pick a quick preset to get started." />
+            <EmptyState icon={ShieldCheck} title="No rules yet" hint="Click New rule and pick a quick preset to get started." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={TABLE}>
                 <thead>
-                  <tr className="border-b border-slate-100 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                    <th className="px-5 py-3">Rule</th>
-                    <th className="px-5 py-3">Condition</th>
-                    <th className="px-5 py-3">Severity</th>
-                    <th className="px-5 py-3">Active</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
+                  <tr className={THEAD_ROW}>
+                    <th className={TH}>Rule</th>
+                    <th className={TH}>Condition</th>
+                    <th className={TH}>Severity</th>
+                    <th className={TH}>Active</th>
+                    <th className={`${TH} text-right`}>Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {rules.map((r) => {
                     const Icon = RULE_ICONS[r.ruleType] ?? Activity;
                     return (
-                      <tr key={r.id} className={`hover:bg-slate-50 ${r.isActive ? '' : 'text-slate-400'}`}>
-                        <td className="px-5 py-3">
+                      <tr key={r.id} className={`${TR} ${r.isActive ? '' : 'text-slate-400'}`}>
+                        <td className={TD}>
                           <div className="flex items-center gap-3">
                             <span
-                              className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
-                                r.isActive ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400'
+                              className={`flex size-9 shrink-0 items-center justify-center rounded-full ${
+                                r.isActive ? 'bg-slate-900 text-indigo-400' : 'bg-slate-100 text-slate-400'
                               }`}
                             >
                               <Icon className="size-4" aria-hidden />
                             </span>
                             <div>
-                              <p className={`font-medium ${r.isActive ? 'text-slate-900' : 'text-slate-500'}`}>{r.name}</p>
+                              <p className={`font-medium tracking-[-0.01em] ${r.isActive ? 'text-slate-900' : 'text-slate-500'}`}>{r.name}</p>
                               <p className="text-xs text-slate-500">
                                 {RULE_TYPES.find((t) => t.value === r.ruleType)?.label.split(' (')[0] ?? r.ruleType}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-5 py-3 text-slate-600">{describeCondition(r)}</td>
-                        <td className="px-5 py-3">
+                        <td className={`${TD} font-mono text-xs text-slate-600`}>{describeCondition(r)}</td>
+                        <td className={TD}>
                           <SeverityBadge severity={r.severity} />
                         </td>
-                        <td className="px-5 py-3">
+                        <td className={TD}>
                           <button
                             onClick={() => handleToggle(r)}
                             role="switch"
@@ -491,7 +498,7 @@ function RulesContent() {
                           >
                             <span
                               className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
-                                r.isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                                r.isActive ? 'bg-indigo-600' : 'bg-slate-300'
                               }`}
                             >
                               <span
@@ -500,23 +507,23 @@ function RulesContent() {
                                 }`}
                               />
                             </span>
-                            <span className={`text-xs font-medium ${r.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
+                            <span className={`text-xs font-medium ${r.isActive ? 'text-slate-900' : 'text-slate-500'}`}>
                               {r.isActive ? 'Active' : 'Inactive'}
                             </span>
                           </button>
                         </td>
-                        <td className="px-5 py-3">
+                        <td className={TD}>
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => startEdit(r)}
-                              className={`${ROW_BUTTON} border-slate-200 text-slate-700 hover:bg-slate-100`}
+                              className={`${ROW_BUTTON} border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-100`}
                             >
                               <Pencil className="size-3" aria-hidden />
                               Edit
                             </button>
                             <button
                               onClick={() => handleDelete(r)}
-                              className={`${ROW_BUTTON} border-red-200 text-red-600 hover:bg-red-50`}
+                              className={`${ROW_BUTTON} border-red-200 text-red-700 hover:bg-red-50`}
                             >
                               <Trash2 className="size-3" aria-hidden />
                               Delete
