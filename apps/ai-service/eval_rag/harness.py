@@ -172,7 +172,7 @@ class Runner:
 
         out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
                               live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
-                              catalog=self._catalogs[org_id])
+                              catalog=self._catalogs[org_id], search="incidents")  # the R3 snapshot
         if calls["error"] is not None:
             raise calls["error"]
         timings = dict(out["timings"])

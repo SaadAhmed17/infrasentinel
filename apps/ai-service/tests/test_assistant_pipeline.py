@@ -1,4 +1,5 @@
-"""The new answer pipeline (assistant/pipeline.py, R3) behind ASSISTANT_PIPELINE, on the disposable
+"""The new answer pipeline (assistant/pipeline.py) with R3's incident search (the C4-R3 snapshot;
+tests/test_assistant_pipeline_hybrid.py covers R4's search) behind ASSISTANT_PIPELINE, on the disposable
 PGlite (or CI) database as the restricted role, with a fake embedding and a fake model.
 
 The default stays v1 (rag.query_incidents); v2 is only used when the setting says so.
@@ -74,7 +75,7 @@ def ask(world, question, model=None, org=None):
     model = model or Model()
     out = pipeline.answer(org, question, fetch=fetch, embed=_embed, complete=model.complete,
                           live_status=lambda content, status: content.replace("Status: OPEN", f"Status: {status}"),
-                          as_of=AS_OF, tz_name="Asia/Karachi")
+                          as_of=AS_OF, tz_name="Asia/Karachi", search="incidents")  # R3's search (C4-R3)
     return out, fetch, model
 
 
