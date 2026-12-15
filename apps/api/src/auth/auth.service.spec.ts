@@ -448,6 +448,7 @@ describe('AuthService', () => {
   describe('change password', () => {
     it('sets the new password, records when, and gives this session fresh tokens', async () => {
       prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+      const before = Date.now();
 
       const result = await service.changePassword('user-1', {
         currentPassword: 'correctpassword',
@@ -460,9 +461,13 @@ describe('AuthService', () => {
       expect(
         await bcrypt.compare('brand-new-password', data.passwordHash),
       ).toBe(true);
-      expect(data.passwordChangedAt).toBeInstanceOf(Date);
-      // Whole seconds, so tokens issued in the same second still count as newer.
-      expect(data.passwordChangedAt.getTime() % 1000).toBe(0);
+      // Dated at the start of the next whole second, after every token issued so far.
+      const changedAt = data.passwordChangedAt.getTime();
+      expect(changedAt % 1000).toBe(0);
+      expect(changedAt).toBeGreaterThan(before);
+      // Both fresh tokens carry exactly that second as their issue time.
+      for (const [payload] of jwt.signAsync.mock.calls as [{ iat: number }][])
+        expect(payload.iat).toBe(changedAt / 1000);
       expect(result).toEqual({
         success: true,
         accessToken: 'fake-token',
@@ -474,7 +479,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('signs out older sessions but keeps a token from the same second', async () => {
+    it('signs out sessions from before the change, even from the same second, but keeps the new one', async () => {
       prisma.user.findUnique.mockResolvedValue(await verifiedUser());
       await service.changePassword('user-1', {
         currentPassword: 'correctpassword',
@@ -489,6 +494,7 @@ describe('AuthService', () => {
         passwordChangedAt: data.passwordChangedAt,
       });
 
+      // A token issued in the same second as the change, just before it.
       jwt.verifyAsync.mockResolvedValue({
         sub: 'user-1',
         iat: changedAtSeconds - 1,
@@ -497,6 +503,7 @@ describe('AuthService', () => {
         UnauthorizedException,
       );
 
+      // The tokens changePassword just issued.
       jwt.verifyAsync.mockResolvedValue({
         sub: 'user-1',
         iat: changedAtSeconds,

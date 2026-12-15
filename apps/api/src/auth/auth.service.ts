@@ -160,8 +160,16 @@ export class AuthService {
     email: string,
     role: string,
     organizationId: string,
+    /** Issue time in seconds; defaults to now (see changePassword for why it is ever set). */
+    issuedAt?: number,
   ) {
-    const payload = { sub: userId, email, role, organizationId };
+    const payload = {
+      sub: userId,
+      email,
+      role,
+      organizationId,
+      ...(issuedAt !== undefined && { iat: issuedAt }),
+    };
 
     const accessToken = await this.jwtService.signAsync(payload, {
       secret: process.env.JWT_ACCESS_SECRET,
@@ -276,20 +284,25 @@ export class AuthService {
     }
 
     const newHash = await bcrypt.hash(dto.newPassword, 10);
-    // Signs out every other session. Rounded down to whole seconds because token iat is in
-    // seconds: the fresh tokens below, issued in the same second, must still count as newer.
-    const changedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+    // Signs out every other session. Token iat is in whole seconds, so the change is dated at
+    // the start of the next second: every token issued until now, even earlier in this same
+    // second, is older and refused. The fresh tokens below carry exactly that second as iat,
+    // so this session alone stays signed in.
+    const changedAtSeconds = Math.floor(Date.now() / 1000) + 1;
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash: newHash, passwordChangedAt: changedAt },
+      data: {
+        passwordHash: newHash,
+        passwordChangedAt: new Date(changedAtSeconds * 1000),
+      },
     });
 
-    // The session that changed the password stays signed in with new tokens.
     const tokens = await this.issueTokens(
       user.id,
       user.email,
       user.role,
       user.organizationId,
+      changedAtSeconds,
     );
     return { success: true, ...tokens };
   }
