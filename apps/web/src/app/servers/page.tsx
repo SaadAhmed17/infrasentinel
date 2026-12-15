@@ -251,9 +251,10 @@ function ServersContent() {
                             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-indigo-400 transition-colors group-hover:bg-indigo-600 group-hover:text-white">
                               <ServerIcon className="size-4" aria-hidden />
                             </span>
-                            <span className="min-w-0">
-                              <span className="block font-medium tracking-[-0.01em] text-slate-900 group-hover:text-indigo-600">{s.name}</span>
-                              {s.hostname && <span className="block font-mono text-xs text-slate-500">{s.hostname}</span>}
+                            {/* one line each; on phones long names end in "..." so the status column stays in view */}
+                            <span className="max-w-40 min-w-0 whitespace-nowrap sm:max-w-none" title={s.hostname ? `${s.name} (${s.hostname})` : s.name}>
+                              <span className="block truncate font-medium tracking-[-0.01em] text-slate-900 group-hover:text-indigo-600">{s.name}</span>
+                              {s.hostname && <span className="block truncate font-mono text-xs text-slate-500">{s.hostname}</span>}
                             </span>
                           </Link>
                         )}
