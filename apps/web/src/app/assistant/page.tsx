@@ -7,6 +7,14 @@ import { useAuth } from '@/contexts/auth-context';
 import { apiClient } from '@/lib/api-client';
 import { SeverityBadge, StatusBadge } from '@/components/ui/badges';
 import { PageHeader } from '@/components/ui/states';
+import {
+  CitedText,
+  EvidenceList,
+  GroundednessNote,
+  type Citation,
+  type EvidenceItem,
+  type Groundedness,
+} from '@/components/assistant/cited-answer';
 
 interface Source {
   incidentId: string;
@@ -22,6 +30,11 @@ interface RagResponse {
   // Set only when the answer was written without the language model (it failed, timed out or
   // returned nothing): the incidents found are listed instead.
   notice?: string;
+  // Only from the new pipeline (ASSISTANT_PIPELINE=v2): the evidence sent, the answer's checked
+  // [E#] citations, and whether every fact cites evidence.
+  evidence?: EvidenceItem[];
+  citations?: Citation[];
+  groundedness?: Groundedness;
 }
 
 interface ChatMessage {
@@ -29,6 +42,9 @@ interface ChatMessage {
   content: string;
   sources?: Source[];
   notice?: string;
+  evidence?: EvidenceItem[];
+  citations?: Citation[];
+  groundedness?: Groundedness;
 }
 
 // The API refuses longer questions (rag.controller.ts, MAX_QUESTION_LENGTH).
@@ -89,7 +105,15 @@ function AssistantContent() {
       const result = await apiClient.post<RagResponse>('/rag/query', { question });
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: result.answer, sources: result.sources, notice: result.notice },
+        {
+          role: 'assistant',
+          content: result.answer,
+          sources: result.sources,
+          notice: result.notice,
+          evidence: result.evidence,
+          citations: result.citations,
+          groundedness: result.groundedness,
+        },
       ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to get an answer');
@@ -158,8 +182,13 @@ function AssistantContent() {
                       : 'rounded-tl-sm bg-slate-100 text-slate-800'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{m.content}</p>
+                  {m.citations ? (
+                    <CitedText text={m.content} citations={m.citations} />
+                  ) : (
+                    <p className="whitespace-pre-wrap">{m.content}</p>
+                  )}
                 </div>
+                {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
                 {m.notice && (
                   <p
                     role="status"
@@ -192,6 +221,7 @@ function AssistantContent() {
                     </ul>
                   </details>
                 )}
+                {m.evidence && <EvidenceList evidence={m.evidence} />}
               </div>
             </div>
           ))}
