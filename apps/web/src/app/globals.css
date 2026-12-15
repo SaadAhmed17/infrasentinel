@@ -374,18 +374,18 @@
 /* Faint grid behind the hero, fading out towards the edges (readable on light and dark). */
 .hero-grid {
   background-image:
-    linear-gradient(to right, rgb(100 116 139 / 0.11) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(100 116 139 / 0.11) 1px, transparent 1px);
+    linear-gradient(to right, rgb(22 19 15 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(22 19 15 / 0.06) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 75%);
 }
 
-/* Soft indigo and cyan light at the left and right edges of a section, so wide screens do not
+/* Soft warm orange and sand light at the left and right edges of a section, so wide screens do not
    show flat empty margins. Transparent colours, so it suits both themes. */
 .section-glow {
   background-image:
-    radial-gradient(36rem 28rem at 0% 15%, rgb(99 102 241 / 0.07), transparent 70%),
-    radial-gradient(36rem 28rem at 100% 85%, rgb(34 211 238 / 0.07), transparent 70%);
+    radial-gradient(36rem 28rem at 0% 15%, rgb(217 84 30 / 0.045), transparent 70%),
+    radial-gradient(36rem 28rem at 100% 85%, rgb(190 150 90 / 0.07), transparent 70%);
 }
 
 /* Ledger accent: one italic serif word in a headline, in the accent colour.

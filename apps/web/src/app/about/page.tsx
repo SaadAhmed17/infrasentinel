@@ -60,12 +60,10 @@ export default function AboutPage() {
         <HeroBackground />
         <div className="relative mx-auto max-w-4xl px-6 py-20 text-center lg:py-24">
           <Reveal>
-            <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">About the project</p>
-            <h1 className="mt-4 text-4xl leading-tight font-semibold tracking-tight text-slate-900 sm:text-5xl">
+            <p className="inline-flex items-center gap-2 text-sm font-medium text-slate-600"><span className="size-2 rounded-full bg-indigo-600" aria-hidden />About the project</p>
+            <h1 className="mt-4 text-5xl leading-[1.02] font-semibold tracking-[-0.04em] text-slate-900 sm:text-6xl">
               Operational intelligence for teams that{' '}
-              <span className="bg-gradient-to-r from-indigo-600 to-cyan-500 bg-clip-text text-transparent dark:from-indigo-300 dark:to-cyan-300">
-                run many servers
-              </span>
+              <em className="accent-serif">run many servers</em>
             </h1>
             <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">
               InfraSentinel is an AI-augmented monitoring platform. Agents collect data on each server, and a central
@@ -102,7 +100,7 @@ export default function AboutPage() {
           <div>
             <SectionHeading
               eyebrow="Why we built it"
-              title="Many servers, few people"
+              title={<>Many servers, <em className="accent-serif">few people.</em></>}
               text="Small and medium software houses often run dozens of servers with a handful of engineers. Metrics and login records stay on each machine, fixed thresholds miss unusual behaviour, and alerts pile up faster than anyone can read them."
             />
             <Reveal className="mt-6">
@@ -118,7 +116,7 @@ export default function AboutPage() {
               <ul className="mt-6 space-y-4">
                 {GOALS.map((g) => (
                   <li key={g} className="flex gap-3 text-sm leading-relaxed text-slate-700">
-                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-hidden />
+                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-indigo-600" aria-hidden />
                     {g}
                   </li>
                 ))}
@@ -134,14 +132,14 @@ export default function AboutPage() {
           <SectionHeading
             center
             eyebrow="Architecture"
-            title="Distributed collection, central intelligence"
+            title={<>Distributed collection, <em className="accent-serif">central intelligence.</em></>}
             text="Four parts, each with one job, connected through the API."
           />
           <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {LAYERS.map(({ icon: Icon, title, tech, points }, i) => (
               <Reveal key={title} delay={i * 100}>
                 <div className="h-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
-                  <span className="flex size-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-md">
+                  <span className="flex size-12 items-center justify-center rounded-xl bg-slate-900 text-indigo-400 shadow-md">
                     <Icon className="size-6" aria-hidden />
                   </span>
                   <h3 className="mt-5 font-semibold text-slate-900">{title}</h3>
@@ -149,7 +147,7 @@ export default function AboutPage() {
                   <ul className="mt-4 space-y-2">
                     {points.map((p) => (
                       <li key={p} className="flex gap-2 text-sm text-slate-600">
-                        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-cyan-500" aria-hidden />
+                        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden />
                         {p}
                       </li>
                     ))}
@@ -167,7 +165,7 @@ export default function AboutPage() {
       {/* Team */}
       <section className="section-glow bg-slate-50">
         <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
-          <SectionHeading center eyebrow="The team" title="Who built InfraSentinel" />
+          <SectionHeading center eyebrow="The team" title={<>Who built <em className="accent-serif">InfraSentinel.</em></>} />
           <div className="mx-auto mt-12 max-w-4xl space-y-4">
             <TeamCards />
             <SupervisorCard />

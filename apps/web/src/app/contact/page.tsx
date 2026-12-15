@@ -35,12 +35,10 @@ export default function ContactPage() {
         <HeroBackground />
         <div className="relative mx-auto max-w-4xl px-6 py-20 text-center lg:py-24">
           <Reveal>
-            <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">Contact</p>
-            <h1 className="mt-4 text-4xl leading-tight font-semibold tracking-tight text-slate-900 sm:text-5xl">
+            <p className="inline-flex items-center gap-2 text-sm font-medium text-slate-600"><span className="size-2 rounded-full bg-indigo-600" aria-hidden />Contact</p>
+            <h1 className="mt-4 text-5xl leading-[1.02] font-semibold tracking-[-0.04em] text-slate-900 sm:text-6xl">
               Let’s{' '}
-              <span className="bg-gradient-to-r from-indigo-600 to-cyan-500 bg-clip-text text-transparent dark:from-indigo-300 dark:to-cyan-300">
-                talk
-              </span>
+              <em className="accent-serif">talk</em>
             </h1>
             <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">
               Questions about InfraSentinel or the project? Reach the team lead, Saad Ahmed, through any of the
@@ -60,7 +58,7 @@ export default function ContactPage() {
       {/* Topics */}
       <section className="section-glow bg-slate-50">
         <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
-          <SectionHeading center eyebrow="How we can help" title="What you can contact us about" />
+          <SectionHeading center eyebrow="How we can help" title={<>What you can contact us <em className="accent-serif">about.</em></>} />
           <div className="mx-auto mt-12 grid max-w-5xl gap-5 md:grid-cols-3">
             {TOPICS.map(({ icon: Icon, title, text }, i) => (
               <Reveal key={title} delay={i * 90}>
@@ -81,8 +79,8 @@ export default function ContactPage() {
       <section className="bg-white">
         <div className="mx-auto max-w-5xl px-6 py-20 lg:px-8">
           <Reveal>
-            <div className="flex flex-col gap-6 rounded-2xl border border-slate-200 bg-white bg-gradient-to-br from-indigo-50 via-transparent to-cyan-50 p-8 shadow-sm sm:flex-row sm:items-center">
-              <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-md">
+            <div className="flex flex-col gap-6 rounded-2xl border border-slate-200 bg-slate-100 p-8 shadow-sm sm:flex-row sm:items-center">
+              <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-indigo-400 shadow-md">
                 <Building2 className="size-7" aria-hidden />
               </span>
               <div className="flex-1">

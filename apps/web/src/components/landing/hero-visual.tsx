@@ -18,16 +18,14 @@ import {
 // theme, and the lines and glows use see-through colours that suit both.
 // The picture is an illustration: the node names and labels are examples, not live data.
 
-/** Grid, glows and drifting colour behind the hero text. */
+/** Warm cream wash, a faint grid and one soft orange glow behind a page header. */
 export function HeroBackground() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      <div className="absolute inset-0 bg-gradient-to-b from-indigo-50 via-slate-50 to-background" />
+      <div className="absolute inset-0 bg-gradient-to-b from-slate-100 to-background" />
       <div className="hero-grid absolute inset-0" />
-      <div className="anim-drift absolute -top-40 left-[2%] size-[34rem] rounded-full bg-indigo-400/20 blur-3xl" />
-      <div className="anim-drift-slow absolute top-[15%] right-[-8%] size-[32rem] rounded-full bg-cyan-400/20 blur-3xl" />
-      <div className="anim-drift absolute bottom-[-35%] left-[38%] size-[28rem] rounded-full bg-violet-400/15 blur-3xl" />
-      <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-indigo-400/40 to-transparent" />
+      <div className="anim-drift-slow absolute -top-48 left-1/2 size-[36rem] -translate-x-1/2 rounded-full bg-indigo-400/10 blur-3xl" />
+      <div className="absolute inset-x-0 bottom-0 h-px bg-slate-200" />
     </div>
   );
 }
@@ -54,7 +52,7 @@ export function HeroNetwork() {
     <div className="relative mx-auto aspect-square w-full max-w-[30rem]" aria-hidden>
       {/* radar sweep behind the sentinel */}
       <div className="absolute inset-[22%] overflow-hidden rounded-full">
-        <div className="anim-spin-slow absolute inset-0 rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,rgb(34_211_238/0.2)_50deg,transparent_95deg)]" />
+        <div className="anim-spin-slow absolute inset-0 rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,rgb(217_84_30/0.16)_50deg,transparent_95deg)]" />
       </div>
 
       <svg viewBox="0 0 100 100" className="absolute inset-0 size-full overflow-visible">
@@ -108,8 +106,8 @@ export function HeroNetwork() {
 
       {/* the sentinel */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-        <span className="anim-ring absolute inset-0 rounded-2xl border border-cyan-300/50" />
-        <span className="relative flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-[0_0_40px_rgb(56_189_248/0.45)]">
+        <span className="anim-ring absolute inset-0 rounded-2xl border border-indigo-300/50" />
+        <span className="relative flex size-16 items-center justify-center rounded-2xl bg-slate-900 text-indigo-400 shadow-[0_0_40px_rgb(217_84_30/0.3)]">
           <Radar className="size-8" />
         </span>
       </div>

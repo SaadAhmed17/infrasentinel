@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ArrowUpRight, GraduationCap, Mail } from 'lucide-react';
 import { GitHubIcon, LinkedInIcon } from '@/components/brand-icons';
 import { CONTACT, PROJECT, SUPERVISOR, TEAM, initials } from '@/lib/site-content';
@@ -5,7 +6,7 @@ import { Reveal } from '@/components/landing/reveal';
 
 // Building blocks shared by the home page and the About and Contact pages.
 
-/** Small coloured label, big heading and an optional line of text above a section. */
+/** Small label with an orange dot, big heading (it may hold an italic accent word), and an optional line of text above a section. */
 export function SectionHeading({
   eyebrow,
   title,
@@ -13,14 +14,17 @@ export function SectionHeading({
   center = false,
 }: {
   eyebrow: string;
-  title: string;
+  title: ReactNode;
   text?: string;
   center?: boolean;
 }) {
   return (
     <Reveal className={center ? 'mx-auto max-w-3xl text-center' : 'max-w-2xl'}>
-      <p className="text-sm font-semibold tracking-wider text-indigo-600 uppercase">{eyebrow}</p>
-      <h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">{title}</h2>
+      <p className="inline-flex items-center gap-2 text-sm font-medium text-slate-600">
+        <span className="size-2 rounded-full bg-indigo-600" aria-hidden />
+        {eyebrow}
+      </p>
+      <h2 className="mt-4 text-4xl leading-[1.05] font-semibold tracking-[-0.035em] text-slate-900 sm:text-5xl">{title}</h2>
       {text && <p className="mt-4 text-lg leading-relaxed text-slate-600">{text}</p>}
     </Reveal>
   );
@@ -37,7 +41,7 @@ export function TeamCards({ columns = 3 }: { columns?: 1 | 3 }) {
               columns === 3 ? 'sm:flex-col sm:text-center' : ''
             }`}
           >
-            <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-lg font-semibold text-white shadow-md">
+            <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-slate-900 text-lg font-semibold text-slate-50">
               {initials(m.name)}
             </span>
             <div>
