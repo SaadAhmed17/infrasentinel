@@ -9,7 +9,7 @@ import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { dateTime, timeAgo } from '@/lib/format';
 import { ServerStatusBadge } from '@/components/ui/badges';
-import { Card, EmptyState, Skeleton } from '@/components/ui/states';
+import { Card, EmptyState, PageHeader, Skeleton } from '@/components/ui/states';
 
 interface Metric {
   id: string;
@@ -46,7 +46,7 @@ const COLORS = {
 const AXIS_TICK = { fontSize: 11, fill: 'var(--color-slate-500)' };
 // CSS variables, so the tooltip follows the light or dark theme (white with a light border in light).
 const TOOLTIP_STYLE = {
-  borderRadius: 8,
+  borderRadius: 12,
   borderColor: 'var(--color-slate-200)',
   backgroundColor: 'var(--card)',
   fontSize: 12,
@@ -61,10 +61,10 @@ function rate(bytes: number) {
 
 function ChartCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <Card className="p-5">
-      <div className="mb-4">
-        <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-        {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+    <Card className="p-6">
+      <div className="mb-5">
+        <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-900">{title}</h2>
+        {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
       </div>
       {children}
     </Card>
@@ -73,14 +73,14 @@ function ChartCard({ title, subtitle, children }: { title: string; subtitle?: st
 
 function LatestTile({ label, value, icon: Icon }: { label: string; value: string; icon: LucideIcon }) {
   return (
-    <Card className="flex items-center gap-3 p-4">
-      <span className="flex size-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-        <Icon className="size-4" aria-hidden />
-      </span>
-      <div>
-        <p className="text-xs text-slate-500">{label}</p>
-        <p className="text-lg font-semibold tabular-nums text-slate-900">{value}</p>
+    <Card className="flex flex-col justify-between p-5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium text-slate-600">{label}</p>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
+          <Icon className="size-4" aria-hidden />
+        </span>
       </div>
+      <p className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-slate-900 tabular-nums sm:text-4xl">{value}</p>
     </Card>
   );
 }
@@ -88,42 +88,70 @@ function LatestTile({ label, value, icon: Icon }: { label: string; value: string
 function LstmPanel({ score }: { score: AnomalyScore | null }) {
   if (!score || score.error || score.reconstructionError === undefined || !score.threshold) {
     return (
-      <Card className="flex items-center gap-3 p-4 text-sm text-slate-500">
-        <BrainCircuit className="size-5 text-slate-400" aria-hidden />
+      <Card className="flex items-center gap-3 p-5 text-sm text-slate-500">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+          <BrainCircuit className="size-4" aria-hidden />
+        </span>
         LSTM anomaly score is not available for this server right now.
       </Card>
     );
   }
   const ratio = score.reconstructionError / score.threshold;
   const anomaly = !!score.isAnomaly;
+  // Featured card: ink when normal, the orange accent when the model flags an anomaly.
+  const muted = anomaly ? 'text-indigo-100' : 'text-slate-400';
   return (
-    <Card className={`p-4 ${anomaly ? 'border-indigo-200 bg-indigo-50/40' : ''}`}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      className={`rounded-2xl p-6 shadow-sm ${anomaly ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-50'}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className={`flex size-9 items-center justify-center rounded-lg ${anomaly ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-50 text-emerald-600'}`}>
+          <span
+            className={`flex size-10 shrink-0 items-center justify-center rounded-full ${
+              anomaly ? 'bg-white/20 text-white' : 'bg-slate-800 text-indigo-400'
+            }`}
+          >
             <BrainCircuit className="size-5" aria-hidden />
           </span>
           <div>
-            <p className="text-xs text-slate-500">LSTM anomaly detection</p>
-            <p className={`font-semibold ${anomaly ? 'text-indigo-700' : 'text-emerald-700'}`}>
-              {anomaly ? 'Anomaly detected' : 'Normal behaviour'}
+            <p className={`flex items-center gap-2 text-xs font-medium ${muted}`}>
+              <span className={`size-1.5 rounded-full ${anomaly ? 'bg-white' : 'bg-indigo-500'}`} aria-hidden />
+              LSTM anomaly detection
+            </p>
+            <p className="mt-0.5 text-xl font-semibold tracking-[-0.02em]">
+              {anomaly ? (
+                <>
+                  Anomaly <em className="font-serif font-normal italic">detected</em>
+                </>
+              ) : (
+                <>
+                  Normal <em className="accent-serif">behaviour</em>
+                </>
+              )}
             </p>
           </div>
         </div>
-        <p className="font-mono text-xs text-slate-500">
-          error {score.reconstructionError.toFixed(4)} / threshold {score.threshold.toFixed(4)}
+        <p className="text-4xl font-semibold tracking-[-0.04em] tabular-nums">
+          {Math.round(ratio * 100)}
+          <span className={`ml-0.5 text-lg font-normal tracking-normal ${muted}`}>%</span>
         </p>
       </div>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" title={`${Math.round(ratio * 100)}% of the threshold`}>
+      <div
+        className={`mt-5 h-2 overflow-hidden rounded-full ${anomaly ? 'bg-white/25' : 'bg-slate-700'}`}
+        title={`${Math.round(ratio * 100)}% of the threshold`}
+      >
         <div
-          className={`h-full rounded-full ${anomaly ? 'bg-indigo-600' : ratio > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+          className={`h-full rounded-full ${anomaly ? 'bg-white' : ratio > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'}`}
           style={{ width: `${Math.min(100, ratio * 100)}%` }}
         />
       </div>
-      <p className="mt-1 text-xs text-slate-500">
-        Reconstruction error is at {Math.round(ratio * 100)}% of the threshold (an anomaly is above 100%).
-      </p>
-    </Card>
+      <div className={`mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs ${muted}`}>
+        <p>Reconstruction error is at {Math.round(ratio * 100)}% of the threshold (an anomaly is above 100%).</p>
+        <p className="font-mono">
+          error {score.reconstructionError.toFixed(4)} / threshold {score.threshold.toFixed(4)}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -161,7 +189,10 @@ function ServerDetailContent() {
   }, [loadData, loadAnomalyScore]);
 
   const backLink = (
-    <Link href="/servers" className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-indigo-600">
+    <Link
+      href="/servers"
+      className="mb-4 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900"
+    >
       <ArrowLeft className="size-4" aria-hidden />
       Servers
     </Link>
@@ -169,10 +200,10 @@ function ServerDetailContent() {
 
   if (error) {
     return (
-      <div className="p-6 lg:p-8">
-        <div className="mx-auto max-w-5xl">
+      <div className="p-6 lg:p-10">
+        <div className="mx-auto max-w-6xl">
           {backLink}
-          <p className="mt-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
+          <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>
         </div>
       </div>
     );
@@ -180,12 +211,12 @@ function ServerDetailContent() {
 
   if (!data) {
     return (
-      <div className="p-6 lg:p-8" role="status" aria-label="Loading">
-        <div className="mx-auto max-w-5xl space-y-4">
-          <Skeleton className="h-5 w-24" />
-          <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-20 rounded-xl" />
-          <Skeleton className="h-80 rounded-xl" />
+      <div className="p-6 lg:p-10" role="status" aria-label="Loading">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <Skeleton className="h-7 w-24 rounded-full" />
+          <Skeleton className="h-10 w-72" />
+          <Skeleton className="h-36 rounded-2xl" />
+          <Skeleton className="h-80 rounded-2xl" />
         </div>
       </div>
     );
@@ -208,16 +239,26 @@ function ServerDetailContent() {
   }));
 
   return (
-    <div className="p-6 lg:p-8">
-      <div className="mx-auto max-w-5xl">
+    <div className="p-6 lg:p-10">
+      <div className="mx-auto max-w-6xl">
         {backLink}
-        <div className="mt-2 mb-6 flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-semibold tracking-[-0.03em] text-slate-900">{data.server.name}</h1>
-          <ServerStatusBadge status={data.server.status} />
-          <span className="text-sm text-slate-500" title={data.server.lastHeartbeat ? dateTime(data.server.lastHeartbeat) : undefined}>
-            Last heartbeat {timeAgo(data.server.lastHeartbeat)}
-          </span>
-        </div>
+        <PageHeader
+          eyebrow="Server"
+          title="Metrics for"
+          accent={data.server.name}
+          description="Live readings from this server's monitoring agent, refreshed every 10 seconds."
+          actions={
+            <>
+              <ServerStatusBadge status={data.server.status} />
+              <span
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600"
+                title={data.server.lastHeartbeat ? dateTime(data.server.lastHeartbeat) : undefined}
+              >
+                Last heartbeat <span className="font-mono">{timeAgo(data.server.lastHeartbeat)}</span>
+              </span>
+            </>
+          }
+        />
 
         <div className="mb-6">
           <LstmPanel score={anomalyScore} />
