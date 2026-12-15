@@ -92,7 +92,13 @@ function SettingsContent() {
 
     setSaving(true);
     try {
-      await apiClient.post('/auth/change-password', { currentPassword, newPassword });
+      // The change signs out every other session; this one keeps working with the new tokens.
+      const tokens = await apiClient.post<{ accessToken: string; refreshToken: string }>(
+        '/auth/change-password',
+        { currentPassword, newPassword },
+      );
+      localStorage.setItem('accessToken', tokens.accessToken);
+      localStorage.setItem('refreshToken', tokens.refreshToken);
       setSuccess(true);
       setCurrentPassword('');
       setNewPassword('');
@@ -169,7 +175,7 @@ function SettingsContent() {
             {success && (
               <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
                 <CheckCircle2 className="size-4" aria-hidden />
-                Password changed successfully.
+                Password changed. You were signed out everywhere else.
               </p>
             )}
             <button
