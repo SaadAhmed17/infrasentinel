@@ -562,6 +562,11 @@ Branch `claude/ui-redesign-4c49be`, not merged into `develop` and not pushed. De
 - **Verified:** web lint, the 8 web tests and `next build` before each commit. The public pages (landing, About, Contact, login, signup) were checked in the browser at desktop and phone width and in the dark theme.
 - **Not verified:** the signed-in pages (dashboard, servers, incidents, rules, settings, assistant) were not viewed, because they need the API and a database; they were checked by build and by reading the code. Reduced motion was checked only by code. The 3D scene has not been tried on a real phone or a low-end laptop.
 
+**Second pass: every page (2026-12-15, 11 commits, `7a00029`..`9571d23`).**
+- **Done:** shared Ledger class strings for fields and tables (`components/ui/styles.ts`), restyled cards, empty states, page header (eyebrow and italic accent word) and badges; sidebar, top bar, phone menu and notification panel; a branded loading screen and a new not-found page; the dashboard (greeting derived from the real open-incident count), servers list and form, server detail with the LSTM panel as an ink card, incidents and timeline, rules table and editor, settings, the sign-in/invite/verify/password pages (an optional accent word in `AuthLayout`, fields share the app-wide styles), and the Assistant page (class names only; its state, requests and chat text are unchanged).
+- **Verified:** before each commit, from `apps/web`: `eslint src` clean, the 8 web tests passing, `next build` succeeding.
+- **Not verified:** none of the signed-in pages (dashboard, servers, server detail, incidents, rules, settings, assistant) has been viewed in a browser yet, in either theme or at phone width. The sign-in/invite/verify/password changes of this pass were not viewed either. The fake-API browser check in the brief is still to do.
+
 ## Next steps
 
 See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Recommended order: Stage 1 security/correctness fixes (K1–K5), then Stage 2 ML evaluation, then new attack types.
