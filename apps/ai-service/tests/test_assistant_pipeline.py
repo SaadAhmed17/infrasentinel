@@ -210,6 +210,18 @@ def test_the_live_answer_returns_only_the_public_fields(monkeypatch):
                 "items": ["internal"], "messages": ["internal"], "llmCalled": True, "timings": {}}
 
     monkeypatch.setattr(pipeline, "answer", fake_answer)
-    assert pipeline.answer_live("org", "q") == {"answer": "a", "sources": [], "evidence": [], "scope": {},
-                                                "pipeline": "v2"}
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    assert pipeline.answer_live("org", "q") == {
+        "answer": "a", "sources": [], "evidence": [], "scope": {}, "pipeline": "v2",
+        "model": {"provider": "groq", "model": rag.GROQ_MODEL, "external": True}}
     assert seen["catalog"] == "catalog" and seen["live_status"] is rag.with_live_status
+    assert seen["provider_name"] == "groq"
+
+
+def test_a_live_answer_without_the_model_does_not_name_one(monkeypatch):
+    import rag
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    monkeypatch.setattr(pipeline, "answer", lambda org, q, **k: {"answer": "listed", "notice": "n", "llmCalled": True})
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    assert "model" not in pipeline.answer_live("org", "q")

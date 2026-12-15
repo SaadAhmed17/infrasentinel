@@ -183,7 +183,7 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
-           clock=time.perf_counter, search: str = "hybrid") -> dict:
+           clock=time.perf_counter, search: str = "hybrid", provider_name: str = "groq") -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
@@ -258,7 +258,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     try:
         completion = complete(messages)
         text = completion.text
-        stats.update(provider=llm.GroqProvider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
+        stats.update(provider=provider_name, fallback=False, prompt_tokens=completion.prompt_tokens,
                      completion_tokens=completion.completion_tokens, finish_reason=completion.finish_reason)
     except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence
         reason = str(err) if isinstance(err, llm.LLMUnavailable) else "the language model could not be reached"
@@ -314,7 +314,7 @@ def _sources(results: list[tools.ToolResult], search: list[tuple], items: list[e
 
 
 PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline", "citations", "groundedness",
-                 "insufficientEvidence")
+                 "insufficientEvidence", "model")
 
 
 def answer_live(organization_id: str, question: str) -> dict:
@@ -328,9 +328,11 @@ def answer_live(organization_id: str, question: str) -> dict:
         return db.fetch_all(url, organization_id, sql, params, scoped=scoped)
 
     catalog = catalog_for((url, organization_id), organization_id, fetch)
-    out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text,
-                 complete=llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL).complete,
-                 live_status=rag.with_live_status, catalog=catalog)
+    provider = llm.provider_from_env(rag.get_groq_client, rag.GROQ_MODEL)  # LLM_PROVIDER, groq by default
+    out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text, complete=provider.complete,
+                 live_status=rag.with_live_status, catalog=catalog, provider_name=provider.name)
+    if out.get("llmCalled") and "notice" not in out:
+        out["model"] = llm.describe(provider)  # which model wrote the answer, and whether it is external
     return {k: out[k] for k in PUBLIC_FIELDS if k in out}
 
 
