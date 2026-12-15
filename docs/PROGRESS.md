@@ -554,6 +554,14 @@ Owner decision: RLS live on the real database before the presentation. Design an
 - If Neon stamped the row, `Metric − heartbeat` would be about 2.7 s. It is 0.23 s.
 - So labels (API time) and metrics share the laptop clock, and drift of the laptop against real time does not affect alignment.
 
+## Ledger web redesign (2026-12-15)
+
+Branch `claude/ui-redesign-4c49be`, not merged into `develop` and not pushed. Decision D38.
+
+- **Done:** palette tokens, fonts, app shell and buttons, three.js, the 3D landing hero, landing/About/Contact sections, sign-in pages, server-detail charts and the shared page header.
+- **Verified:** web lint, the 8 web tests and `next build` before each commit. The public pages (landing, About, Contact, login, signup) were checked in the browser at desktop and phone width and in the dark theme.
+- **Not verified:** the signed-in pages (dashboard, servers, incidents, rules, settings, assistant) were not viewed, because they need the API and a database; they were checked by build and by reading the code. Reduced motion was checked only by code. The 3D scene has not been tried on a real phone or a low-end laptop.
+
 ## Next steps
 
 See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Recommended order: Stage 1 security/correctness fixes (K1–K5), then Stage 2 ML evaluation, then new attack types.
