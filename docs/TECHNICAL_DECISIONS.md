@@ -335,6 +335,13 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Nothing found:** when every tool found nothing and no search document matched a word or identifier or came close in meaning, the answer is a fixed sentence and the model is not called. The closeness floor (cosine distance 0.65) is **provisional**: it was set before any result and is to be calibrated on dev questions only, from C4's dev run.
 - **Evaluation:** C4 is this pipeline on the child branch, filled with `harness.py index` (D37's plan). C4-R3 keeps R3's search and prompt (`search="incidents"`), so it still measures R3.
 
+**D39. Conversation memory: saved per user, used for scope only, never as evidence (R5, 2026-12-16).**
+- **Tables:** `AssistantConversation` and `AssistantMessage` (migration `20261216120000_add_assistant_conversations`, rollback in `prisma/rollbacks/`). Row-level security by organization, as D33. The API filters every query by the signed-in user too, so another user, of the same organization or not, gets 404 before any model call. A message's foreign key is (conversation, organization), so a known conversation id from another organization can't be used. Messages are never edited; deleting a user deletes their conversations. *Not chosen:* a second database setting for the user, which would change `TenantPrismaService` for every request.
+- **What a follow-up gets:** the last 6 turns, each earlier answer cut to 500 characters, and the previous answer's scope (servers by id, period, intents). A question that names no server, time or identifier and refers back ("why?", "is it resolved?") reuses the scope; a short continuation ("and InfraServer02?", "what about today?") keeps what it does not name. The rules are fixed patterns, not a model call, so they are fast, testable and explainable.
+- **Never evidence:** the evidence is searched again on every turn, so a status that changed since is current. Server ids are looked up again in the organization's own catalog: a foreign or stale id is dropped. Earlier turns go into the prompt escaped, after the evidence, marked as not evidence.
+- **Limits:** 50 questions per conversation, 100 conversations per user (the oldest removed). If saving fails, the answer is still returned.
+- **Evaluation:** C4 asks an item's turns as one conversation (PROTOCOL amendment of 2026-12-16); C1, C2 and C4-R3 ask each turn alone.
+
 ## Process
 
 **D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.

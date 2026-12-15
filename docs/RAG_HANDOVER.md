@@ -267,6 +267,12 @@ Before **every** step: Claude Code prints the hosts (never the URLs) of every da
    `venv\Scripts\python.exe -X utf8 eval_rag\harness.py index --confirm-host <the rag-eval-r3 DATABASE_URL host>`
    A second run should report every document as unchanged.
 6b. **R4: C4 on dev**, with the same pace, keys and subset as step 5 (its own budget, about the same as C4-R3's): the full run `... run --split dev --config C4 --key <key> --pace 40`, then the two subset runs with `--only` (the same 11 ids). Never `--split test`: C4's one test run is R8's, with Hashim's approval.
+6c. **R5: the conversation tables** (a migration; needs Hashim's yes for each branch):
+   - Take a Neon backup branch of main first.
+   - Apply `20261216120000_add_assistant_conversations` to `rls-test` with the launcher: `npx ts-node --transpile-only scripts/migrate-branch.ts --env-file <rls-test owner file outside the repo> --confirm-host <its host>`, then the same with ` deploy`. It must list only that one migration as pending.
+   - On `rls-test`, as the restricted role, check what `test/conversation-rls.int-spec.ts` checks on PGlite: each organization sees only its own conversations, and a message can't point at another organization's conversation.
+   - Main gets it only after that, with Hashim's approval, the way R2's migration went. The launcher refuses main on purpose. Until then the API answers questions but can't save conversations.
+   - C4's evaluation does **not** need these tables: the harness passes the conversation itself.
 7. **L5, regression on main** (read-only, restricted role, the live key F from `apps\ai-service\.env`; start the VMs and agents first so server statuses are live; the service's `.env` must set `RAG_DATABASE_URL` to `infrasentinel_app`):
    - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v1 --org-id <demo org id> --rounds 3 --pace 30`
    - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v2 --org-id <demo org id> --rounds 3 --pace 30`
