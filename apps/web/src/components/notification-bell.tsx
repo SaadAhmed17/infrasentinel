@@ -124,7 +124,7 @@ export function NotificationBell() {
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="relative rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+        className="relative rounded-full p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
         aria-label={unseen > 0 ? `Alerts: ${unseen} new` : 'Alerts'}
         aria-haspopup="true"
         aria-expanded={open}
