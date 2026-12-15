@@ -149,7 +149,10 @@ def test_a_follow_up_searches_the_previous_server_again_and_shows_history_as_not
     assert '<conversation_so_far trust="untrusted" evidence="false">' in prompt
     assert "&lt;b&gt;and&lt;/b&gt;" in prompt  # earlier text is escaped like evidence
     assert prompt.index("</monitoring_data>") < prompt.index("<conversation_so_far")  # not inside the evidence
-    assert all(e["sourceId"] is None or e["sourceId"].startswith(world["a"]) for e in out["evidence"])
+    # every record is A's; shared runbooks (indexed by other tests in a full run) have no organization
+    assert all(e["sourceId"] is None or e["type"] == "RUNBOOK" or e["sourceId"].startswith(world["a"])
+               for e in out["evidence"])
+    assert not any(world["b"] in (e["sourceId"] or "") for e in out["evidence"])
 
 
 def test_a_carried_scope_with_another_organizations_server_finds_nothing_of_theirs(world):
