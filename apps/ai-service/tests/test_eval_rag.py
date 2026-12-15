@@ -266,6 +266,30 @@ def test_settings_file_must_point_away_from_main(tmp_path):
         common.load_fixture_env(missing)
 
 
+@pytest.mark.parametrize("protected, url", [
+    # main's pooler host must be refused when the direct host is protected, and the other way round
+    ("ep-main.c-4.us-east-1.aws.neon.tech", "postgresql://u:p@ep-main-pooler.c-4.us-east-1.aws.neon.tech/db"),
+    ("ep-main-pooler.c-4.us-east-1.aws.neon.tech", "postgresql://u:p@ep-main.c-4.us-east-1.aws.neon.tech/db"),
+    ("EP-MAIN.c-4.us-east-1.aws.neon.tech", "postgresql://u:p@ep-main.c-4.us-east-1.aws.neon.tech/db?sslmode=require"),
+    (" ep-main.c-4.us-east-1.aws.neon.tech ", "postgresql://u:p@ep-main.c-4.us-east-1.aws.neon.tech:5432/db"),
+    # a whole URL pasted as PROTECTED_DB_HOST still protects its endpoint
+    ("postgresql://u:p@ep-main.c-4.us-east-1.aws.neon.tech/db", "postgresql://u:p@ep-main-pooler.c-4.us-east-1.aws.neon.tech/db"),
+    ("ep-main.neon.tech", "postgresql://no-host-here"),
+])
+def test_main_is_refused_by_pooler_or_direct_host(protected, url):
+    with pytest.raises(common.EvalError, match="main database"):
+        common.refuse_protected(protected, "postgresql://u:p@ep-branch-pooler.neon.tech/db", url)
+
+
+def test_a_branch_whose_id_only_starts_like_main_is_allowed():
+    common.refuse_protected("ep-main.neon.tech", "postgresql://u:p@ep-main-child-pooler.neon.tech/db")
+
+
+def test_an_empty_protected_host_is_refused():
+    with pytest.raises(common.EvalError, match="PROTECTED_DB_HOST is empty"):
+        common.refuse_protected("  ", "postgresql://u:p@ep-branch.neon.tech/db")
+
+
 def test_emails_are_masked_everywhere():
     data = {"answer": "login by saad.ahmed@example.com", "rows": ["x@y.org"]}
     assert common.mask_deep(data) == {"answer": "login by s***@example.com", "rows": ["x***@y.org"]}

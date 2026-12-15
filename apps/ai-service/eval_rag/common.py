@@ -55,10 +55,19 @@ def load_fixture_env(path: str = ENV_FILE) -> dict:
     return env
 
 
+def endpoint_of(host: str) -> str:
+    """The Neon endpoint id of a host: its pooler and direct hosts give the same id."""
+    return (host or "").strip().lower().split(".")[0].removesuffix("-pooler")
+
+
 def refuse_protected(protected_host: str, *urls: str) -> None:
+    """Refuses any URL on main's endpoint, whether it names the pooler or the direct host."""
+    protected = endpoint_of(host_of(protected_host) if "@" in (protected_host or "") else protected_host)
+    if not protected:
+        raise EvalError("Refusing to run: PROTECTED_DB_HOST is empty")
     for url in urls:
         host = host_of(url)
-        if not host or host == protected_host:
+        if not host or endpoint_of(host) == protected:
             raise EvalError("Refusing to run: a URL in the settings file points at the main database (or has no host)")
 
 
