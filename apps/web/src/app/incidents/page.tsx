@@ -78,7 +78,14 @@ const EMPTY: Record<TabKey, { icon: LucideIcon; title: string; hint: string; ton
 };
 
 const ACTION =
-  'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-sm transition-colors';
+  'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors';
+
+// Timeline dot for each alert, in the same colours as its status badge.
+const ALERT_DOT: Record<string, string> = {
+  OPEN: 'bg-red-500',
+  ACKNOWLEDGED: 'bg-amber-500',
+  RESOLVED: 'bg-emerald-500',
+};
 
 function IncidentsContent() {
   // Links from the dashboard: ?status=OPEN opens that tab; ?incident=<id> opens the tab the
@@ -145,16 +152,18 @@ function IncidentsContent() {
   const empty = EMPTY[activeTab];
 
   return (
-    <div className="p-6 lg:p-8">
-      <div className="mx-auto max-w-4xl">
+    <div className="p-6 lg:p-10">
+      <div className="mx-auto max-w-5xl">
         <PageHeader
-          title="Incidents"
+          eyebrow="Incidents"
+          title="Security and operational"
+          accent="incidents."
           description="Related alerts grouped into incidents. Open one to see its alerts and change its status."
         />
 
-        {error && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+        {error && <p className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
 
-        <div className="mb-5 inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="tablist">
+        <div className="mb-5 inline-flex flex-wrap gap-1 rounded-full border border-slate-200 bg-white p-1" role="tablist">
           {TABS.map((tab) => {
             const active = activeTab === tab.key;
             return (
@@ -163,17 +172,13 @@ function IncidentsContent() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => { setActiveTab(tab.key); setExpandedId(null); }}
-                className={`flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-medium transition ${
-                  active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                  active ? 'bg-slate-900 text-slate-50' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 <span className={`size-2 rounded-full ${tab.dot}`} aria-hidden />
                 {tab.label}
-                <span
-                  className={`rounded-full px-1.5 text-xs tabular-nums ${
-                    active ? 'bg-slate-100 text-slate-700' : 'text-slate-400'
-                  }`}
-                >
+                <span className="font-mono text-xs text-slate-400 tabular-nums">
                   {counts[tab.key]}
                 </span>
               </button>
@@ -197,17 +202,19 @@ function IncidentsContent() {
                 <div
                   key={inc.id}
                   id={`incident-${inc.id}`}
-                  className={`overflow-hidden rounded-xl border bg-white shadow-sm transition ${
-                    inc.id === linkedId ? 'border-indigo-300 ring-2 ring-indigo-400' : 'border-slate-200 hover:border-slate-300'
+                  className={`overflow-hidden rounded-2xl border bg-white shadow-xs transition ${
+                    inc.id === linkedId
+                      ? 'border-indigo-300 ring-2 ring-indigo-400'
+                      : 'border-slate-200 hover:border-slate-300 hover:shadow-md hover:shadow-slate-900/5'
                   }`}
                 >
                   <button
                     onClick={() => setExpandedId(expanded ? null : inc.id)}
                     aria-expanded={expanded}
-                    className="flex w-full items-start gap-4 p-4 text-left"
+                    className="group flex w-full items-start gap-4 px-5 py-4 text-left"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900">{inc.title}</p>
+                      <p className="font-medium tracking-[-0.01em] text-slate-900">{inc.title}</p>
                       <p className="mt-1 text-xs text-slate-500">
                         <span title={dateTime(inc.createdAt)}>Opened {timeAgo(inc.createdAt)}</span>
                         <span className="mx-1.5 text-slate-300">·</span>
@@ -227,14 +234,14 @@ function IncidentsContent() {
                         <AutoResolvedBadge title="Closed automatically: its condition was clear for 10 minutes" />
                       )}
                       <ChevronDown
-                        className={`size-4 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                        className={`size-4 text-slate-400 transition group-hover:text-indigo-600 ${expanded ? 'rotate-180' : ''}`}
                         aria-hidden
                       />
                     </div>
                   </button>
 
                   {expanded && (
-                    <div className="border-t border-slate-100 bg-slate-50/60 p-4">
+                    <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-5">
                       <div className="mb-4 flex flex-wrap gap-2">
                         {inc.status !== 'INVESTIGATING' && (
                           <button
@@ -265,19 +272,26 @@ function IncidentsContent() {
                         )}
                       </div>
 
-                      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                      <p className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-600">
+                        <span className="size-1.5 rounded-full bg-indigo-600" aria-hidden />
                         Alerts in this incident
                       </p>
-                      <ul className="space-y-2">
+                      <ul className="relative ml-1.5 space-y-3 border-l border-slate-200 pl-5">
                         {inc.alerts.map((a) => {
                           const autoAt = autoResolvedAt(a.details);
                           return (
-                            <li key={a.id} className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
+                            <li key={a.id} className="relative rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                              <span
+                                className={`absolute top-5 -left-[25.5px] size-2.5 rounded-full ring-4 ring-slate-50 ${
+                                  ALERT_DOT[a.status] ?? 'bg-slate-400'
+                                }`}
+                                aria-hidden
+                              />
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                 <CircleDot className="size-3.5 text-slate-400" aria-hidden />
-                                <span className="font-medium text-slate-900">{a.rule.name}</span>
-                                {a.server && <span className="text-slate-500">· {a.server.name}</span>}
-                                <span className="text-xs text-slate-400" title={dateTime(a.createdAt)}>
+                                <span className="font-medium tracking-[-0.01em] text-slate-900">{a.rule.name}</span>
+                                {a.server && <span className="font-mono text-xs text-slate-500">· {a.server.name}</span>}
+                                <span className="font-mono text-xs text-slate-400" title={dateTime(a.createdAt)}>
                                   · {timeAgo(a.createdAt)}
                                 </span>
                                 <span className="ml-auto">
@@ -289,10 +303,10 @@ function IncidentsContent() {
                                 <p className="mt-1 text-xs text-teal-700">Auto-resolved {autoAt.toLocaleString()}</p>
                               )}
                               <details className="mt-2">
-                                <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-600">
+                                <summary className="cursor-pointer text-xs font-medium text-slate-500 hover:text-indigo-600">
                                   Raw details
                                 </summary>
-                                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-md bg-slate-50 p-2 font-mono text-xs text-slate-600">
+                                <pre className="mt-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs whitespace-pre-wrap text-slate-600">
                                   {JSON.stringify(a.details, null, 2)}
                                 </pre>
                               </details>
