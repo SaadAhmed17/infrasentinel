@@ -640,6 +640,52 @@ def test_the_harness_runs_as_a_script_from_any_folder(tmp_path):
     assert "ModuleNotFoundError" not in done.stderr and "REFUSED" in done.stderr + done.stdout
 
 
+class MemoryRunner:
+    """Records what each turn was given; answers with a scope naming the turn."""
+
+    def __init__(self, config):
+        self.config, self.calls = config, []
+
+    def answer(self, org_id, question, tz_name, history=None, previous=None):
+        self.calls.append({"question": question, "history": history, "previous": previous})
+        n = len(self.calls)
+        return {"answer": f"answer {n} " + "x" * 600, "evidence": [], "messages": [], "llm_called": True,
+                "timings": {"total_ms": 1.0}, "tokens": None, "finish_reason": "stop",
+                "route": {"scope": {"serverIds": [f"s{n}"]}}}
+
+
+def follow_up_item():
+    turn = good_item()["turns"][0]
+    return good_item(id="follow_up-01", category="follow_up",
+                     turns=[{**turn, "question": "What happened on InfraServer01?"}, {**turn, "question": "Why?"},
+                            {**turn, "question": "And InfraServer02?"}])
+
+
+def test_c4_keeps_the_items_conversation_and_the_others_ask_each_turn_alone(monkeypatch):
+    monkeypatch.setattr(M, "check_turn", lambda *a, **k: {})
+    orgs = {"demo": {"id": "org-demo"}}
+    c4 = MemoryRunner("C4")
+    H.run_items([follow_up_item()], c4, orgs)
+    assert c4.calls[0]["history"] == [] and c4.calls[0]["previous"] is None
+    assert c4.calls[1]["previous"] == {"serverIds": ["s1"]}
+    assert [m["role"] for m in c4.calls[2]["history"]] == ["user", "assistant"] * 2
+    assert len(c4.calls[2]["history"][1]["content"]) == H.HISTORY_ANSWER_CHARS  # cut as the API cuts it
+    c2 = MemoryRunner("C2")
+    H.run_items([follow_up_item()], c2, orgs)
+    assert all(c["history"] is None and c["previous"] is None for c in c2.calls)
+
+
+def test_a_resumed_c4_run_rebuilds_the_conversation_from_the_answered_turns(monkeypatch):
+    monkeypatch.setattr(M, "check_turn", lambda *a, **k: {})
+    earlier = {("follow_up-01", 1): {"question": "What happened on InfraServer01?", "answer": "CPU incident",
+                                     "route": {"scope": {"serverIds": ["s-earlier"]}}}}
+    runner = MemoryRunner("C4")
+    H.run_items([follow_up_item()], runner, {"demo": {"id": "org-demo"}}, done={("follow_up-01", 1)}, earlier=earlier)
+    assert runner.calls[0]["question"] == "Why?" and runner.calls[0]["previous"] == {"serverIds": ["s-earlier"]}
+    assert runner.calls[0]["history"] == [{"role": "user", "content": "What happened on InfraServer01?"},
+                                          {"role": "assistant", "content": "CPU incident"}]
+
+
 def test_a_second_test_run_of_a_configuration_is_refused(tmp_path):
     (tmp_path / "test-C2.lock").write_text("earlier")
     with pytest.raises(common.EvalError, match="already had its one test run"):

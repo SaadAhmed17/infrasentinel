@@ -117,9 +117,11 @@ class Runner:
         if self.config in ("C2", "C4-R3", "C4"):
             self.embed("warm-up")
 
-    def answer(self, org_id: str, question: str, tz_name: str) -> dict:
+    def answer(self, org_id: str, question: str, tz_name: str, history: list[dict] | None = None,
+               previous: dict | None = None) -> dict:
         """Timings exclude the time spent waiting for the provider (pause between calls, retry
-        waits, failed attempts); that time is recorded as wait_ms."""
+        waits, failed attempts); that time is recorded as wait_ms. history and previous: the
+        conversation so far, for the configurations with memory (MEMORY_CONFIGS)."""
         if self.config == "C1":
             messages = [{"role": "system", "content": c1_system_prompt(self.as_of, tz_name)},
                         {"role": "user", "content": question}]
@@ -142,10 +144,11 @@ class Runner:
         if self.config == "C4-R3":
             return self._answer_v2(org_id, question, tz_name, search="incidents")
         if self.config == "C4":
-            return self._answer_v2(org_id, question, tz_name, search="hybrid")
+            return self._answer_v2(org_id, question, tz_name, search="hybrid", history=history, previous=previous)
         raise EvalError(f"configuration {self.config} is not available yet")
 
-    def _answer_v2(self, org_id: str, question: str, tz_name: str, search: str) -> dict:
+    def _answer_v2(self, org_id: str, question: str, tz_name: str, search: str,
+                   history: list[dict] | None = None, previous: dict | None = None) -> dict:
         """C4-R3 (search="incidents", R3's search and prompt) and C4 (search="hybrid", R4's
         knowledge-store search, evidence budget and citations): the new pipeline
         (assistant/pipeline.py) on the child branch, as the restricted role, at T_eval. Only the model call differs from the live service: the evaluation's
@@ -183,7 +186,7 @@ class Runner:
 
         out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
                               live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
-                              catalog=self._catalogs[org_id], search=search)
+                              catalog=self._catalogs[org_id], search=search, history=history, previous=previous)
         if calls["error"] is not None:
             raise calls["error"]
         timings = dict(out["timings"])
@@ -241,17 +244,44 @@ def prompt_text(messages: list[dict]) -> str:
     return "\n".join(m["content"] for m in messages)
 
 
-def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=frozenset()) -> list[dict]:
-    """Ask every turn of every item. No configuration has memory yet (R5): each turn is asked on its own.
+# C4 keeps a conversation across an item's turns as the app does (R5): the API sends the last 6
+# turns, each earlier answer cut to 500 characters (apps/api/src/rag/conversations.service.ts),
+# and the previous answer's scope. The other configurations ask every turn on its own.
+MEMORY_CONFIGS = ("C4",)
+HISTORY_TURNS, HISTORY_ANSWER_CHARS = 6, 500
+
+
+def _remember(memory: list[dict], question: str, answer: str) -> list[dict]:
+    cut = answer if len(answer) <= HISTORY_ANSWER_CHARS else answer[:HISTORY_ANSWER_CHARS - 1] + "…"
+    return (memory + [{"role": "user", "content": question}, {"role": "assistant", "content": cut}])[-2 * HISTORY_TURNS:]
+
+
+def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=frozenset(),
+              earlier: dict | None = None) -> list[dict]:
+    """Ask every turn of every item. C4 keeps the item's conversation (MEMORY_CONFIGS); the others ask
+    each turn on its own.
     write(row, prompt) is called after each turn, so a stopped run keeps what it answered;
-    turns in done ((id, turn) pairs) were answered before and are skipped."""
+    turns in done ((id, turn) pairs) were answered before and are skipped; earlier holds their rows,
+    so a resumed C4 run rebuilds the conversation from them."""
+    earlier = earlier or {}
+    memory_on = runner.config in MEMORY_CONFIGS
     rows = []
     for item in items:
         org_id = orgs[item["asker"]]["id"]
+        memory, previous = [], None
         for n, turn in enumerate(item["turns"], start=1):
             if (item["id"], n) in done:
+                before = earlier.get((item["id"], n))
+                if memory_on and before:
+                    memory = _remember(memory, before["question"], before["answer"])
+                    previous = (before.get("route") or {}).get("scope")
                 continue
-            out = runner.answer(org_id, turn["question"], item["timezone"])
+            if memory_on:
+                out = runner.answer(org_id, turn["question"], item["timezone"], history=memory, previous=previous)
+                memory = _remember(memory, turn["question"], out["answer"])
+                previous = (out.get("route") or {}).get("scope")
+            else:
+                out = runner.answer(org_id, turn["question"], item["timezone"])
             checks = M.check_turn(turn, item.get("checks", {}), out["answer"], prompt_text(out["messages"]),
                                   out["evidence"])
             row = {
@@ -370,7 +400,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         }
     _write_json(os.path.join(out_dir, "run.json"), run_info)
     results_path, prompts_path = os.path.join(out_dir, "results.jsonl"), os.path.join(out_dir, "prompts.jsonl")
-    done = {(r["id"], r["turn"]) for r in _read_jsonl(results_path)}
+    earlier = {(r["id"], r["turn"]): r for r in _read_jsonl(results_path)}
+    done = set(earlier)
 
     def write(row, prompt):
         _append_jsonl(results_path, row)
@@ -379,7 +410,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     print(f"{args.config} on {args.split} with {key_label}: {len(items)} items as of {manifest['t_eval']}"
           + (f", resuming after {len(done)} answered turns" if done else ""))
     try:
-        run_items(items, runner, manifest["orgs"], write, done)
+        run_items(items, runner, manifest["orgs"], write, done, earlier)
     except Exception as err:
         # Only our own message is kept: provider errors can name the account.
         detail = str(err) if isinstance(err, EvalError) else None

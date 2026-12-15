@@ -125,3 +125,42 @@ def test_the_public_answer_carries_the_citation_fields():
 def test_an_unknown_search_is_refused(world):
     with pytest.raises(ValueError, match="unknown search"):
         pipeline.answer(world["a"], "x", fetch=None, embed=None, complete=None, live_status=None, search="bm25")
+
+
+# --- follow-up questions (R5) ----------------------------------------------------------------------
+
+def follow_up(world, question, previous, history, org=None):
+    org = org or world["a"]
+    model = Model()
+    out = pipeline.answer(org, question, fetch=fetcher(world["url"], org), embed=rag.embed_text,
+                          complete=model.complete, live_status=rag.with_live_status, as_of=AS_OF,
+                          tz_name="Asia/Karachi", history=history, previous=previous)
+    return out, model
+
+
+def test_a_follow_up_searches_the_previous_server_again_and_shows_history_as_not_evidence(world):
+    first, _, _ = ask(world, "Which incidents happened on InfraServer01?")
+    assert first["scope"]["serverIds"] == [f"{world['a']}-s1"] and first["scope"]["followUp"] is False
+    history = [{"role": "user", "content": "Which incidents happened on InfraServer01?"},
+               {"role": "assistant", "content": "CPU <b>and</b> SSH incidents [E1]."}]
+    out, model = follow_up(world, "Why?", first["scope"], history)
+    assert out["scope"]["followUp"] is True and out["scope"]["servers"] == ["InfraServer01"]
+    prompt = model.calls[0][1]["content"]
+    assert '<conversation_so_far trust="untrusted" evidence="false">' in prompt
+    assert "&lt;b&gt;and&lt;/b&gt;" in prompt  # earlier text is escaped like evidence
+    assert prompt.index("</monitoring_data>") < prompt.index("<conversation_so_far")  # not inside the evidence
+    assert all(e["sourceId"] is None or e["sourceId"].startswith(world["a"]) for e in out["evidence"])
+
+
+def test_a_carried_scope_with_another_organizations_server_finds_nothing_of_theirs(world):
+    stolen = {"serverIds": [f"{world['b']}-s2"], "intents": ["incident_list"], "kind": None}
+    out, model = follow_up(world, "Why?", stolen, [{"role": "user", "content": "Canary incident?"}])
+    assert out["scope"]["servers"] == []  # B's server is not in A's catalog
+    prompt = model.calls[0][1]["content"] if model.calls else ""
+    assert CANARY not in prompt and world["b"] not in prompt
+    assert all(e["sourceId"] is None or not e["sourceId"].startswith(world["b"]) for e in out["evidence"])
+
+
+def test_without_a_conversation_the_prompt_is_unchanged(world):
+    _, _, model = ask(world, "Which incidents are still open?")
+    assert "conversation_so_far" not in model.calls[0][1]["content"]

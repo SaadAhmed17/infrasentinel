@@ -183,6 +183,7 @@ class Route:
     aggregate: str | None = None  # count, avg, max, min, duration
     above: float | None = None  # "above 81%": time spent above this value
     decline: str | None = None  # not_recorded, action_request, future
+    follow_up: bool = False  # the previous question's servers, period or intents were reused (R5)
 
     @property
     def intent(self) -> str:
@@ -208,17 +209,80 @@ _EVENT_WORDS = (r"\b(ssh|log(ged)? ?in|logins?|sign(ed)? ?in|passwords?|sudo|roo
                 r"api requests?|requests?)\b")
 
 
-def route(question: str, catalog: Catalog, as_of: datetime, tz_name: str | None = None) -> Route:
+def route(question: str, catalog: Catalog, as_of: datetime, tz_name: str | None = None,
+          previous: dict | None = None) -> Route:
+    """previous: the scope the previous answer in the conversation searched (pipeline.scope_of),
+    or None. A follow-up that names no server, time or identifier reuses it (follow_up)."""
     text, roman = normalize(question)
     r = Route(question=question, text=text, roman_urdu=roman, intents=[], time=timeparse.resolve(text, as_of, tz_name))
     _find_servers(r, catalog)
     _find_identifiers(r)
     _find_filters(r, catalog)
+    carried_intents = _carry(r, previous, catalog, tz_name) if previous else []
     r.intents = _intents(r)
+    if carried_intents and r.intents == ["general"]:
+        r.intents = carried_intents
     if r.time is not None and r.time.kind == "future" and r.decline is None:
         r.decline = "future"
         r.intents = ["not_recorded"]
     return r
+
+
+# --- follow-up questions (R5) ------------------------------------------------------------------------
+
+# A question that refers back: it starts like a continuation, or points at something already named.
+_CONTINUES = r"^(and|also|then|so|but|what about|how about|why|how come|what caused|how (can|do|should) (we|i))\b"
+_REFERS = (r"\b(it|its|this one|that one|this incident|that incident|these incidents|those incidents|"
+           r"this server|that server|those|them|the same|same servers?|same time|same period)\b")
+# Intents never reused: a refusal applies to its own question only.
+_NOT_CARRIED = {"general", "action_request", "not_recorded"}
+
+
+def is_follow_up(r: Route) -> bool:
+    """True when the question names no server, time or identifier of its own and refers back."""
+    if r.servers or r.ambiguous or r.unknown_servers or r.time is not None or r.ips or r.usernames:
+        return False
+    return _has(_CONTINUES, r.text) or _has(_REFERS, r.text) or len(r.text.split()) <= 3
+
+
+def _carry(r: Route, previous: dict, catalog: Catalog, tz_name: str | None) -> list[str]:
+    """Reuses the previous answer's servers and period for a follow-up, and returns its intents (used
+    if the follow-up's own words give none). Server ids are looked up in this organization's catalog,
+    so an id from anywhere else is dropped; the evidence is searched again either way."""
+    # "And InfraServer02?", "What about yesterday?": a short continuation that names one of the two
+    # keeps the other.
+    continues = _has(r"^(and|also|what about|how about)\b", r.text) and len(r.text.split()) <= 8
+    if not (is_follow_up(r) or continues):
+        return []
+    if not (r.servers or r.ambiguous or r.unknown_servers):
+        ids = previous.get("serverIds") or []
+        by_id = {s.id: s for s in catalog.servers}
+        r.servers = [by_id[i] for i in ids if isinstance(i, str) and i in by_id]
+    if r.time is None:
+        r.time = _previous_time(previous, tz_name)
+    r.follow_up = True
+    intents = previous.get("intents") or []
+    return [i for i in intents if i in INTENTS and i not in _NOT_CARRIED]
+
+
+def _previous_time(previous: dict, tz_name: str | None) -> timeparse.TimeRange | None:
+    kind = previous.get("kind")
+    if kind not in ("period", "now", "all_time"):
+        return None  # none named before, or a future time: nothing to reuse
+    try:
+        end = datetime.fromisoformat(previous["to"])
+        start = datetime.fromisoformat(previous["from"]) if previous.get("from") else None
+    except (KeyError, TypeError, ValueError):
+        return None
+    if end.tzinfo is None or (start is not None and start.tzinfo is None):
+        return None
+    zone_name = previous.get("timezone") or tz_name or timeparse.DEFAULT_TIMEZONE
+    try:
+        timeparse.zone(zone_name)
+    except timeparse.TimeError:  # an unknown zone in a stored scope is simply not reused
+        return None
+    return timeparse.TimeRange(start=start, end=end, kind=kind,
+                               phrase=str(previous.get("phrase") or "the previous question's period"), tz=zone_name)
 
 
 def _find_servers(r: Route, catalog: Catalog) -> None:

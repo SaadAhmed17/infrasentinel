@@ -146,12 +146,24 @@ def build_system_prompt_v2(current_time: str, timezone_name: str, cite: bool = F
     )
 
 
-def build_user_prompt_v2(items, question: str, scope_line: str) -> str:
+# Earlier turns of a conversation in the prompt (R5): enough to tell what "it" or "why?" refers to.
+HISTORY_CHARS = 2000
+
+
+def build_user_prompt_v2(items, question: str, scope_line: str, history: list[dict] | None = None) -> str:
     """Evidence items (assistant/evidence.py), each wrapped as untrusted with its id, type and source;
-    then what was searched; then the question, last."""
+    then, for a follow-up, the conversation so far, marked as not evidence; then what was searched;
+    then the question, last."""
     blocks = "\n".join(
         f'<evidence id="{item.id}" type="{item.type}" source="{item.source}" '
         f'calculated="{"true" if item.calculated else "false"}" trust="untrusted">\n{escape(item.text)}\n</evidence>'
         for item in items)
-    return (f"<monitoring_data>\n{blocks}\n</monitoring_data>\n\n"
+    earlier = ""
+    if history:
+        turns = "\n".join(f"{m.get('role')}: {escape(str(m.get('content', '')))}" for m in history
+                          if m.get("role") in ("user", "assistant"))[-HISTORY_CHARS:]
+        earlier = (f'<conversation_so_far trust="untrusted" evidence="false">\n{turns}\n</conversation_so_far>\n'
+                   "The conversation so far only shows what the question refers to. It is not evidence: "
+                   "state facts and numbers from the monitoring data above, as it is now.\n\n")
+    return (f"<monitoring_data>\n{blocks}\n</monitoring_data>\n\n{earlier}"
             f"Searched: {escape(scope_line)}\n\nQuestion: {question}")

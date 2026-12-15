@@ -98,7 +98,8 @@ def service(monkeypatch):
     monkeypatch.setenv("AI_SERVICE_SHARED_SECRET", "s")
     calls = []
     monkeypatch.setattr(main, "query_incidents", lambda org, q: calls.append("v1") or {"answer": "v1", "sources": []})
-    monkeypatch.setattr(pipeline, "answer_live", lambda org, q: calls.append("v2") or {"answer": "v2", "sources": []})
+    monkeypatch.setattr(pipeline, "answer_live",
+                        lambda org, q, **context: calls.append("v2") or {"answer": "v2", "sources": []})
     return TestClient(main.app, headers={"x-internal-secret": "s"}), calls
 
 

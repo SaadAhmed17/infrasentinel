@@ -158,10 +158,14 @@ def fixed_answer(r: Route, catalog: Catalog) -> str | None:
 
 
 def scope_of(r: Route) -> dict:
+    """What was searched. The API saves it with the answer, and sends it back with a follow-up
+    question as previousScope (router.route): the ids are looked up again in the organization."""
     t = r.time
     return {"intents": list(r.intents), "period": t.label() if t else None, "timezone": t.tz if t else None,
             "from": t.start.isoformat() if t and t.start else None, "to": t.end.isoformat() if t else None,
-            "servers": [s.name for s in r.servers], "romanUrdu": r.roman_urdu}
+            "kind": t.kind if t else None, "phrase": t.phrase if t else None,
+            "servers": [s.name for s in r.servers], "serverIds": [s.id for s in r.servers],
+            "romanUrdu": r.roman_urdu, "followUp": r.follow_up}
 
 
 def _scope_line(r: Route) -> str:
@@ -183,14 +187,19 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
-           clock=time.perf_counter, search: str = "hybrid", provider_name: str = "groq") -> dict:
+           clock=time.perf_counter, search: str = "hybrid", provider_name: str = "groq",
+           history: list[dict] | None = None, previous: dict | None = None) -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
 
     The result holds what /rag/query returns (answer, sources, notice; with the hybrid search also
     citations, groundedness and insufficientEvidence) and, for the evaluation, the evidence items,
-    the messages sent and whether the model was called."""
+    the messages sent and whether the model was called.
+
+    history and previous (R5, only with the hybrid search): the conversation's recent turns and the
+    previous answer's scope. A follow-up reuses that scope; the turns go into the prompt as context
+    for what the question refers to, never as evidence."""
     if search not in SEARCHES:
         raise ValueError(f"unknown search {search!r}")
     hybrid = search == "hybrid"
@@ -200,7 +209,9 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     timings: dict = {}
 
     catalog = catalog or tools.load_catalog(fetch, organization_id)
-    r = route(question, catalog, as_of, tz)
+    if not hybrid:
+        history, previous = None, None  # the R3 snapshot has no memory
+    r = route(question, catalog, as_of, tz, previous=previous if isinstance(previous, dict) else None)
     planned = tools.plan(r)
     timings["route_ms"] = _ms(clock() - started)
     result = {"pipeline": "v2", "scope": scope_of(r), "tools": planned, "sources": [], "evidence": [],
@@ -213,7 +224,9 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
         return {**result, "answer": fixed, "timings": timings}
 
     t = clock()
-    vector_text = vector_literal(embed(question))
+    # A follow-up such as "why?" means little on its own: search with the previous question too.
+    asked_before = next((m["content"] for m in reversed(history or []) if m.get("role") == "user"), None)
+    vector_text = vector_literal(embed(f"{asked_before} {question}" if r.follow_up and asked_before else question))
     timings["embed_ms"] = _ms(clock() - t)
 
     t = clock()
@@ -251,7 +264,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
 
     now_text = ev.when(as_of.astimezone(timezone.utc).replace(tzinfo=None).isoformat(), tz)
     messages = [{"role": "system", "content": build_system_prompt_v2(now_text, tz, cite=hybrid)},
-                {"role": "user", "content": build_user_prompt_v2(items, question, scope_line)}]
+                {"role": "user", "content": build_user_prompt_v2(items, question, scope_line, history)}]
 
     t = clock()
     notice = None
@@ -317,7 +330,8 @@ PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline",
                  "insufficientEvidence", "model")
 
 
-def answer_live(organization_id: str, question: str) -> dict:
+def answer_live(organization_id: str, question: str, history: list[dict] | None = None,
+                previous: dict | None = None) -> dict:
     """/rag/query with ASSISTANT_PIPELINE=v2: the service's database, model and embedding."""
     import rag  # loads the embedding model; imported here so this module stays light
     from assistant import db
@@ -330,7 +344,8 @@ def answer_live(organization_id: str, question: str) -> dict:
     catalog = catalog_for((url, organization_id), organization_id, fetch)
     provider = llm.provider_from_env(rag.get_groq_client, rag.GROQ_MODEL)  # LLM_PROVIDER, groq by default
     out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text, complete=provider.complete,
-                 live_status=rag.with_live_status, catalog=catalog, provider_name=provider.name)
+                 live_status=rag.with_live_status, catalog=catalog, provider_name=provider.name,
+                 history=history, previous=previous)
     if out.get("llmCalled") and "notice" not in out:
         out["model"] = llm.describe(provider)  # which model wrote the answer, and whether it is external
     return {k: out[k] for k in PUBLIC_FIELDS if k in out}

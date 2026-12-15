@@ -2,11 +2,12 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from assistant import llm, pipeline
 from assistant.db import DatabaseUnavailable, close_all
@@ -86,9 +87,18 @@ def anomaly_score(server_id: str):
     return score_server(server_id)
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
 class RagQueryRequest(BaseModel):
     organizationId: str
     question: str
+    # R5: the conversation's recent turns and the previous answer's scope, sent by the API for a
+    # follow-up. Context only: the v2 assistant searches the database again; v1 ignores them.
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=12)
+    previousScope: dict | None = None
 
 
 class RagReindexRequest(BaseModel):
@@ -108,7 +118,8 @@ def rag_reindex(req: RagReindexRequest):
 @app.post("/rag/query")
 def rag_query(req: RagQueryRequest):
     if ASSISTANT_PIPELINE == "v2":
-        return pipeline.answer_live(req.organizationId, req.question)
+        return pipeline.answer_live(req.organizationId, req.question,
+                                    history=[m.model_dump() for m in req.history], previous=req.previousScope)
     return query_incidents(req.organizationId, req.question)
 
 
