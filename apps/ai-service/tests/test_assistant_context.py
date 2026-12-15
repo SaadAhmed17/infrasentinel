@@ -1,7 +1,7 @@
 """The evidence budget (assistant/context.py): tools' items first and whole, search documents while
 they fit, duplicates and extra runbook parts left out, times shown locally, current status."""
 
-from assistant import context
+from assistant import context, tools
 from assistant import evidence as ev
 
 TZ = "Asia/Karachi"
@@ -65,3 +65,26 @@ def test_stored_times_become_local_and_the_stored_status_becomes_the_current_one
 def test_secrets_in_a_document_are_redacted_again():
     [item], _ = context.select([], [doc("RULE", "r1", "password=S3cretPass and saad@example.com")], TZ)
     assert "S3cretPass" not in item.text and "saad@example.com" not in item.text
+
+
+# --- nothing found ------------------------------------------------------------------------------
+
+def result(status):
+    return tools.ToolResult("incidents", status, {}, {})
+
+
+def test_nothing_found_only_when_every_tool_found_nothing_and_no_document_matched():
+    far = {"docs": [{"distance": 0.9, "byWords": False, "byIdentifier": False}]}
+    assert context.insufficient([result(tools.NONE_FOUND), result(tools.NO_READINGS)], far) is True
+    assert context.insufficient([], {"docs": []}) is True
+    assert context.insufficient([result(tools.OK)], far) is False
+    assert context.insufficient([result(tools.NOT_VISIBLE)], far) is False  # "cannot see" is not "none"
+    assert context.insufficient([], {"docs": [{"distance": 0.9, "byWords": True}]}) is False
+    assert context.insufficient([], {"docs": [{"distance": 0.9, "byIdentifier": True}]}) is False
+    assert context.insufficient([], {"docs": [{"distance": 0.3}]}) is False
+    assert context.insufficient([], {"docs": [{"distance": 0.3}]}, max_distance=0.2) is True
+
+
+def test_the_nothing_found_answer_names_what_was_searched():
+    text = context.insufficient_text("period: yesterday; servers: InfraServer01")
+    assert text.startswith("I found no incidents") and "period: yesterday; servers: InfraServer01" in text
