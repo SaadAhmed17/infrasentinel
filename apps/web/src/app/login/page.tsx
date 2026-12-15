@@ -37,7 +37,8 @@ function LoginForm() {
 
   return (
     <AuthLayout
-      title="Sign in to InfraSentinel"
+      title="Sign in to"
+      accent="InfraSentinel"
       subtitle="Welcome back. Enter your details to open the dashboard."
       footer={
         <>
@@ -50,7 +51,7 @@ function LoginForm() {
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {passwordWasReset && (
-          <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700" role="status">
+          <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-700" role="status">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
             Your password was changed. Sign in with your new password.
           </p>

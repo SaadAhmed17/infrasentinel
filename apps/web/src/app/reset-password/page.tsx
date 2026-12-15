@@ -52,7 +52,7 @@ function ResetPassword() {
   }
 
   return (
-    <AuthLayout title="Choose a new password" subtitle="Every device signed in to your account will be signed out.">
+    <AuthLayout title="Choose a new" accent="password" subtitle="Every device signed in to your account will be signed out.">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className={AUTH_LABEL}>New password</label>

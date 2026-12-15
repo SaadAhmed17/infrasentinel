@@ -13,7 +13,8 @@ function CheckEmail() {
 
   return (
     <AuthLayout
-      title="Check your inbox"
+      title="Check your"
+      accent="inbox"
       subtitle="One more step before you can sign in."
       footer={
         <Link href="/login" className="font-medium text-indigo-600 hover:text-indigo-700">
@@ -22,7 +23,7 @@ function CheckEmail() {
       }
     >
       <div className="flex flex-col items-center text-center">
-        <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+        <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
           <MailCheck className="size-6" aria-hidden />
         </span>
         <p className="text-sm text-slate-700">
