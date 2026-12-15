@@ -52,6 +52,12 @@ const TOOLTIP_STYLE = {
   fontSize: 12,
 };
 
+// Legend labels in normal muted text: by default they take the line colour, and the light sand
+// line ("Disk") made its label almost unreadable. The circle icon still shows the line colour.
+function legendLabel(value: string) {
+  return <span style={{ color: 'var(--color-slate-600)' }}>{value}</span>;
+}
+
 /** Bytes per second in a short readable form, for the network and disk axes. */
 function rate(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB/s`;
@@ -292,7 +298,7 @@ function ServerDetailContent() {
                   <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                   <YAxis domain={[0, 100]} tick={AXIS_TICK} tickLine={false} axisLine={false} unit="%" />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} formatter={legendLabel} />
                   <Line type="monotone" dataKey="CPU" stroke={COLORS.ink} strokeWidth={2} dot={false} />
                   <Line type="monotone" dataKey="Memory" stroke={COLORS.grey} strokeWidth={2} dot={false} />
                   <Line type="monotone" dataKey="Disk" stroke={COLORS.sand} strokeWidth={2} dot={false} />
@@ -307,7 +313,7 @@ function ServerDetailContent() {
                   <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                   <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={rate} width={72} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v) => rate(Number(v))} />
-                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} formatter={legendLabel} />
                   <Line type="monotone" dataKey="NetworkIn" name="Network in" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
                   <Line type="monotone" dataKey="NetworkOut" name="Network out" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                 </LineChart>
@@ -322,7 +328,7 @@ function ServerDetailContent() {
                     <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                     <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={rate} width={72} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v) => rate(Number(v))} />
-                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} formatter={legendLabel} />
                     <Line type="monotone" dataKey="DiskRead" name="Disk read" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
                     <Line type="monotone" dataKey="DiskWrite" name="Disk write" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                   </LineChart>
@@ -337,7 +343,7 @@ function ServerDetailContent() {
                     <YAxis yAxisId="processes" tick={AXIS_TICK} tickLine={false} axisLine={false} />
                     <YAxis yAxisId="load" orientation="right" tick={AXIS_TICK} tickLine={false} axisLine={false} width={40} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} formatter={legendLabel} />
                     <Line yAxisId="processes" type="monotone" dataKey="Processes" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
                     <Line yAxisId="load" type="monotone" dataKey="LoadAvg" name="Load average" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                   </LineChart>
