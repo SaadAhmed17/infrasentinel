@@ -117,8 +117,20 @@ V2_SCOPE_RULES = (
 )
 
 
-def build_system_prompt_v2(current_time: str, timezone_name: str) -> str:
-    """The grounding, untrusted-data, number, state and scope rules, and the answer style."""
+V2_CITATION_RULES = (
+    "Citations: end every summary sentence and every bullet line with the id of the evidence item it comes "
+    "from, in square brackets, e.g. [E2], or several, e.g. [E1, E4]. Cite only ids of items in the data; "
+    "never invent one. A line that says something is not available or not recorded needs no citation. "
+    "Only when the user asks why, add a line 'Possible explanation (not confirmed):' followed by one short "
+    "explanation drawn from the evidence. Only when the user asks what to do and a RUNBOOK item was given, "
+    "add 'Recommended steps (from runbook):' with at most 3 steps from that item, each with its citation."
+)
+
+
+def build_system_prompt_v2(current_time: str, timezone_name: str, cite: bool = False) -> str:
+    """The grounding, untrusted-data, number, state and scope rules, and the answer style; with
+    `cite` (the R4 pipeline), the citation rules too. Without it, the R3 snapshot's prompt."""
+    citations = f"{V2_CITATION_RULES} " if cite else ""
     return (
         "You are an incident analysis assistant for InfraSentinel, a server monitoring platform. "
         f"The current date and time is {current_time}. The user's timezone is {timezone_name}; times in the "
@@ -130,7 +142,7 @@ def build_system_prompt_v2(current_time: str, timezone_name: str) -> str:
         "Start with a one-sentence summary that answers the question and names the period searched, then "
         "at most 10 short bullet lines that start with '- ', newest first. "
         "Write times as in the data: local time with UTC in brackets, e.g. 2026-12-13 16:41 PKT (11:41 UTC). "
-        "Keep the whole answer under 200 words unless the user asks for more detail."
+        f"{citations}Keep the whole answer under 200 words unless the user asks for more detail."
     )
 
 
