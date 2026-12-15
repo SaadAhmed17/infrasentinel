@@ -23,6 +23,7 @@ from assistant.redact import redact
 from assistant.tools import NONE_FOUND, NOT_VISIBLE, ToolResult
 
 INCIDENT, EVENT, SERVER, RULE, CALCULATED = "INCIDENT", "EVENT", "SERVER", "RULE", "CALCULATED"
+RUNBOOK = "RUNBOOK"  # a part of a shared runbook, found by the hybrid search (assistant/context.py)
 ITEM_CHARS = 600  # one item's text is cut to this length, marked "[truncated]"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
