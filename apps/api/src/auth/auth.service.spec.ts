@@ -444,4 +444,79 @@ describe('AuthService', () => {
       );
     });
   });
+
+  describe('change password', () => {
+    it('sets the new password, records when, and gives this session fresh tokens', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+
+      const result = await service.changePassword('user-1', {
+        currentPassword: 'correctpassword',
+        newPassword: 'brand-new-password',
+      });
+
+      const { data } = argOf(prisma.user.update, 0) as {
+        data: { passwordHash: string; passwordChangedAt: Date };
+      };
+      expect(
+        await bcrypt.compare('brand-new-password', data.passwordHash),
+      ).toBe(true);
+      expect(data.passwordChangedAt).toBeInstanceOf(Date);
+      // Whole seconds, so tokens issued in the same second still count as newer.
+      expect(data.passwordChangedAt.getTime() % 1000).toBe(0);
+      expect(result).toEqual({
+        success: true,
+        accessToken: 'fake-token',
+        refreshToken: 'fake-token',
+      });
+      // The tokens are issued after the change is saved.
+      expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
+        jwt.signAsync.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('signs out older sessions but keeps a token from the same second', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+      await service.changePassword('user-1', {
+        currentPassword: 'correctpassword',
+        newPassword: 'brand-new-password',
+      });
+      const { data } = argOf(prisma.user.update, 0) as {
+        data: { passwordChangedAt: Date };
+      };
+      const changedAtSeconds = data.passwordChangedAt.getTime() / 1000;
+      prisma.user.findUnique.mockResolvedValue({
+        ...(await verifiedUser()),
+        passwordChangedAt: data.passwordChangedAt,
+      });
+
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        iat: changedAtSeconds - 1,
+      });
+      await expect(service.refreshTokens('old')).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        iat: changedAtSeconds,
+      });
+      await expect(service.refreshTokens('new')).resolves.toHaveProperty(
+        'accessToken',
+      );
+    });
+
+    it('rejects a wrong current password without changing anything', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+
+      await expect(
+        service.changePassword('user-1', {
+          currentPassword: 'wrongpassword',
+          newPassword: 'brand-new-password',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+  });
 });

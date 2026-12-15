@@ -276,12 +276,22 @@ export class AuthService {
     }
 
     const newHash = await bcrypt.hash(dto.newPassword, 10);
+    // Signs out every other session. Rounded down to whole seconds because token iat is in
+    // seconds: the fresh tokens below, issued in the same second, must still count as newer.
+    const changedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash: newHash },
+      data: { passwordHash: newHash, passwordChangedAt: changedAt },
     });
 
-    return { success: true };
+    // The session that changed the password stays signed in with new tokens.
+    const tokens = await this.issueTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.organizationId,
+    );
+    return { success: true, ...tokens };
   }
 
   /** Opens a verification link: marks the email as verified and signs the user in. */
