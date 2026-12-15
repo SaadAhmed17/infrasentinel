@@ -36,16 +36,14 @@ interface AnomalyScore {
   error?: string;
 }
 
-// Chart colours from the app palette (indigo, cyan, amber, ...), one per series.
+// Ledger chart colours: ink, then warm greys. Orange is kept for anomalies. They are theme
+// variables, so the lines turn light on the dark theme.
 const COLORS = {
-  indigo: '#6366f1',
-  cyan: '#06b6d4',
-  amber: '#f59e0b',
-  violet: '#8b5cf6',
-  pink: '#ec4899',
-  emerald: '#10b981',
+  ink: 'var(--color-slate-900)',
+  grey: 'var(--color-slate-500)',
+  sand: 'var(--color-slate-300)',
 };
-const AXIS_TICK = { fontSize: 11, fill: '#64748b' };
+const AXIS_TICK = { fontSize: 11, fill: 'var(--color-slate-500)' };
 // CSS variables, so the tooltip follows the light or dark theme (white with a light border in light).
 const TOOLTIP_STYLE = {
   borderRadius: 8,
@@ -99,15 +97,15 @@ function LstmPanel({ score }: { score: AnomalyScore | null }) {
   const ratio = score.reconstructionError / score.threshold;
   const anomaly = !!score.isAnomaly;
   return (
-    <Card className={`p-4 ${anomaly ? 'border-red-200 bg-red-50/40' : ''}`}>
+    <Card className={`p-4 ${anomaly ? 'border-indigo-200 bg-indigo-50/40' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className={`flex size-9 items-center justify-center rounded-lg ${anomaly ? 'bg-red-100 text-red-600' : 'bg-emerald-50 text-emerald-600'}`}>
+          <span className={`flex size-9 items-center justify-center rounded-lg ${anomaly ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-50 text-emerald-600'}`}>
             <BrainCircuit className="size-5" aria-hidden />
           </span>
           <div>
             <p className="text-xs text-slate-500">LSTM anomaly detection</p>
-            <p className={`font-semibold ${anomaly ? 'text-red-700' : 'text-emerald-700'}`}>
+            <p className={`font-semibold ${anomaly ? 'text-indigo-700' : 'text-emerald-700'}`}>
               {anomaly ? 'Anomaly detected' : 'Normal behaviour'}
             </p>
           </div>
@@ -118,7 +116,7 @@ function LstmPanel({ score }: { score: AnomalyScore | null }) {
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" title={`${Math.round(ratio * 100)}% of the threshold`}>
         <div
-          className={`h-full rounded-full ${anomaly ? 'bg-red-500' : ratio > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+          className={`h-full rounded-full ${anomaly ? 'bg-indigo-600' : ratio > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'}`}
           style={{ width: `${Math.min(100, ratio * 100)}%` }}
         />
       </div>
@@ -214,7 +212,7 @@ function ServerDetailContent() {
       <div className="mx-auto max-w-5xl">
         {backLink}
         <div className="mt-2 mb-6 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{data.server.name}</h1>
+          <h1 className="text-3xl font-semibold tracking-[-0.03em] text-slate-900">{data.server.name}</h1>
           <ServerStatusBadge status={data.server.status} />
           <span className="text-sm text-slate-500" title={data.server.lastHeartbeat ? dateTime(data.server.lastHeartbeat) : undefined}>
             Last heartbeat {timeAgo(data.server.lastHeartbeat)}
@@ -249,14 +247,14 @@ function ServerDetailContent() {
             <ChartCard title="Resource usage" subtitle={`Last ${data.metrics.length} readings, in percent`}>
               <ResponsiveContainer width="100%" height={300}>
                 <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={24} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                  <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                   <YAxis domain={[0, 100]} tick={AXIS_TICK} tickLine={false} axisLine={false} unit="%" />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                  <Line type="monotone" dataKey="CPU" stroke={COLORS.indigo} strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="Memory" stroke={COLORS.cyan} strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="Disk" stroke={COLORS.amber} strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="CPU" stroke={COLORS.ink} strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="Memory" stroke={COLORS.grey} strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="Disk" stroke={COLORS.sand} strokeWidth={2} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             </ChartCard>
@@ -264,13 +262,13 @@ function ServerDetailContent() {
             <ChartCard title="Network throughput" subtitle="Bytes per second in and out">
               <ResponsiveContainer width="100%" height={250}>
                 <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={24} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                  <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                   <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={rate} width={72} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v) => rate(Number(v))} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                  <Line type="monotone" dataKey="NetworkIn" name="Network in" stroke={COLORS.violet} strokeWidth={2} dot={false} connectNulls />
-                  <Line type="monotone" dataKey="NetworkOut" name="Network out" stroke={COLORS.pink} strokeWidth={2} dot={false} connectNulls />
+                  <Line type="monotone" dataKey="NetworkIn" name="Network in" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
+                  <Line type="monotone" dataKey="NetworkOut" name="Network out" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </ChartCard>
@@ -279,26 +277,26 @@ function ServerDetailContent() {
               <ChartCard title="Disk I/O" subtitle="Bytes per second read and written">
                 <ResponsiveContainer width="100%" height={220}>
                   <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={24} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                    <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                     <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={rate} width={72} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v) => rate(Number(v))} />
                     <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                    <Line type="monotone" dataKey="DiskRead" name="Disk read" stroke={COLORS.cyan} strokeWidth={2} dot={false} connectNulls />
-                    <Line type="monotone" dataKey="DiskWrite" name="Disk write" stroke={COLORS.amber} strokeWidth={2} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="DiskRead" name="Disk read" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="DiskWrite" name="Disk write" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                   </LineChart>
                 </ResponsiveContainer>
               </ChartCard>
               <ChartCard title="Processes and load" subtitle="Process count and load average">
                 <ResponsiveContainer width="100%" height={220}>
                   <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={24} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                    <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
                     <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
                     <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                    <Line type="monotone" dataKey="Processes" stroke={COLORS.indigo} strokeWidth={2} dot={false} connectNulls />
-                    <Line type="monotone" dataKey="LoadAvg" name="Load average" stroke={COLORS.emerald} strokeWidth={2} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="Processes" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="LoadAvg" name="Load average" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                   </LineChart>
                 </ResponsiveContainer>
               </ChartCard>
