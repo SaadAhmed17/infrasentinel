@@ -220,3 +220,51 @@ Suites at commit 7: ai-service 639 passed, 8 skipped.
 
 ## 9. First message for Hashim's Claude Code
 > Read `docs/RAG_HANDOVER.md` fully, then CLAUDE.md, PROTOCOL.md, BASELINE_DEV.md and PROGRESS.md. Confirm the safety rules in §2 in your own words. Run the host check and the local test suites (PGlite only) on `team-dev`, report the results, and show me the plan to finish R3 (§5 steps 1–7) with the commit messages. Don't touch any cloud database until I approve.
+
+---
+
+## 10. R3 status and the runs left (16 Dec 2026, Hashim)
+
+Hashim's laptop can't run the ai-service against a database: Windows Smart App Control blocks psycopg2's unsigned `libpq` DLL, and WSL2 doesn't fit its storage. So the code for the rest of R3 is done there, and **the steps that need a database are run by Saad** (or anyone whose laptop runs the ai-service), with Claude Code and the safety rules in §2. Claude Code on Hashim's laptop writes the results docs and the dev grading once the results come back.
+
+### 10.1 Corrections to this file
+- `BASELINE_DEV.md` is in `eval_rag/results/`, not `eval_rag/`.
+- **Groq limits are per organization (account), not per key.** Keys A–E add capacity only if they come from separate accounts; the live key F should come from yet another one.
+- §5 step 2's "launcher that refuses main" now exists: `apps/api/scripts/migrate-branch.ts` (below). Main is still migrated by hand, as §2.2 says.
+- `regression.py` now needs `--org-id`, and refuses to run unless the service connects as the restricted role (it used to look up the demo organization as the owner).
+
+### 10.2 Done on `team-dev` (not yet pushed when written)
+| Commit | What |
+|---|---|
+| `14ce961` | `.gitignore` covers `apps/ai-service/.env.rag-eval*` (the child branch's file included) |
+| `7c1dedd` | The evaluation guard compares Neon endpoint ids, so main's pooler host is refused too |
+| `61a321c` | C4-R3 reads the child branch from `.env.rag-eval-r3` (its URLs and `PROTECTED_DB_HOST` only; keys stay in `.env.rag-eval`); `harness.py check --branch child`; the ai-service test guard also refuses both evaluation branches |
+| `a0b4753` | `apps/api/scripts/migrate-branch.ts`: Prisma on a test branch only (refuses main, the frozen branch, pooler hosts, databases other than `neondb`, settings files inside the repo, and a host that differs from `--confirm-host`) |
+| `4e04727` | C4-R3 in the harness (dev only); calculated evidence left out of the ranking (amendment of 2026-12-14) |
+| `5ba509a` | `router_compare.py`: the LLM router against the rule router on the dev labels |
+| `029618a` | `regression.py --pipeline v1|v2` |
+| `47488cb` | PROTOCOL.md amendment of 2026-12-15: how these are run and scored, before any result |
+
+**Not verified yet:** the ai-service tests that need a database (72 tests in 8 files: `test_assistant_db`, `_indexer`, `_knowledge_hooks`, `_pipeline`, `_tools`, `test_eval_rag_pg`, `test_index_runbooks`, `test_rag_pgvector`). On Hashim's laptop the rest passed with psycopg2 replaced by a stand-in that refuses every connection: 602 passed, 10 skipped, ruff clean. On PGlite: API unit 103/103 and integration 371/371 (before the launcher commit), plus the launcher's 14 new integration tests run on their own; `tsc` and eslint clean.
+
+### 10.3 The runs, in order (Saad's laptop, from `apps\ai-service` with its venv unless noted)
+Before **every** step: Claude Code prints the hosts (never the URLs) of every database variable the step uses, from the environment and every `.env` file it loads, and stops if one is main or a host the step doesn't name. Never open the sealed test files (§2.4).
+
+1. **Full local suites (PGlite only):** API `npm run test` and `npm run test:integration` in `apps\api`; ai-service `venv\Scripts\python.exe -X utf8 -m pytest` and `ruff check .`. Expected: everything passes, with the 10 usual skips. Any failure: stop and send it to Hashim.
+2. **L1, isolation test on `rls-test`** (host check includes `apps\api\.env.rls-test`):
+   `$env:RLS_BRANCH_TESTS = "1"; venv\Scripts\python.exe -X utf8 -m pytest tests/test_rag_tenant_isolation.py -v; Remove-Item Env:RLS_BRANCH_TESTS`
+3. **L2, migrate the child branch `rag-eval-r3`** (a person runs it; it never touches main):
+   - Neon → branch `rag-eval-r3` → Connect: role `neondb_owner`, database `neondb`, **connection pooling off**. Save `DATABASE_URL="<that URL>"` in a file **outside the repo**, e.g. `C:\secrets\rag-eval-r3-owner.env`.
+   - From `apps\api`: `npx ts-node --transpile-only scripts/migrate-branch.ts --env-file C:\secrets\rag-eval-r3-owner.env --confirm-host <that host>`. It must list exactly one pending migration, `20261214120000_add_knowledge_documents`; anything else: stop.
+   - Run the same command with ` deploy` at the end and type `deploy`; run it once more without `deploy`: "up to date".
+4. **Child settings and fixture check:** create `apps\ai-service\.env.rag-eval-r3` (git-ignored) with three lines: `DATABASE_URL` (child, `neondb_owner`), `RAG_DATABASE_URL` (child, `infrasentinel_app`), `PROTECTED_DB_HOST` (main's host). Then `venv\Scripts\python.exe eval_rag\harness.py check --branch child` must end with "fixture (child branch): matches fixture_manifest.json".
+5. **L3, C4-R3 on dev** (one Groq account allows 200k tokens a day; C2's full dev run used 162k):
+   - Full run: `venv\Scripts\python.exe -X utf8 eval_rag\harness.py run --split dev --config C4-R3 --key A --pace 40` (46 turns, about 35 min).
+   - Repeat runs 2 and 3, each on another account's key (or the next day): `... run --split dev --config C4-R3 --key B --pace 40 --only investigation-04,temporal-06,server-05,keyword-07,semantic-06,numerical-09,multi-02,follow-04,unanswerable-02,injection-03,cross-03`, then the same with `--key C`.
+   - A run that stops on Groq's limit is finished later with `--resume eval_rag\results\<its folder>` (any key).
+6. **L4, router comparison:** `venv\Scripts\python.exe -X utf8 eval_rag\router_compare.py --key D --pace 10` (46 small calls, about 8 min, about 55k tokens).
+7. **L5, regression on main** (read-only, restricted role, the live key F from `apps\ai-service\.env`; start the VMs and agents first so server statuses are live; the service's `.env` must set `RAG_DATABASE_URL` to `infrasentinel_app`):
+   - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v1 --org-id <demo org id> --rounds 3 --pace 30`
+   - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v2 --org-id <demo org id> --rounds 3 --pace 30`
+   - A person judges each of the 6 questions pass or fail for v1 and for v2.
+8. **Send back to Hashim:** commit the dev result folders (`eval_rag\results\dev-C4-R3-*`, `router-compare-*`) on a branch, or send them privately. Regression files (`regression-*.json`) stay git-ignored: send their summary lines and your pass/fail verdicts. Then Claude Code writes the dev results (P8), grades the dev answers by hand as PROTOCOL.md says, and writes the R3 docs (P9).

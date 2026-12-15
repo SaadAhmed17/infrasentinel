@@ -542,6 +542,16 @@ Owner decision: RLS live on the real database before the presentation. Design an
   - **Printing crash:** `regression.py` printed answers to the Windows console in cp1252 and wrote its result file only after printing; a narrow no-break space (U+202F) in an answer crashed it. `-X utf8` worked around it for the rerun.
 - **Next:** runbook indexing after the team's OK; then R3 (tools, including events as evidence items with their ids).
 
+### Router and exact tools, R3 (2026-12-15/16, `team-dev`)
+- **Status:** code complete. The runs that need a database (isolation test on `rls-test`, the child branch's migration, C4-R3 on dev, the router comparison, the regression check on main) are still to do; the steps are in [RAG_HANDOVER.md §10](RAG_HANDOVER.md). The new pipeline stays off by default (`ASSISTANT_PIPELINE=v1`).
+- **Commits (Saad, merged at handover in `6eb3791`):** time phrases, the fixed-rule router with Roman Urdu, read-only tools, evidence items with record ids, the pipeline behind `ASSISTANT_PIPELINE`, the tools' isolation test.
+- **Commits (Hashim, 2026-12-15/16):** `14ce961` child branch settings file ignored by git; `7c1dedd` main's pooler host refused by the evaluation guard; `61a321c` C4-R3 reads the child branch, and tests refuse both evaluation branches; `a0b4753` migration launcher that refuses main; `4e04727` C4-R3 in the harness (dev only), calculated items not ranked; `5ba509a` LLM-router comparison; `029618a` regression check for v2, restricted role and `--org-id` required; `47488cb` PROTOCOL.md amendment of 2026-12-15.
+- **Found and fixed:**
+  - `.env.rag-eval-r3` was not git-ignored in a public repo (fixed before the file existed).
+  - The evaluation guard compared exact hosts, so main's pooler host passed when its direct host was protected; it now compares Neon endpoint ids like the other guards.
+  - `regression.py` looked up the demo organization on main as the owner, and the live assistant falls back to the owner URL when `RAG_DATABASE_URL` is missing; the check now refuses both.
+- **Tests:** API unit 103/103 and integration 371/371 on PGlite, the launcher's 14 tests, `tsc` and eslint clean. ai-service: 602 passed and 10 skipped with psycopg2 replaced by a stand-in that refuses connections, because Smart App Control on this laptop blocks psycopg2's DLL; the 72 database tests (8 files) still need a run on another laptop or CI. Ruff clean.
+
 ### Frozen models protected (2026-12-10)
 - **Protected copy:** the evaluated models now live in `apps/ai-service/eval/frozen_models/` (git-ignored, read-only, every file listed with its sha256 in `eval/frozen_models.json`). The evaluation tools read only that folder and refuse it if any file differs (D28). `artifacts/` (the live models) can now change without affecting the evaluation.
 - **Proof:** a dev rerun from the copy gave a byte-identical report (`267d61e6…`). After the tools were pointed at the copy, the dev report and the cross-check differ only in the code hashes of the edited files.
