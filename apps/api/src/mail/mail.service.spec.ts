@@ -27,6 +27,31 @@ describe('MailService', () => {
     expect(warn.mock.calls[0][0]).toContain('http://x/reset?token=abc');
   });
 
+  it('in production logs only the subject, never the links, when SMTP is not configured', async () => {
+    delete process.env.SMTP_HOST;
+    process.env.NODE_ENV = 'production';
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const mail = new MailService();
+
+    await mail.send({
+      to: 'a@b.com',
+      subject: 'Reset your password',
+      text: 'Open http://x/reset?token=abc',
+    });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(1);
+    const logged = String(error.mock.calls[0][0]);
+    expect(logged).toContain('Reset your password');
+    expect(logged).not.toContain('token=abc');
+    expect(logged).not.toContain('a@b.com');
+  });
+
   it('is configured when host, user and password are set', () => {
     process.env.SMTP_HOST = 'smtp.example.com';
     process.env.SMTP_USER = 'user@example.com';
