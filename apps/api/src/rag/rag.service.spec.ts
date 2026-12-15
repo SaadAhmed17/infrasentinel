@@ -81,6 +81,11 @@ describe('RagService', () => {
       ],
       groundedness: 'cited',
       insufficientEvidence: false,
+      model: {
+        provider: 'ollama',
+        model: 'qwen2.5:3b-instruct',
+        external: false,
+      },
     };
     fetchMock.mockResolvedValueOnce({
       ok: true,

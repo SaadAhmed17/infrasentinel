@@ -35,6 +35,9 @@ export interface RagQueryResponse {
   groundedness?: 'cited' | 'partly cited' | 'uncited' | null;
   // true: nothing matched, so the answer says so without calling the model.
   insufficientEvidence?: boolean;
+  // The model that wrote the answer (absent when none did): external is true when the evidence
+  // left the organization's machines (Groq), false for a local model (Ollama).
+  model?: { provider: string; model: string | null; external: boolean };
 }
 
 export interface RagEvidence {

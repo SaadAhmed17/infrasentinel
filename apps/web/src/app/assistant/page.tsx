@@ -11,7 +11,11 @@ import {
   CitedText,
   EvidenceList,
   GroundednessNote,
+  ModelLine,
+  ScopeLine,
+  type AnswerModel,
   type Citation,
+  type Scope,
   type EvidenceItem,
   type Groundedness,
 } from '@/components/assistant/cited-answer';
@@ -35,6 +39,9 @@ interface RagResponse {
   evidence?: EvidenceItem[];
   citations?: Citation[];
   groundedness?: Groundedness;
+  scope?: Scope;
+  insufficientEvidence?: boolean;
+  model?: AnswerModel;
 }
 
 interface ChatMessage {
@@ -45,6 +52,9 @@ interface ChatMessage {
   evidence?: EvidenceItem[];
   citations?: Citation[];
   groundedness?: Groundedness;
+  scope?: Scope;
+  insufficientEvidence?: boolean;
+  model?: AnswerModel;
 }
 
 // The API refuses longer questions (rag.controller.ts, MAX_QUESTION_LENGTH).
@@ -113,6 +123,9 @@ function AssistantContent() {
           evidence: result.evidence,
           citations: result.citations,
           groundedness: result.groundedness,
+          scope: result.scope,
+          insufficientEvidence: result.insufficientEvidence,
+          model: result.model,
         },
       ]);
     } catch (err) {
@@ -179,7 +192,9 @@ function AssistantContent() {
                   className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     m.role === 'user'
                       ? 'rounded-tr-sm bg-indigo-600 text-white'
-                      : 'rounded-tl-sm bg-slate-100 text-slate-800'
+                      : m.insufficientEvidence
+                        ? 'rounded-tl-sm border border-dashed border-slate-300 bg-white text-slate-600'
+                        : 'rounded-tl-sm bg-slate-100 text-slate-800'
                   }`}
                 >
                   {m.citations ? (
@@ -189,6 +204,8 @@ function AssistantContent() {
                   )}
                 </div>
                 {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
+                {m.role === 'assistant' && <ScopeLine scope={m.scope} />}
+                {m.role === 'assistant' && <ModelLine model={m.model} />}
                 {m.notice && (
                   <p
                     role="status"

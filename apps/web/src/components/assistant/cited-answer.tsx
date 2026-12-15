@@ -23,6 +23,37 @@ export interface EvidenceItem {
 
 export type Groundedness = 'cited' | 'partly cited' | 'uncited' | null;
 
+// What the router searched (pipeline.scope_of in the AI service).
+export interface Scope {
+  period?: string | null;
+  servers?: string[];
+}
+
+// The model that wrote the answer; external: the evidence was sent outside the organization.
+export interface AnswerModel {
+  provider: string;
+  model: string | null;
+  external: boolean;
+}
+
+// "Searched: InfraServer01 · today", so a user can see what the answer covers.
+export function ScopeLine({ scope }: { scope?: Scope }) {
+  if (!scope) return null;
+  const parts = [scope.servers?.length ? scope.servers.join(', ') : 'all servers'];
+  if (scope.period) parts.push(scope.period);
+  return <p className="mt-1.5 text-[11px] text-slate-400">Searched: {parts.join(' · ')}</p>;
+}
+
+export function ModelLine({ model }: { model?: AnswerModel }) {
+  if (!model) return null;
+  const where = model.external ? 'external service' : 'local model';
+  return (
+    <p className="mt-0.5 text-[11px] text-slate-400">
+      Written by {model.model ?? model.provider} ({model.provider}, {where})
+    </p>
+  );
+}
+
 const CITATION = /\[(E\d+(?:\s*,\s*E\d+)*)\]/g;
 
 // Only links inside this app: a path, never another site or a protocol-relative URL.
