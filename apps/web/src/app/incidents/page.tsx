@@ -211,7 +211,7 @@ function IncidentsContent() {
                   <button
                     onClick={() => setExpandedId(expanded ? null : inc.id)}
                     aria-expanded={expanded}
-                    className="group flex w-full items-start gap-4 px-5 py-4 text-left"
+                    className="group flex w-full flex-col-reverse gap-3 px-5 py-4 text-left sm:flex-row sm:items-start sm:gap-4"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="font-medium tracking-[-0.01em] text-slate-900">{inc.title}</p>
@@ -227,7 +227,7 @@ function IncidentsContent() {
                         )}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
                       <SeverityBadge severity={inc.severity} />
                       <StatusBadge status={inc.status} />
                       {wasAutoResolved(inc) && (
