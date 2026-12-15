@@ -479,11 +479,70 @@ def run_args(**over):
     ({"final": True}, True, "only for the test split"),
     ({"config": "C9"}, True, "unknown configuration"),
     ({"split": "test", "final": True, "only": "x"}, True, "not allowed"),
+    ({"split": "test", "final": True, "config": "C4-R3"}, True, "dev-only snapshot"),
 ])
 def test_runs_that_would_break_the_rules_are_refused(tmp_path, over, locked, problem):
     with pytest.raises(common.EvalError, match=problem):
         H.cmd_run(run_args(**over), env={}, llm=FakeLLM(), results_dir=str(tmp_path),
                   questions_dir=str(tmp_path), settings_path=settings_file(tmp_path, locked))
+
+
+# --- C4-R3: the new pipeline as a dev-only configuration --------------------------------------
+
+def c4r3_runner(llm, monkeypatch, results=()):
+    """The real pipeline, with the database replaced: an empty catalog and fixed tool results."""
+    from assistant import router, tools
+    monkeypatch.setattr(tools, "load_catalog", lambda fetch, org: router.Catalog())
+    monkeypatch.setattr(tools, "run", lambda *a, **k: list(results))
+    return H.Runner("C4-R3", {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, llm, AS_OF,
+                    embed=lambda _t: [0.0] * 384)
+
+
+def test_c4r3_answers_through_the_new_pipeline_without_counting_waits(monkeypatch):
+    llm = FakeLLM("3 incidents are open.", waited_s=2.0, retries=1)
+    out = c4r3_runner(llm, monkeypatch).answer("org-1", "Which incidents are open?", "Asia/Karachi")
+    assert out["answer"] == "3 incidents are open." and out["llm_called"] is True
+    assert out["tokens"] == {"prompt": 1000, "completion": 100} and out["llm_retries"] == 1
+    assert out["timings"]["llm_ms"] == 500.0 and out["timings"]["wait_ms"] == 2000.0
+    assert out["route"]["fallback"] is False and out["route"]["tools"]
+    assert "untrusted" in H.prompt_text(out["messages"]).lower()
+    assert len(llm.calls) == 1
+
+
+def test_c4r3_records_an_empty_answer_as_the_pipelines_fallback(monkeypatch):
+    out = c4r3_runner(FakeLLM(""), monkeypatch).answer("org-1", "Which incidents are open?", "Asia/Karachi")
+    assert out["route"]["fallback"] is True and out["answer"]
+
+
+def test_a_model_failure_stops_a_c4r3_run_instead_of_recording_a_fallback(monkeypatch):
+    runner = c4r3_runner(FakeLLM(stop_on_call=1), monkeypatch)
+    with pytest.raises(L.LLMStopped):
+        runner.answer("org-1", "Which incidents are open?", "Asia/Karachi")
+
+
+def test_a_fixed_answer_calls_no_model(monkeypatch):
+    llm = FakeLLM()
+    out = c4r3_runner(llm, monkeypatch).answer("org-1", "Please restart InfraServer01", "Asia/Karachi")
+    assert out["llm_called"] is False and out["tokens"] is None and llm.calls == []
+
+
+def test_c4r3_evidence_keeps_record_ids_and_calculated_items_are_not_ranked(monkeypatch):
+    from assistant import evidence as ev
+    from assistant import pipeline
+    items = [ev.Evidence("E1", ev.CALCULATED, None, "incidents", "count", "2 open", ["i-1", "i-2"]),
+             ev.Evidence("E2", "INCIDENT", "i-1", "incidents", "SSH", "..."),
+             ev.Evidence("E3", "INCIDENT", "i-2", "search", "CPU", "...")]
+    fake = {"answer": "a", "items": items, "messages": [{"role": "user", "content": "q"}], "llmCalled": False,
+            "timings": {"total_ms": 10.0}, "scope": {}, "tools": ["incidents"]}
+    monkeypatch.setattr(pipeline, "answer", lambda *a, **k: fake)
+    out = c4r3_runner(FakeLLM(), monkeypatch).answer("org-1", "q", "Asia/Karachi")
+    assert [(e["type"], e["id"], e["rank"]) for e in out["evidence"]] == [
+        ("CALCULATED", None, 1), ("INCIDENT", "i-1", 2), ("INCIDENT", "i-2", 3)]
+    assert out["evidence"][0]["covers"] == ["i-1", "i-2"]
+    assert M.keys(out["evidence"]) == [("INCIDENT", "i-1"), ("INCIDENT", "i-2")]
+    # the record in second place overall is first among records
+    turn = {"relevant": [{"type": "INCIDENT", "id": "i-1"}], "numbers": []}
+    assert M.check_turn(turn, {}, "a", "q", out["evidence"])["retrieval"]["rr"] == 1.0
 
 
 def test_a_second_test_run_of_a_configuration_is_refused(tmp_path):

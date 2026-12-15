@@ -60,7 +60,10 @@ from common import (
 )
 from llm import GroqChat, load_settings
 
-CONFIGS = ("C1", "C2")  # C3-C5 are registered when the new pipeline exists (R4, R7)
+CONFIGS = ("C1", "C2", "C4-R3")  # C3, C4 and C5 are registered in R4 and R7
+# C4-R3, the new pipeline as it stands at the end of R3, guides development only (PROTOCOL.md,
+# amendment of 2026-12-14): it is never run on the test split.
+DEV_ONLY_CONFIGS = ("C4-R3",)
 # The evaluation branch each configuration reads (PROTOCOL.md); any other reads the frozen one.
 CONFIG_BRANCH = {"C4-R3": "child"}
 
@@ -92,6 +95,7 @@ class Runner:
 
     def __init__(self, config: str, env: dict, llm, as_of: datetime, embed=None):
         self.config, self.env, self.llm, self.as_of, self._embed = config, env, llm, as_of, embed
+        self._catalogs: dict = {}
 
     def embed(self, text):
         if self._embed is None:
@@ -102,7 +106,7 @@ class Runner:
 
     def warm_up(self):
         """Load the embedding model before the first timed turn, so its load time is not latency."""
-        if self.config == "C2":
+        if self.config in ("C2", "C4-R3"):
             self.embed("warm-up")
 
     def answer(self, org_id: str, question: str, tz_name: str) -> dict:
@@ -127,7 +131,66 @@ class Runner:
             out["timings"]["wait_ms"] = round(llm.waited_s * 1000, 1)
             out["llm_retries"] = llm.retries
             return out
+        if self.config == "C4-R3":
+            return self._answer_v2(org_id, question, tz_name)
         raise EvalError(f"configuration {self.config} is not available yet")
+
+    def _answer_v2(self, org_id: str, question: str, tz_name: str) -> dict:
+        """C4-R3: the new pipeline (assistant/pipeline.py) on the child branch, as the restricted
+        role, at T_eval. Only the model call differs from the live service: the evaluation's
+        locked settings and keys. Like the live provider, an empty or cut-off answer makes the
+        pipeline list the evidence without the model (recorded as a fallback); any other model
+        failure stops the run, so it can be resumed instead of recording a fallback answer."""
+        from assistant import db, pipeline, tools
+        from assistant import llm as live_llm
+
+        rag_url = self.env["RAG_DATABASE_URL"]
+
+        def fetch(sql, params):
+            return db.fetch_all(rag_url, org_id, sql, params, scoped=True)
+
+        if org_id not in self._catalogs:  # the live service caches it too (pipeline.catalog_for)
+            self._catalogs[org_id] = tools.load_catalog(fetch, org_id)
+        llm = _WaitCounter(self.llm)
+        calls = {"seconds": 0.0, "error": None, "result": None}
+
+        def complete(messages):
+            try:
+                result = llm.complete(messages)
+            except Exception as err:  # kept, then raised again after the pipeline
+                calls["error"] = err
+                raise
+            calls["seconds"] += result.seconds
+            calls["result"] = result
+            if result.finish_reason == "length":
+                raise live_llm.LLMUnavailable("the language model's answer was cut off")
+            if not (result.text or "").strip():
+                raise live_llm.LLMUnavailable("the language model returned an empty answer")
+            return live_llm.Completion(text=result.text, finish_reason=result.finish_reason,
+                                       prompt_tokens=result.prompt_tokens,
+                                       completion_tokens=result.completion_tokens)
+
+        out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
+                              live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
+                              catalog=self._catalogs[org_id])
+        if calls["error"] is not None:
+            raise calls["error"]
+        timings = dict(out["timings"])
+        timings["total_ms"] = round(timings["total_ms"] - llm.waited_s * 1000, 1)
+        timings["wait_ms"] = round(llm.waited_s * 1000, 1)
+        if out["llmCalled"]:
+            timings["llm_ms"] = round(calls["seconds"] * 1000, 1)
+        result = calls["result"]
+        evidence = [{"type": i.type, "id": i.source_id, "rank": n, "evidence_id": i.id, "source": i.source,
+                     "label": i.label, **({"covers": i.covers} if i.calculated else {})}
+                    for n, i in enumerate(out["items"], start=1)]
+        return {"answer": out["answer"], "evidence": evidence, "messages": out["messages"],
+                "llm_called": out["llmCalled"], "timings": timings,
+                "tokens": None if result is None else {"prompt": result.prompt_tokens,
+                                                       "completion": result.completion_tokens},
+                "finish_reason": None if result is None else result.finish_reason,
+                "llm_retries": llm.retries,
+                "route": {"scope": out["scope"], "tools": out["tools"], "fallback": "notice" in out}}
 
 
 class _WaitCounter:
@@ -162,7 +225,7 @@ def prompt_text(messages: list[dict]) -> str:
 
 
 def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=frozenset()) -> list[dict]:
-    """Ask every turn of every item. C1 and C2 have no memory: each turn is asked on its own.
+    """Ask every turn of every item. No configuration has memory yet (R5): each turn is asked on its own.
     write(row, prompt) is called after each turn, so a stopped run keeps what it answered;
     turns in done ((id, turn) pairs) were answered before and are skipped."""
     rows = []
@@ -181,6 +244,8 @@ def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=fr
                 "timings": out["timings"], "tokens": out["tokens"], "finish_reason": out["finish_reason"],
                 "llm_retries": out.get("llm_retries", 0), "checks": checks,
             }
+            if "route" in out:
+                row["route"] = out["route"]
             if write:
                 write(row, {"id": item["id"], "turn": n, "messages": out["messages"]})
             rows.append(row)
@@ -225,6 +290,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     key_label = groq_key_label(args.key)
     resume = getattr(args, "resume", None)
     lock_path = os.path.join(results_dir, f"test-{args.config}.lock")
+    if args.split == "test" and args.config in DEV_ONLY_CONFIGS:
+        raise EvalError(f"{args.config} is a dev-only snapshot: it never runs on the test split")
     if args.split == "test":
         if not args.final:
             raise EvalError("the test split is sealed: a test run needs --final (PROTOCOL.md)")
