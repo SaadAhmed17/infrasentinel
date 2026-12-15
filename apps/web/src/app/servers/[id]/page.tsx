@@ -328,16 +328,18 @@ function ServerDetailContent() {
                   </LineChart>
                 </ResponsiveContainer>
               </ChartCard>
-              <ChartCard title="Processes and load" subtitle="Process count and load average">
+              <ChartCard title="Processes and load" subtitle="Process count (left axis) and load average (right axis)">
                 <ResponsiveContainer width="100%" height={220}>
                   <LineChart data={chartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
                     <XAxis dataKey="time" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--color-slate-300)' }} minTickGap={24} />
-                    <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} />
+                    {/* Load average (about 0-10) gets its own axis; on the process-count scale (hundreds) it was a flat line at zero. */}
+                    <YAxis yAxisId="processes" tick={AXIS_TICK} tickLine={false} axisLine={false} />
+                    <YAxis yAxisId="load" orientation="right" tick={AXIS_TICK} tickLine={false} axisLine={false} width={40} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
                     <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                    <Line type="monotone" dataKey="Processes" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
-                    <Line type="monotone" dataKey="LoadAvg" name="Load average" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
+                    <Line yAxisId="processes" type="monotone" dataKey="Processes" stroke={COLORS.ink} strokeWidth={2} dot={false} connectNulls />
+                    <Line yAxisId="load" type="monotone" dataKey="LoadAvg" name="Load average" stroke={COLORS.grey} strokeWidth={2} dot={false} connectNulls />
                   </LineChart>
                 </ResponsiveContainer>
               </ChartCard>
