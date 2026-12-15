@@ -542,6 +542,12 @@ Owner decision: RLS live on the real database before the presentation. Design an
   - **Printing crash:** `regression.py` printed answers to the Windows console in cp1252 and wrote its result file only after printing; a narrow no-break space (U+202F) in an answer crashed it. `-X utf8` worked around it for the rerun.
 - **Next:** runbook indexing after the team's OK; then R3 (tools, including events as evidence items with their ids).
 
+### Assistant page and local model option, R6 (2026-12-16, `team-dev`)
+- **Status:** code complete; not yet clicked through by the owner, and the local model not installed or measured.
+- **Commits:** `e1b5b5f` and `4be1b56` citations as chips that open the cited incident or server (rules open the Rules page), a groundedness note and an evidence list; `6575958` `LLM_PROVIDER=groq|ollama|none`, with the Ollama URL limited to this machine or a private network and no fallback to Groq; `70ecbfc` the searched scope, the model that answered (local or external) and a distinct "nothing found" answer on the page. Answers from the current assistant (v1) look as before.
+- **Tests:** provider tests (request shape, failures become the evidence-only answer, URL rule, environment choice); API rag tests 17/17, `tsc`, eslint; web `tsc`, eslint and `next build` pass. The page was not checked in a browser here: that needs the API and AI service running against a database.
+- **Not done:** installing Ollama and a 3B model on D: (needs the owner's approval), then measuring 2–3 models on dev questions for answer quality, latency and RAM. The API waits 30 s per question, and a 3B model on this CPU may need 15–40 s, so the measurement decides whether local mode is usable in the demo.
+
 ### Hybrid search and cited answers, R4 (2026-12-16, `team-dev`)
 - **Status:** code complete, not yet measured. The v2 pipeline now searches the knowledge store by meaning, words and exact identifiers in one query, keeps the evidence under a size budget, answers without the model when nothing was found, and checks the answer's `[E#]` citations (D38). v1 stays the default.
 - **Commits:** `1488de3` hybrid search; `5f2ce00` evidence budget; `e4b804d` citation checker and cited prompt; `713fd3d` answer without the model when nothing was found; `f73b5ea` used in the v2 pipeline (C4-R3 keeps R3's search); `0394317` API reply type; `b230a3c` C4 in the harness, the `index` command for the child branch, and a fix: run as a script, the harness could not import the assistant package (it would have stopped every C4-R3 run).
