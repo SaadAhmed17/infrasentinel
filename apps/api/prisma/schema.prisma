@@ -19,6 +19,7 @@ model Organization {
   rules       Rule[]
   incidents   Incident[]
   knowledgeDocuments KnowledgeDocument[]
+  assistantConversations AssistantConversation[]
 }
 
 enum ServerStatus {
@@ -235,6 +236,7 @@ model User {
   // Set when the password is reset; refresh tokens issued before it are refused.
   passwordChangedAt DateTime?
   emailTokens       EmailToken[]
+  assistantConversations AssistantConversation[]
 
   @@index([organizationId])
 }
@@ -302,4 +304,39 @@ model KnowledgeDocument {
   @@index([tsv], type: Gin)
   @@index([identifiers], type: Gin)
   @@index([serverIds], type: Gin)
+}
+
+// The assistant's conversations (R5, D39). Each belongs to one user in one organization: row-level
+// security limits it to the organization, and the API also checks the user, so another user of the
+// same organization gets 404. Messages keep the scope the assistant searched, so a follow-up
+// question can reuse it; earlier answers are never used as evidence.
+model AssistantConversation {
+  id             String             @id @default(uuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  messages       AssistantMessage[]
+
+  @@unique([id, organizationId]) // a message's conversation must be in the message's organization
+  @@index([organizationId, userId, updatedAt])
+}
+
+model AssistantMessage {
+  id             String                @id @default(uuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organizationId String
+  role           String // user | assistant (checked in SQL)
+  content        String
+  // assistant messages only: what was searched (for follow-ups) and the checked citations
+  scope          Json?
+  citations      Json?
+  createdAt      DateTime              @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([organizationId])
 }
