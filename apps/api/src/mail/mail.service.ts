@@ -20,7 +20,8 @@ export interface MailMessage {
  * Sends email through SMTP (for example Gmail with an App Password). Settings come from the
  * API's .env: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM.
  * If SMTP is not configured (tests, a fresh checkout), the email is written to the API log
- * instead of being sent, so the links can still be followed during development.
+ * instead of being sent, so the links can still be followed during development. In production
+ * (NODE_ENV=production) only the subject is logged, as an error, never the links.
  */
 @Injectable()
 export class MailService {
@@ -49,9 +50,17 @@ export class MailService {
 
   async send(message: MailMessage): Promise<void> {
     if (!this.transporter) {
-      this.logger.warn(
-        `SMTP is not configured, so this email was not sent.\nTo: ${message.to}\nSubject: ${message.subject}\n\n${message.text}`,
-      );
+      // The body holds sign-in links (verification, password reset) that work for whoever
+      // has them, so it only goes to the log outside production.
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.error(
+          `SMTP is not configured, so an email was not sent. Subject: ${message.subject}`,
+        );
+      } else {
+        this.logger.warn(
+          `SMTP is not configured, so this email was not sent.\nTo: ${message.to}\nSubject: ${message.subject}\n\n${message.text}`,
+        );
+      }
       return;
     }
     await this.transporter.sendMail({
