@@ -212,6 +212,13 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
   - Follow-up turns are asked alone (memory comes in R5) and reported separately.
   - It reads a child branch of the fixture that has the R2 migration (the restricted role's read access to `Event`), as D37 plans for C4.
 
+**2026-12-15: how C4-R3, the router comparison and the v2 regression check are run and scored.** Recorded before any C4-R3, router-comparison or v2 regression result exists. It sets no new adoption criterion.
+- **C4-R3's branch:** it reads the migrated child branch `rag-eval-r3` from `apps/ai-service/.env.rag-eval-r3` (git-ignored). That file holds only the child's `DATABASE_URL`, `RAG_DATABASE_URL` and `PROTECTED_DB_HOST`; the Groq keys stay in `.env.rag-eval`. A child file that names main or the frozen branch is refused. Before the run, `harness.py check --branch child` must show that the child's source tables still match `fixture_manifest.json`. `run.json` records which branch a run read.
+- **C4-R3's model calls:** the locked settings and evaluation keys, like C1 and C2. An empty or cut-off answer makes the pipeline list the evidence without the model, as the live service does; that answer is recorded and graded like any other, and counted as a fallback. Any other model failure stops the run, which is finished with `--resume`. Waits are excluded from latency, as for C1 and C2.
+- **C4-R3's runs:** one full dev run and 2 runs of the repeat subset (the 11 items listed above), graded on dev by Claude, as for C1 and C2.
+- **Router comparison (`router_compare.py`, dev only, comparison only):** the rule router and an LLM router both route every turn in `router_labels_dev.json`. The LLM router is one call per turn with the locked settings and an evaluation key; it sees the question, T_eval, the timezone, the server names and a fixed list of intents with plain descriptions, never the labels. Both are scored as `tests/test_assistant_router.py` scores the rule router: the intent counts as right if the router's intents include it (the LLM may name at most 2), and the time range and servers must match exactly. Top-1 intent accuracy is reported for both. An answer that is not valid JSON counts as wrong on every field. Latency (waits excluded) and tokens are reported. The rule router stays the router, whatever the result.
+- **Regression check for v2:** `regression.py --pipeline v2` asks the new pipeline as `/rag/query` does with `ASSISTANT_PIPELINE=v2`, with `--timezone Asia/Karachi` by default. Its time check looks for incident times in that timezone, because v2 writes local times; v1 stays checked in UTC. The script refuses to run unless the service connects through the restricted role, and `--org-id` is required, so it never connects as the owner.
+
 ## Adoption criteria (approved 2026-12-13)
 
 **Gate before R5 (dev).** C4 is at least 0.10 above C2 on both Recall@5 and MRR, over turns with relevant records. Numerical accuracy (hand-judged, amendment of 2026-12-14) is at least 90 %.
@@ -261,8 +268,10 @@ If any criterion fails, the current assistant stays the default (`ASSISTANT_PIPE
 | `metrics.py` | Retrieval and answer checks, summaries |
 | `fixture.py` | Fixture manifest: create and check |
 | `seed_canary_org.py` | The canary organization (branch only) |
-| `harness.py` | `check`, `run`, `grading-sheet`, `score-grades` |
-| `regression.py` | The 6 demo questions on the live assistant |
+| `harness.py` | `check` (`--branch frozen` or `child`), `run`, `grading-sheet`, `score-grades` |
+| `regression.py` | The 6 demo questions on the live assistant (`--pipeline v1` or `v2`) |
+| `router_compare.py` | The LLM router against the rule router on the dev router labels |
+| `router_labels_dev.json` | Expected router output for every dev turn, written before the router ran |
 | `settings.json` | Generation settings (locked after the dev dry run) |
 | `questions/` | Frozen questions, `MANIFEST.json`, `REVIEW.md` |
 | `scenarios.md` | Scenario times and checks |
