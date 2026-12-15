@@ -2,6 +2,7 @@
 
 From apps/ai-service, with the venv active:
     python eval_rag/harness.py check
+    python eval_rag/harness.py check --branch child      (the migrated child branch, .env.rag-eval-r3)
     python eval_rag/harness.py run --split dev --config C2 --key A --pace 40
     python eval_rag/harness.py run --split dev --config C2 --key A --pace 40 --resume eval_rag/results/<dir>
     python eval_rag/harness.py run --split test --config C2 --key A --final      (once per configuration)
@@ -9,7 +10,10 @@ From apps/ai-service, with the venv active:
 The Groq key is the evaluation's own, from .env.rag-eval: EVAL_GROQ_API_KEY_A ... EVAL_GROQ_API_KEY_E
 (--key A to E; one account each, so several runs can share a day). Key F is the live service's and is
 refused, as is any key equal to the live .env's GROQ_API_KEY; run.json records only the label
-(groq-A ... groq-E). A stopped dev run may be resumed with any key.
+(groq-A ... groq-E). A stopped dev run may be resumed with any key. Groq's limits are per account,
+not per key, so keys of one account share one allowance.
+C1 and C2 read the frozen branch (.env.rag-eval); C4-R3 reads its migrated child (.env.rag-eval-r3,
+which holds only that branch's URLs and PROTECTED_DB_HOST; the keys stay in .env.rag-eval).
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
     python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
 
@@ -48,7 +52,7 @@ from common import (
     EvalError,
     eval_groq_key,
     groq_key_label,
-    load_fixture_env,
+    load_branch_env,
     load_questions,
     mask_deep,
     parse_utc,
@@ -57,6 +61,12 @@ from common import (
 from llm import GroqChat, load_settings
 
 CONFIGS = ("C1", "C2")  # C3-C5 are registered when the new pipeline exists (R4, R7)
+# The evaluation branch each configuration reads (PROTOCOL.md); any other reads the frozen one.
+CONFIG_BRANCH = {"C4-R3": "child"}
+
+
+def branch_for(config: str) -> str:
+    return CONFIG_BRANCH.get(config, "frozen")
 
 
 # --- configurations ---------------------------------------------------------------------
@@ -237,7 +247,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         with open(os.path.join(resume, "run.json"), encoding="utf-8") as f:
             run_info = json.load(f)
         _check_resumable(run_info, args, settings, questions_sha, manifest_path)
-    env = env or load_fixture_env()
+    branch = branch_for(args.config)
+    env = env or load_branch_env(branch)
     if llm is None:
         llm = GroqChat(settings, pace_s=args.pace, api_key=eval_groq_key(env, args.key))
     manifest = fixture.load(manifest_path)
@@ -264,7 +275,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         os.makedirs(out_dir)
         run_info = {
             "config": args.config, "split": args.split, "final": bool(args.final), "only": args.only,
-            "as_of": manifest["t_eval"], "branch": manifest["branch"], "settings": settings,
+            "as_of": manifest["t_eval"], "branch": manifest["branch"], "evaluation_branch": branch,
+            "settings": settings,
             "pace_s": args.pace, "groq_key": key_label, "items": len(items),
             "questions_sha256": questions_sha, "fixture_manifest_sha256": sha256_file(manifest_path),
             "code_sha256": code_hashes(), "git_head": git_head(),
@@ -313,13 +325,14 @@ def cmd_check(args, connect=None):
     settings = load_settings()
     print(f"settings: {settings['model']}, T={settings['temperature']}, "
           f"max_completion_tokens={settings['max_completion_tokens']}, locked={settings['locked']}")
-    env = load_fixture_env()
+    branch = getattr(args, "branch", "frozen")
+    env = load_branch_env(branch)
     conn = (connect or _connect)(env["DATABASE_URL"])
     try:
         fixture.check(conn, fixture.load(FIXTURE_MANIFEST))
     finally:
         conn.close()
-    print("fixture: matches fixture_manifest.json")
+    print(f"fixture ({branch} branch): matches fixture_manifest.json")
 
 
 # --- grading ----------------------------------------------------------------------------
@@ -451,7 +464,9 @@ def cmd_score_grades(args):
 def build_parser():
     parser = argparse.ArgumentParser(description="Assistant (RAG) evaluation harness")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check", help="validate questions, settings and the fixture")
+    check = sub.add_parser("check", help="validate questions, settings and the fixture")
+    check.add_argument("--branch", choices=("frozen", "child"), default="frozen",
+                       help="frozen: .env.rag-eval; child: the migrated child branch in .env.rag-eval-r3")
     run = sub.add_parser("run", help="answer every question of a split with one configuration")
     run.add_argument("--split", choices=("dev", "test"), required=True)
     run.add_argument("--config", required=True)

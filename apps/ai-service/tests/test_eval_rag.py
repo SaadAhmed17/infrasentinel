@@ -16,6 +16,7 @@ from argparse import Namespace
 from datetime import datetime, timezone
 from unittest import mock
 
+import psycopg2
 import pytest
 
 AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -283,6 +284,71 @@ def test_main_is_refused_by_pooler_or_direct_host(protected, url):
 
 def test_a_branch_whose_id_only_starts_like_main_is_allowed():
     common.refuse_protected("ep-main.neon.tech", "postgresql://u:p@ep-main-child-pooler.neon.tech/db")
+
+
+FROZEN = "postgresql://u:p@ep-frozen.c-4.us-east-1.aws.neon.tech/db"
+CHILD = "postgresql://u:p@ep-child-pooler.c-4.us-east-1.aws.neon.tech/db"
+MAIN_HOST = "ep-main.c-4.us-east-1.aws.neon.tech"
+
+
+def write_branch_files(tmp_path, child_url=CHILD, child_rag_url=CHILD):
+    frozen = tmp_path / ".env.rag-eval"
+    frozen.write_text(f'DATABASE_URL="{FROZEN}"\nRAG_DATABASE_URL="{FROZEN}"\n'
+                      f'PROTECTED_DB_HOST="{MAIN_HOST}"\nEVAL_GROQ_API_KEY_A="key-a"\n')
+    child = tmp_path / ".env.rag-eval-r3"
+    child.write_text(f'DATABASE_URL="{child_url}"\nRAG_DATABASE_URL="{child_rag_url}"\n'
+                     f'PROTECTED_DB_HOST="{MAIN_HOST}"\n')
+    return str(frozen), str(child)
+
+
+def test_the_child_branch_uses_its_own_urls_and_the_evaluation_keys(tmp_path):
+    frozen, child = write_branch_files(tmp_path)
+    env = common.load_branch_env("child", frozen, child)
+    assert env["DATABASE_URL"] == CHILD and env["RAG_DATABASE_URL"] == CHILD
+    assert env["EVAL_GROQ_API_KEY_A"] == "key-a"
+    assert common.load_branch_env("frozen", frozen, child)["DATABASE_URL"] == FROZEN
+
+
+@pytest.mark.parametrize("child_url, problem", [
+    # the frozen branch's own URL (pooler form) pasted into the child's file
+    ("postgresql://u:p@ep-frozen-pooler.c-4.us-east-1.aws.neon.tech/db", "frozen evaluation branch"),
+    (f"postgresql://u:p@{MAIN_HOST.replace('ep-main', 'ep-main-pooler')}/db", "main database"),
+])
+def test_a_child_file_that_names_the_wrong_branch_is_refused(tmp_path, child_url, problem):
+    frozen, child = write_branch_files(tmp_path, child_rag_url=child_url)
+    with pytest.raises(common.EvalError, match=problem):
+        common.load_branch_env("child", frozen, child)
+
+
+def test_a_missing_child_file_or_unknown_branch_is_refused(tmp_path):
+    frozen, _ = write_branch_files(tmp_path)
+    with pytest.raises(common.EvalError, match="not found"):
+        common.load_branch_env("child", frozen, str(tmp_path / "absent"))
+    with pytest.raises(common.EvalError, match="unknown branch"):
+        common.load_branch_env("main", frozen)
+
+
+def test_each_configuration_reads_its_own_branch():
+    assert H.branch_for("C1") == "frozen" and H.branch_for("C2") == "frozen"
+    assert H.branch_for("C4-R3") == "child"
+
+
+def test_check_reads_the_branch_it_is_asked_for(tmp_path):
+    seen = []
+    with mock.patch.object(H, "load_branch_env", side_effect=lambda b: seen.append(b) or {"DATABASE_URL": "x"}), \
+            mock.patch.object(H, "load_questions", return_value=([], "0" * 64)), \
+            mock.patch.object(H, "load_settings", return_value={"model": "m", "temperature": 0,
+                                                                "max_completion_tokens": 1, "locked": True}), \
+            mock.patch.object(fixture, "check"), mock.patch.object(fixture, "load"):
+        H.cmd_check(Namespace(branch="child"), connect=lambda _u: mock.Mock())
+    assert seen == ["child"]
+
+
+def test_tests_refuse_the_evaluation_branches_too(tmp_path):
+    write_branch_files(tmp_path)
+    (tmp_path / ".env").write_text(f'DATABASE_URL="postgresql://u:p@{MAIN_HOST}/db"\n')
+    endpoints = psycopg2.connect.__globals__["_service_db_endpoints"](tmp_path)
+    assert endpoints == {"ep-main", "ep-frozen", "ep-child"}
 
 
 def test_an_empty_protected_host_is_refused():

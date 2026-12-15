@@ -18,19 +18,29 @@ REPO_DIR = SERVICE_DIR.parents[1]
 sys.path.insert(0, str(SERVICE_DIR))
 
 
-def _service_db_endpoints() -> set[str]:
-    """Neon endpoint ids of the databases in apps/ai-service/.env (pooler or direct host)."""
+# Settings files whose databases tests must never reach: the service's own (main) and the
+# assistant evaluation's branches (the frozen one and its migrated child).
+PROTECTED_ENV_FILES = (".env", ".env.rag-eval", ".env.rag-eval-r3")
+
+
+def _service_db_endpoints(service_dir: Path = SERVICE_DIR) -> set[str]:
+    """Neon endpoint ids (pooler or direct host) of the databases named in PROTECTED_ENV_FILES."""
     from dotenv import dotenv_values
 
-    env_file = SERVICE_DIR / ".env"
-    if not env_file.exists():
-        return set()
     endpoints = set()
-    for key in ("DATABASE_URL", "RAG_DATABASE_URL"):
-        match = re.search(r"@([^/?:]+)", dotenv_values(env_file).get(key) or "")
-        host = match.group(1) if match else ""
-        if host and host not in ("localhost", "127.0.0.1"):
-            endpoints.add(host.split(".")[0].removesuffix("-pooler"))
+    for name in PROTECTED_ENV_FILES:
+        env_file = service_dir / name
+        if not env_file.exists():
+            continue
+        values = dotenv_values(env_file)
+        hosts = [values.get("PROTECTED_DB_HOST") or ""]
+        for key in ("DATABASE_URL", "RAG_DATABASE_URL"):
+            match = re.search(r"@([^/?:]+)", values.get(key) or "")
+            hosts.append(match.group(1) if match else "")
+        for host in hosts:
+            host = host.strip().lower()
+            if host and host not in ("localhost", "127.0.0.1"):
+                endpoints.add(host.split(".")[0].removesuffix("-pooler"))
     return endpoints
 
 
@@ -55,7 +65,8 @@ def _guarded_connect(*args, **kwargs):
     target = " ".join(str(value) for value in (*args, *kwargs.values()))
     for endpoint in PROTECTED_DB_ENDPOINTS:
         if endpoint in target:
-            raise RuntimeError("Refusing to connect: tests must not use the database in apps/ai-service/.env")
+            raise RuntimeError("Refusing to connect: tests must not use the databases in apps/ai-service/.env "
+                               "or the evaluation settings files")
     return _real_connect(*args, **kwargs)
 
 

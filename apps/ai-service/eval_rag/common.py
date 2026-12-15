@@ -14,6 +14,10 @@ from dotenv import dotenv_values
 EVAL_RAG_DIR = os.path.dirname(os.path.abspath(__file__))
 AI_DIR = os.path.dirname(EVAL_RAG_DIR)
 ENV_FILE = os.path.join(AI_DIR, ".env.rag-eval")
+# The child of the frozen branch that has the R2 migration (C4-R3 reads it, PROTOCOL.md).
+# It holds only that branch's URLs and PROTECTED_DB_HOST; the Groq keys stay in ENV_FILE.
+CHILD_ENV_FILE = os.path.join(AI_DIR, ".env.rag-eval-r3")
+BRANCHES = ("frozen", "child")
 QUESTIONS_DIR = os.path.join(EVAL_RAG_DIR, "questions")
 QUESTIONS_MANIFEST = os.path.join(QUESTIONS_DIR, "MANIFEST.json")
 RESULTS_DIR = os.path.join(EVAL_RAG_DIR, "results")
@@ -52,6 +56,26 @@ def load_fixture_env(path: str = ENV_FILE) -> dict:
     if missing:
         raise EvalError(f"{os.path.basename(path)} is missing: {', '.join(missing)}")
     refuse_protected(env["PROTECTED_DB_HOST"], env["DATABASE_URL"], env["RAG_DATABASE_URL"])
+    return env
+
+
+def load_branch_env(branch: str = "frozen", path: str = ENV_FILE, child_path: str = CHILD_ENV_FILE) -> dict:
+    """The settings for one evaluation branch: the frozen one, or its child.
+
+    For the child, its own URLs replace the frozen branch's; the Groq keys still come from
+    .env.rag-eval. Refuses a child file that names main or the frozen branch itself, so a
+    copied URL can never make a run read (or a migration write) the wrong branch."""
+    if branch not in BRANCHES:
+        raise EvalError(f"unknown branch {branch!r}; use one of {', '.join(BRANCHES)}")
+    env = load_fixture_env(path)
+    if branch == "frozen":
+        return env
+    child = load_fixture_env(child_path)
+    frozen = {endpoint_of(host_of(env[k])) for k in ("DATABASE_URL", "RAG_DATABASE_URL")}
+    if any(endpoint_of(host_of(child[k])) in frozen for k in ("DATABASE_URL", "RAG_DATABASE_URL")):
+        raise EvalError(f"{os.path.basename(child_path)} points at the frozen evaluation branch, "
+                        "not its child: copy the child branch's URLs")
+    env.update({k: child[k] for k in ("DATABASE_URL", "RAG_DATABASE_URL", "PROTECTED_DB_HOST")})
     return env
 
 
