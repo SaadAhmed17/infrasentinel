@@ -75,6 +75,14 @@ def test_text_is_redacted_and_cut_and_the_injection_is_only_data():
     assert len(long_item) <= E.ITEM_CHARS and long_item.endswith("[truncated]")
 
 
+def test_earlier_answers_lose_their_citations_in_the_conversation_so_far():
+    history = [{"role": "user", "content": "Which incidents happened?"},
+               {"role": "assistant", "content": "Two CPU incidents [E1]. One SSH attack [E2, E4]."}]
+    prompt = build_user_prompt_v2([], "Why?", "today", history)
+    assert "Two CPU incidents . One SSH attack ." in prompt
+    assert "[E1]" not in prompt and "[E2, E4]" not in prompt
+
+
 def test_detail_adds_alert_details_and_the_events_around_the_incident():
     items = E.build([incidents(detail=True)], PK)
     ssh = next(i for i in items if i.source_id == "inc-1")

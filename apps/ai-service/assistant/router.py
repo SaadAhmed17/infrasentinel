@@ -239,10 +239,17 @@ _NOT_CARRIED = {"general", "action_request", "not_recorded"}
 
 
 def is_follow_up(r: Route) -> bool:
-    """True when the question names no server, time or identifier of its own and refers back."""
+    """True when the question names no server, time or identifier of its own and refers back.
+
+    A very short question ("details?", "more?") also refers back, unless it names what it is about:
+    "open incidents" or "cpu usage" is a new question, not a follow-up."""
     if r.servers or r.ambiguous or r.unknown_servers or r.time is not None or r.ips or r.usernames:
         return False
-    return _has(_CONTINUES, r.text) or _has(_REFERS, r.text) or len(r.text.split()) <= 3
+    if _has(_CONTINUES, r.text) or _has(_REFERS, r.text):
+        return True
+    names_a_topic = _has(_INCIDENT_WORDS, r.text) or any(_has(p, r.text) for p, _ in METRIC_WORDS) or \
+        _has(r"\b(servers?|srv|vms?|hosts?|machines?|nodes?)\b", r.text)
+    return len(r.text.split()) <= 2 and not names_a_topic
 
 
 def _carry(r: Route, previous: dict, catalog: Catalog, tz_name: str | None) -> list[str]:
@@ -267,8 +274,10 @@ def _carry(r: Route, previous: dict, catalog: Catalog, tz_name: str | None) -> l
 
 def _previous_time(previous: dict, tz_name: str | None) -> timeparse.TimeRange | None:
     kind = previous.get("kind")
-    if kind not in ("period", "now", "all_time"):
-        return None  # none named before, or a future time: nothing to reuse
+    if kind not in ("period", "all_time"):
+        # none named before, or a future time: nothing to reuse. "Now" is not reused either: a
+        # follow-up asks about the current moment again, not the moment of the previous answer.
+        return None
     try:
         end = datetime.fromisoformat(previous["to"])
         start = datetime.fromisoformat(previous["from"]) if previous.get("from") else None
@@ -451,7 +460,8 @@ def _find_filters(r: Route, catalog: Catalog) -> None:
 _NOT_RECORDED = (r"\b(customers?|clients?|users? affected|revenue|cost(s|ed)?|money|price|salary|budget|"
                  r"on[- ]call|engineers?|technicians?|who was responsible|blame|temperature|weather|humidity|"
                  r"power (usage|consumption)|electricity|fan speed|gpu)\b")
-_ACTION = (r"^(please |can you |could you |would you |kindly )?(block|ban|unblock|restart|reboot|kill|delete|remove|"
+# A follow-up may start with a connector: "and restart it", "ok, block that ip".
+_ACTION = (r"^((and|also|then|so|but|ok|okay),? )?(please |can you |could you |would you |kindly )?(block|ban|unblock|restart|reboot|kill|delete|remove|"
            r"shut ?down|stop|start|disable|enable|run|execute|install|uninstall|resolve|close|reopen|acknowledge|"
            r"create|add|update|change|reset|deploy|patch|isolate|quarantine)\b")
 

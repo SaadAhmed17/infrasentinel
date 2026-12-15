@@ -309,6 +309,33 @@ def test_a_new_full_question_starts_fresh(question):
     assert not after.follow_up and after.servers == []
 
 
+@pytest.mark.parametrize("question", ["show open incidents", "cpu usage", "list servers", "alerts?"])
+def test_a_short_question_that_names_its_topic_is_not_a_follow_up(question):
+    after = follow(question, previous_scope("What happened on InfraServer01 yesterday?"))
+    assert not after.follow_up and after.servers == [] and after.time is None
+
+
+@pytest.mark.parametrize("question", ["why?", "and then?", "details?", "more?"])
+def test_a_very_short_question_without_a_topic_is_a_follow_up(question):
+    after = follow(question, previous_scope("What happened on InfraServer01 yesterday?"))
+    assert after.follow_up and [s.id for s in after.servers] == ["s1"]
+
+
+def test_a_follow_up_to_a_question_about_now_asks_about_the_current_time_again():
+    before = previous_scope("Is InfraServer02 online right now?")
+    assert before["kind"] == "now"
+    after = follow("Why?", before)
+    assert after.follow_up and [s.id for s in after.servers] == ["s2"] and after.time is None
+
+
+@pytest.mark.parametrize("question", ["and restart it", "ok, restart it", "also block that ip", "Then reboot it."])
+def test_an_action_request_after_a_connector_is_still_declined(question):
+    before = previous_scope("Is InfraServer02 online right now?")
+    assert "server_status" in before["intents"]
+    after = follow(question, before)
+    assert after.intents == ["action_request"] and after.decline == "action_request"
+
+
 def test_server_ids_from_another_organization_are_dropped():
     before = previous_scope("What happened on InfraServer01 yesterday?")
     before["serverIds"] = ["s1", "server-of-another-org"]
