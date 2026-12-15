@@ -95,13 +95,14 @@ def insufficient(tool_results: list[tools.ToolResult], search: dict | None,
     max_distance. Then the answer is written without the model (design section 5.9). A tool that
     could not see its data is not "nothing found": the model then says that it cannot see it.
 
-    scoped: the question is limited to servers or a period. Shared runbooks then don't count: they
-    say how to handle a kind of problem, not what happened on that server or in that period, and
-    one matching a common word would otherwise hide that nothing was found."""
+    scoped: the question is limited to servers or a period. Runbooks and rules then don't count: a
+    runbook says how to handle a kind of problem and a rule says what is checked, not what happened
+    on that server or in that period, and one matching a common word would otherwise hide that
+    nothing was found."""
     if any(res.status not in (tools.NONE_FOUND, tools.NO_READINGS) for res in tool_results):
         return False
     for doc in (search or {}).get("docs", []):
-        if scoped and doc.get("sourceType") == "RUNBOOK":
+        if scoped and doc.get("sourceType") in ("RUNBOOK", "RULE"):
             continue
         if doc.get("byWords") or doc.get("byIdentifier"):
             return False

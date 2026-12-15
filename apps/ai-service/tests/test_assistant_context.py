@@ -97,3 +97,7 @@ def test_a_runbook_does_not_hide_that_nothing_happened_on_the_server_or_in_the_p
     assert context.insufficient(nothing, {"docs": [runbook]}) is False  # "how do I stop brute force?"
     incident = {**runbook, "sourceType": "INCIDENT"}
     assert context.insufficient(nothing, {"docs": [runbook, incident]}, scoped=True) is False
+    # a rule says what is checked, not what happened: the same holds for it
+    rule = {**runbook, "sourceType": "RULE"}
+    assert context.insufficient(nothing, {"docs": [rule]}, scoped=True) is True
+    assert context.insufficient(nothing, {"docs": [rule]}) is False  # "what does the brute-force rule check?"
