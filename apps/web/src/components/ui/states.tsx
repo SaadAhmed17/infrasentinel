@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 
-/** Shown when a list has nothing in it: an icon in a soft circle, a title and a hint. */
+/** Shown when a list has nothing in it: an icon in a round tile, a title and a hint. */
 export function EmptyState({
   icon: Icon,
   title,
@@ -12,13 +12,13 @@ export function EmptyState({
   hint?: string;
   tone?: 'slate' | 'emerald';
 }) {
-  const circle = tone === 'emerald' ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400';
+  const circle = tone === 'emerald' ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-900 text-indigo-400';
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
-      <span className={`mb-3 flex size-12 items-center justify-center rounded-full ${circle}`}>
-        <Icon className="size-6" aria-hidden />
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      <span className={`mb-4 flex size-12 items-center justify-center rounded-full ${circle}`}>
+        <Icon className="size-5" aria-hidden />
       </span>
-      <p className="text-sm font-medium text-slate-700">{title}</p>
+      <p className="text-base font-semibold tracking-[-0.01em] text-slate-900">{title}</p>
       {hint && <p className="mt-1 max-w-sm text-sm text-slate-500">{hint}</p>}
     </div>
   );
@@ -26,7 +26,7 @@ export function EmptyState({
 
 /** Grey placeholder block shown while data loads. */
 export function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`animate-pulse rounded-md bg-slate-200/70 ${className}`} aria-hidden />;
+  return <div className={`animate-pulse rounded-lg bg-slate-200/70 ${className}`} aria-hidden />;
 }
 
 /** A few placeholder rows for a list or table that is still loading. */
@@ -44,28 +44,49 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
   );
 }
 
-/** Page title with an optional description and actions on the right. */
+/**
+ * Page title with an optional eyebrow (dot + small label), an optional accent word in the
+ * italic serif after the title, a description and actions on the right.
+ */
 export function PageHeader({
   title,
+  accent,
+  eyebrow,
   description,
   actions,
 }: {
   title: string;
+  accent?: string;
+  eyebrow?: string;
   description?: string;
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-3xl font-semibold tracking-[-0.03em] text-slate-900">{title}</h1>
-        {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
+        {eyebrow && (
+          <p className="mb-2 inline-flex items-center gap-2 text-sm font-medium text-slate-600">
+            <span className="size-2 rounded-full bg-indigo-600" aria-hidden />
+            {eyebrow}
+          </p>
+        )}
+        <h1 className="text-3xl font-semibold tracking-[-0.03em] text-slate-900 sm:text-4xl">
+          {title}
+          {accent && (
+            <>
+              {' '}
+              <em className="accent-serif">{accent}</em>
+            </>
+          )}
+        </h1>
+        {description && <p className="mt-2 max-w-2xl text-sm text-slate-500">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
   );
 }
 
-/** White card used for page sections. */
+/** White (paper) card used for page sections. */
 export function Card({ className = '', children }: { className?: string; children: React.ReactNode }) {
-  return <div className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>{children}</div>;
+  return <div className={`rounded-2xl border border-slate-200 bg-white shadow-xs ${className}`}>{children}</div>;
 }

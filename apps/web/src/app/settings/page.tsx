@@ -7,10 +7,7 @@ import { roleLabel } from '@/components/app-shell';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { Card, PageHeader } from '@/components/ui/states';
-
-const FIELD =
-  'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
-const LABEL = 'block text-sm font-medium text-slate-700';
+import { FIELD, LABEL } from '@/components/ui/styles';
 
 function SectionTitle({ icon: Icon, title, hint }: { icon: typeof KeyRound; title: string; hint: string }) {
   return (

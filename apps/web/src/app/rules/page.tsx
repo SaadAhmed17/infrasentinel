@@ -20,6 +20,7 @@ import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { SeverityBadge } from '@/components/ui/badges';
 import { Card, EmptyState, PageHeader, SkeletonRows } from '@/components/ui/states';
+import { FIELD, LABEL } from '@/components/ui/styles';
 
 interface Rule {
   id: string;
@@ -71,9 +72,6 @@ const METRIC_FIELDS = [
   { value: 'LOAD_AVERAGE', label: 'Load Average' },
 ];
 
-const FIELD =
-  'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
-const LABEL = 'block text-sm font-medium text-slate-700';
 const NOTE = 'rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800';
 const ROW_BUTTON = 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors';
 

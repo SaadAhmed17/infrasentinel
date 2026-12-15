@@ -18,6 +18,7 @@ import { describeAlert } from '@/lib/alert-details';
 import { dateTime, timeAgo } from '@/lib/format';
 import { SeverityBadge } from '@/components/ui/badges';
 import { Card, EmptyState, PageHeader, Skeleton, SkeletonRows } from '@/components/ui/states';
+import { FIELD, INPUT } from '@/components/ui/styles';
 
 interface Member {
   id: string;
@@ -48,9 +49,6 @@ interface IncidentWithAlerts {
 const ROLES = ['OWNER', 'ADMIN', 'SECURITY_ANALYST', 'DEVOPS_ENGINEER', 'DEVELOPER', 'VIEWER'];
 const REFRESH_MS = 15000;
 const OPEN_ALERTS_SHOWN = 6;
-
-const INPUT =
-  'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
 
 function StatCard({
   href,
@@ -334,7 +332,7 @@ function DashboardContent() {
                   required
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
-                  className={`mt-1 w-full bg-white ${INPUT}`}
+                  className={FIELD}
                 />
               </div>
               <div>
@@ -342,7 +340,7 @@ function DashboardContent() {
                 <select
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
-                  className={`mt-1 bg-white ${INPUT}`}
+                  className={`mt-1 ${INPUT}`}
                 >
                   {ROLES.filter((r) => r !== 'OWNER').map((r) => (
                     <option key={r} value={r}>{r}</option>

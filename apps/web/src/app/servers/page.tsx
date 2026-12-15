@@ -9,6 +9,7 @@ import { apiClient } from '@/lib/api-client';
 import { dateTime, timeAgo } from '@/lib/format';
 import { ServerStatusBadge } from '@/components/ui/badges';
 import { Card, EmptyState, PageHeader, SkeletonRows } from '@/components/ui/states';
+import { INPUT } from '@/components/ui/styles';
 
 interface Server {
   id: string;
@@ -34,8 +35,6 @@ function matchesFilter(s: Server, filter: Filter) {
   return true;
 }
 
-const INPUT =
-  'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
 const ROW_BUTTON =
   'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors';
 
