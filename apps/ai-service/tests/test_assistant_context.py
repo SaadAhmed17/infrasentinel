@@ -88,3 +88,12 @@ def test_nothing_found_only_when_every_tool_found_nothing_and_no_document_matche
 def test_the_nothing_found_answer_names_what_was_searched():
     text = context.insufficient_text("period: yesterday; servers: InfraServer01")
     assert text.startswith("I found no incidents") and "period: yesterday; servers: InfraServer01" in text
+
+
+def test_a_runbook_does_not_hide_that_nothing_happened_on_the_server_or_in_the_period_asked():
+    runbook = {"sourceType": "RUNBOOK", "byWords": True, "byIdentifier": False, "distance": 0.3}
+    nothing = [tools.ToolResult("incidents", tools.NONE_FOUND, {}, {})]
+    assert context.insufficient(nothing, {"docs": [runbook]}, scoped=True) is True
+    assert context.insufficient(nothing, {"docs": [runbook]}) is False  # "how do I stop brute force?"
+    incident = {**runbook, "sourceType": "INCIDENT"}
+    assert context.insufficient(nothing, {"docs": [runbook, incident]}, scoped=True) is False

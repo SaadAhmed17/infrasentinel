@@ -89,14 +89,20 @@ def select(tool_items: list[ev.Evidence], docs: list[dict], tz: str,
 
 
 def insufficient(tool_results: list[tools.ToolResult], search: dict | None,
-                 max_distance: float = MAX_DISTANCE) -> bool:
+                 max_distance: float = MAX_DISTANCE, scoped: bool = False) -> bool:
     """True when nothing was found: every tool ran and found nothing (none found, no readings), and
     no search document matched a word or identifier of the question or came closer than
     max_distance. Then the answer is written without the model (design section 5.9). A tool that
-    could not see its data is not "nothing found": the model then says that it cannot see it."""
+    could not see its data is not "nothing found": the model then says that it cannot see it.
+
+    scoped: the question is limited to servers or a period. Shared runbooks then don't count: they
+    say how to handle a kind of problem, not what happened on that server or in that period, and
+    one matching a common word would otherwise hide that nothing was found."""
     if any(res.status not in (tools.NONE_FOUND, tools.NO_READINGS) for res in tool_results):
         return False
     for doc in (search or {}).get("docs", []):
+        if scoped and doc.get("sourceType") == "RUNBOOK":
+            continue
         if doc.get("byWords") or doc.get("byIdentifier"):
             return False
         if doc.get("distance") is not None and doc["distance"] <= max_distance:

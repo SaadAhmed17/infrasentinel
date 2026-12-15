@@ -241,7 +241,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
         items, budget = context.select(ev.build(results, tz), found["docs"], tz)
         stats.update(candidates=found.get("counts", {}), **{f"context_{k}": v for k, v in budget.items()})
         search_rows = []
-        if context.insufficient(results, found):
+        if context.insufficient(results, found, scoped=bool(r.servers or r.time)):
             timings["total_ms"] = _ms(clock() - started)
             stats.update(provider=None, fallback=False, insufficient=True)
             _log(organization_id, r, planned, timings, len(items), stats)
