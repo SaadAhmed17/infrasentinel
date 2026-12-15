@@ -224,9 +224,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
 
-  if (!user || PUBLIC_PATHS.includes(pathname)) return <>{children}</>;
-
   const current = LINKS.find((l) => isActive(pathname, l.href));
+
+  // No sidebar for public pages, nor for an address with no page: the 404 page has its own header.
+  if (!user || PUBLIC_PATHS.includes(pathname) || !current) return <>{children}</>;
 
   return (
     <div className="min-h-screen bg-slate-50">
