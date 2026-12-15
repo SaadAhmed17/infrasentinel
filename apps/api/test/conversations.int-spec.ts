@@ -168,7 +168,8 @@ describe('Assistant conversations', () => {
     const deleted = await request(t.app, 'DELETE', `/rag/conversations/${id}`, {
       token: A.tokens.VIEWER,
     });
-    expect(deleted.status).toBe(204);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toEqual({ deleted: true });
     expect(await t.prisma.assistantMessage.count()).toBe(0);
     expect(
       (

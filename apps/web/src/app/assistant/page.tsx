@@ -19,6 +19,7 @@ import {
   type EvidenceItem,
   type Groundedness,
 } from '@/components/assistant/cited-answer';
+import { ConversationList, type ConversationSummary } from '@/components/assistant/conversation-list';
 
 interface Source {
   incidentId: string;
@@ -42,6 +43,14 @@ interface RagResponse {
   scope?: Scope;
   insufficientEvidence?: boolean;
   model?: AnswerModel;
+  // The conversation this question was saved in (R5); absent if saving failed.
+  conversationId?: string;
+}
+
+// A saved conversation as GET /rag/conversations/:id returns it.
+interface SavedConversation {
+  id: string;
+  messages: { role: 'user' | 'assistant'; content: string; scope: Scope | null; citations: Citation[] | null }[];
 }
 
 interface ChatMessage {
@@ -87,10 +96,59 @@ function AssistantContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [reindexing, setReindexing] = useState(false);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
   // Reindexing is for owners and admins only (the API answers 403 to other roles).
   const canReindex = user?.role === 'OWNER' || user?.role === 'ADMIN';
+
+  // The list is a convenience: questions still work if it fails to load.
+  function loadConversations() {
+    apiClient
+      .get<ConversationSummary[]>('/rag/conversations')
+      .then(setConversations)
+      .catch(() => undefined);
+  }
+
+  useEffect(() => {
+    loadConversations();
+  }, []);
+
+  async function openConversation(id: string) {
+    setError('');
+    try {
+      const saved = await apiClient.get<SavedConversation>(`/rag/conversations/${id}`);
+      setConversationId(saved.id);
+      setMessages(
+        saved.messages.map((m) =>
+          m.role === 'user'
+            ? { role: 'user', content: m.content }
+            : { role: 'assistant', content: m.content, citations: m.citations ?? undefined, scope: m.scope ?? undefined },
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open the conversation');
+    }
+  }
+
+  function newConversation() {
+    setConversationId(null);
+    setMessages([]);
+    setError('');
+  }
+
+  async function deleteConversation(id: string) {
+    if (!window.confirm('Delete this conversation? This cannot be undone.')) return;
+    setError('');
+    try {
+      await apiClient.delete<{ deleted: boolean }>(`/rag/conversations/${id}`);
+      if (id === conversationId) newConversation();
+      loadConversations();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete the conversation');
+    }
+  }
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -112,7 +170,10 @@ function AssistantContent() {
     setError('');
 
     try {
-      const result = await apiClient.post<RagResponse>('/rag/query', { question });
+      const result = await apiClient.post<RagResponse>('/rag/query', {
+        question,
+        ...(conversationId && { conversationId }),
+      });
       setMessages((prev) => [
         ...prev,
         {
@@ -128,6 +189,10 @@ function AssistantContent() {
           model: result.model,
         },
       ]);
+      if (result.conversationId) {
+        setConversationId(result.conversationId);
+        loadConversations();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to get an answer');
     } finally {
@@ -151,142 +216,152 @@ function AssistantContent() {
   return (
     // fills the content area below the top bar; the message list scrolls inside it
     <div className="flex h-full flex-col p-6 lg:p-8">
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
-        <PageHeader
-          title="AI Incident Assistant"
-          description="Answers from your own incident history (RAG over pgvector, answered by the Groq LLM)."
-          actions={
-            canReindex ? (
-              <button
-                onClick={handleReindex}
-                disabled={reindexing}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
-                {reindexing ? 'Reindexing...' : 'Reindex incidents'}
-              </button>
-            ) : undefined
-          }
+      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col lg:flex-row lg:gap-6">
+        <ConversationList
+          conversations={conversations}
+          currentId={conversationId}
+          disabled={loading}
+          onSelect={(id) => void openConversation(id)}
+          onNew={newConversation}
+          onDelete={(id) => void deleteConversation(id)}
         />
-
-        <div
-          ref={listRef}
-          className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-        >
-          {messages.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center text-center">
-              <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
-                <MessageSquareText className="size-6" aria-hidden />
-              </span>
-              <p className="text-sm font-medium text-slate-700">Ask about your incidents</p>
-              <p className="mt-1 max-w-sm text-sm text-slate-500">
-                Type a question below, or pick one of the example questions.
-              </p>
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
-              <Avatar role={m.role} />
-              <div className={`flex max-w-[85%] flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                <div
-                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                    m.role === 'user'
-                      ? 'rounded-tr-sm bg-indigo-600 text-white'
-                      : m.insufficientEvidence
-                        ? 'rounded-tl-sm border border-dashed border-slate-300 bg-white text-slate-600'
-                        : 'rounded-tl-sm bg-slate-100 text-slate-800'
-                  }`}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <PageHeader
+            title="AI Incident Assistant"
+            description="Answers from your own incident history (RAG over pgvector, answered by the Groq LLM)."
+            actions={
+              canReindex ? (
+                <button
+                  onClick={handleReindex}
+                  disabled={reindexing}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
                 >
-                  {m.citations ? (
-                    <CitedText text={m.content} citations={m.citations} />
-                  ) : (
-                    <p className="whitespace-pre-wrap">{m.content}</p>
-                  )}
-                </div>
-                {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
-                {m.role === 'assistant' && <ScopeLine scope={m.scope} />}
-                {m.role === 'assistant' && <ModelLine model={m.model} />}
-                {m.notice && (
-                  <p
-                    role="status"
-                    className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
-                  >
-                    <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
-                    {m.notice}
-                  </p>
-                )}
-                {m.sources && m.sources.length > 0 && (
-                  <details className="group mt-2 w-full">
-                    <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
-                      <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
-                      Sources ({m.sources.length} incidents read)
-                    </summary>
-                    <ul className="mt-2 space-y-1.5">
-                      {m.sources.map((s) => (
-                        <li
-                          key={s.incidentId}
-                          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
-                        >
-                          <SeverityBadge severity={s.severity} />
-                          <StatusBadge status={s.status} />
-                          <span className="min-w-0 flex-1 text-slate-800">{s.title}</span>
-                          <span className="text-slate-400">
-                            {s.relevance === null ? 'recent or open' : `${(s.relevance * 100).toFixed(0)}% relevant`}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {m.evidence && <EvidenceList evidence={m.evidence} />}
-              </div>
-            </div>
-          ))}
-          {loading && (
-            <div className="flex gap-3">
-              <Avatar role="assistant" />
-              <div className="flex items-center gap-1 rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3" aria-label="Thinking">
-                <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
-                <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
-                <span className="size-1.5 animate-bounce rounded-full bg-slate-400" />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {error && <p className="mt-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          {EXAMPLE_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              onClick={() => ask(q)}
-              disabled={loading}
-              className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
-
-        <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            maxLength={MAX_QUESTION_LENGTH}
-            placeholder="Ask about your incidents..."
-            className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
+                  <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
+                  {reindexing ? 'Reindexing...' : 'Reindex incidents'}
+                </button>
+              ) : undefined
+            }
           />
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+
+          <div
+            ref={listRef}
+            className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
           >
-            <SendHorizontal className="size-4" aria-hidden />
-            Send
-          </button>
-        </form>
+            {messages.length === 0 && (
+              <div className="flex h-full flex-col items-center justify-center text-center">
+                <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+                  <MessageSquareText className="size-6" aria-hidden />
+                </span>
+                <p className="text-sm font-medium text-slate-700">Ask about your incidents</p>
+                <p className="mt-1 max-w-sm text-sm text-slate-500">
+                  Type a question below, or pick one of the example questions.
+                </p>
+              </div>
+            )}
+            {messages.map((m, i) => (
+              <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
+                <Avatar role={m.role} />
+                <div className={`flex max-w-[85%] flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                  <div
+                    className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                      m.role === 'user'
+                        ? 'rounded-tr-sm bg-indigo-600 text-white'
+                        : m.insufficientEvidence
+                          ? 'rounded-tl-sm border border-dashed border-slate-300 bg-white text-slate-600'
+                          : 'rounded-tl-sm bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    {m.citations ? (
+                      <CitedText text={m.content} citations={m.citations} />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{m.content}</p>
+                    )}
+                  </div>
+                  {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
+                  {m.role === 'assistant' && <ScopeLine scope={m.scope} />}
+                  {m.role === 'assistant' && <ModelLine model={m.model} />}
+                  {m.notice && (
+                    <p
+                      role="status"
+                      className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                    >
+                      <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
+                      {m.notice}
+                    </p>
+                  )}
+                  {m.sources && m.sources.length > 0 && (
+                    <details className="group mt-2 w-full">
+                      <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
+                        <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+                        Sources ({m.sources.length} incidents read)
+                      </summary>
+                      <ul className="mt-2 space-y-1.5">
+                        {m.sources.map((s) => (
+                          <li
+                            key={s.incidentId}
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                          >
+                            <SeverityBadge severity={s.severity} />
+                            <StatusBadge status={s.status} />
+                            <span className="min-w-0 flex-1 text-slate-800">{s.title}</span>
+                            <span className="text-slate-400">
+                              {s.relevance === null ? 'recent or open' : `${(s.relevance * 100).toFixed(0)}% relevant`}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {m.evidence && <EvidenceList evidence={m.evidence} />}
+                </div>
+              </div>
+            ))}
+            {loading && (
+              <div className="flex gap-3">
+                <Avatar role="assistant" />
+                <div className="flex items-center gap-1 rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3" aria-label="Thinking">
+                  <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-slate-400" />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {error && <p className="mt-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {EXAMPLE_QUESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => ask(q)}
+                disabled={loading}
+                className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              maxLength={MAX_QUESTION_LENGTH}
+              placeholder="Ask about your incidents, or a follow-up such as “why?”"
+              className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <SendHorizontal className="size-4" aria-hidden />
+              Send
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

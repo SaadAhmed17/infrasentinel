@@ -4,7 +4,6 @@ import {
   Controller,
   Delete,
   Get,
-  HttpCode,
   HttpException,
   HttpStatus,
   Logger,
@@ -142,13 +141,14 @@ export class RagController {
     return this.conversations.get(user.organizationId, user.userId, id);
   }
 
+  // 200 with a body, as the web app's client expects JSON from every call.
   @Delete('conversations/:id')
-  @HttpCode(HttpStatus.NO_CONTENT)
   async deleteConversation(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     await this.conversations.remove(user.organizationId, user.userId, id);
+    return { deleted: true };
   }
 
   // Re-embedding every incident of the organization is the most expensive assistant action:
