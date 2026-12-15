@@ -279,3 +279,24 @@ Before **every** step: Claude Code prints the hosts (never the URLs) of every da
    - A person judges each of the 6 questions pass or fail for v1 and for v2.
    - Since R4, v2 searches the knowledge store, so on main it needs that store filled first: with `KNOWLEDGE_STORE=1` in the service's `.env`, an OWNER or ADMIN presses Reindex on the Assistant page (the app's own normal write), and the runbooks are indexed with `index_runbooks.py` as §5 describes. Without that, v2's search finds only what was synced since.
 8. **Send back to Hashim:** commit the dev result folders (`eval_rag\results\dev-C4-R3-*`, `dev-C4-*`, `router-compare-*`) on a branch, or send them privately. Regression files (`regression-*.json`) stay git-ignored: send their summary lines and your pass/fail verdicts. Then Claude Code writes the dev results (P8), grades the dev answers by hand as PROTOCOL.md says, and writes the R3 docs (P9).
+
+## 11. Where Hashim stopped (16 Dec 2026): start here
+
+**State of `team-dev`:** all code for R3, R4, R5 and R6 is written, tested on the local test database and committed. Also merged in: the code-review fixes, the password-change sign-out and email-log fixes, and the Ledger UI redesign (D40). Nothing has run on Neon or Groq since R2.
+
+**Tests at the stop (PGlite only, no cloud database):** ai-service 777 passed, 10 skipped, ruff clean; API unit 111/111; API integration 396/396; web `tsc`, eslint and `next build` pass. Hashim's laptop runs the ai-service tests through a pure-Python stand-in for psycopg2 (Smart App Control blocks its DLL); step 1 below must confirm them with the real driver.
+
+**What the teammate does next, in this order** (details in §10.3):
+1. `git pull` on `team-dev`, `pnpm install`, then the full local suites (§10.3 step 1). Any failure: stop and send it to Hashim.
+2. Create the git-ignored settings files from §5 and `.env.rag-eval-r3`; never commit them.
+3. L1: the isolation test on `rls-test`.
+4. L2: migrate `rag-eval-r3` with `apps/api/scripts/migrate-branch.ts` (status first, then `deploy`), then `harness.py check --branch child`.
+5. Fill the child's knowledge store: `harness.py index --confirm-host <child host>`.
+6. Dev runs: C4-R3, then C4 (full run plus the two repeat subsets each), then `router_compare.py`. Use `--resume` if Groq's daily limit stops a run. Never `--split test`.
+7. R5's tables: migrate `20261216120000_add_assistant_conversations` on `rls-test` first (§10.3 step 6c); main only with Hashim's approval and a Neon backup branch first.
+8. L5: the regression check on main, v1 and v2 (read-only, restricted role, key F, VMs running).
+9. Send the result folders back to Hashim (§10.3 step 8).
+
+**Then Hashim's Claude Code:** grade the dev answers by hand, write the dev results and the R3/R4 docs, decide on R7 (optional reranker), and plan R8 (one sealed test run per configuration, blind grading, the final report). R8 needs Hashim's approval before any test-split run.
+
+**Open, not blocking:** installing Ollama and a small model on D: (needs approval) to measure the local-model option; a conversation can pass its 50-question limit by a few if questions are sent at the same moment (low impact, recorded here as a known limit).
