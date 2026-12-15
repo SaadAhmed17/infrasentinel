@@ -3,6 +3,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import type { ConversationContext } from './conversations.service';
 
 export const ASSISTANT_UNAVAILABLE =
   'The AI assistant is unavailable right now. Please try again in a minute.';
@@ -114,10 +115,23 @@ export class RagService {
     return response.json() as Promise<T>;
   }
 
-  query(organizationId: string, question: string): Promise<RagQueryResponse> {
+  // context: for a follow-up question, the conversation's recent turns and the scope the previous
+  // answer searched (ConversationsService.context). Never evidence: the AI service searches again.
+  query(
+    organizationId: string,
+    question: string,
+    context?: Pick<ConversationContext, 'history' | 'previousScope'>,
+  ): Promise<RagQueryResponse> {
     return this.callAiService<RagQueryResponse>(
       '/rag/query',
-      { organizationId, question },
+      {
+        organizationId,
+        question,
+        ...(context && {
+          history: context.history,
+          previousScope: context.previousScope,
+        }),
+      },
       ASSISTANT_UNAVAILABLE,
       QUERY_TIMEOUT_MS,
     );

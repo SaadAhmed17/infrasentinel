@@ -13,6 +13,19 @@ import {
   TOO_MANY_QUESTIONS,
 } from './rag.controller';
 import type { RagService } from './rag.service';
+import {
+  CONVERSATION_FULL,
+  type ConversationsService,
+} from './conversations.service';
+
+// A conversation store that saves nothing (the tests below that need one pass their own).
+function noConversations(over: Partial<Record<string, jest.Mock>> = {}) {
+  return {
+    context: jest.fn(),
+    record: jest.fn().mockResolvedValue('conv-1'),
+    ...over,
+  } as unknown as ConversationsService;
+}
 
 function user(userId: string): AuthenticatedUser {
   return {
@@ -50,7 +63,10 @@ describe('RagController', () => {
     const service = {
       query: jest.fn().mockResolvedValue({ answer: 'a', sources: [] }),
     };
-    const controller = new RagController(service as unknown as RagService);
+    const controller = new RagController(
+      service as unknown as RagService,
+      noConversations(),
+    );
     for (let i = 0; i < 10; i++) {
       await controller.query(user('u1'), { question: 'what happened?' });
     }
@@ -70,6 +86,74 @@ describe('RagController', () => {
       controller.query(user('u2'), { question: 'what happened?' }),
     ).resolves.toBeDefined();
     expect(service.query).toHaveBeenCalledTimes(11);
+  });
+
+  it('a follow-up sends the conversation context and is saved in that conversation', async () => {
+    const context = {
+      history: [{ role: 'user', content: 'what happened on web-01?' }],
+      previousScope: { serverIds: ['srv-1'] },
+      turns: 1,
+    };
+    const contextOf = jest.fn().mockResolvedValue(context);
+    const record = jest.fn().mockResolvedValue('conv-1');
+    const conversations = noConversations({ context: contextOf, record });
+    const service = {
+      query: jest.fn().mockResolvedValue({ answer: 'a', sources: [] }),
+    };
+    const controller = new RagController(
+      service as unknown as RagService,
+      conversations,
+    );
+    const conversationId = '0b6f9a3e-6f5c-4f0e-9a51-6f0f4d8c2b11';
+    const reply = await controller.query(user('u1'), {
+      question: 'why?',
+      conversationId,
+    });
+    expect(contextOf).toHaveBeenCalledWith('org-1', 'u1', conversationId);
+    expect(service.query).toHaveBeenCalledWith('org-1', 'why?', context);
+    expect(record).toHaveBeenCalledWith('org-1', 'u1', conversationId, 'why?', {
+      answer: 'a',
+      sources: [],
+    });
+    expect(reply).toEqual({
+      answer: 'a',
+      sources: [],
+      conversationId: 'conv-1',
+    });
+  });
+
+  it('a full conversation is refused before any model call', async () => {
+    const service = { query: jest.fn() };
+    const controller = new RagController(
+      service as unknown as RagService,
+      noConversations({
+        context: jest
+          .fn()
+          .mockResolvedValue({ history: [], previousScope: null, turns: 50 }),
+      }),
+    );
+    await expect(
+      controller.query(user('u3'), {
+        question: 'one more?',
+        conversationId: '0b6f9a3e-6f5c-4f0e-9a51-6f0f4d8c2b11',
+      }),
+    ).rejects.toThrow(CONVERSATION_FULL);
+    expect(service.query).not.toHaveBeenCalled();
+  });
+
+  it('the answer is still returned when saving it fails', async () => {
+    const service = {
+      query: jest.fn().mockResolvedValue({ answer: 'a', sources: [] }),
+    };
+    const controller = new RagController(
+      service as unknown as RagService,
+      noConversations({
+        record: jest.fn().mockRejectedValue(new Error('db down')),
+      }),
+    );
+    await expect(
+      controller.query(user('u4'), { question: 'what happened?' }),
+    ).resolves.toEqual({ answer: 'a', sources: [], conversationId: undefined });
   });
 
   it('the limit is a sliding window of one minute', () => {

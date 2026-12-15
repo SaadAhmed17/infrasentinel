@@ -1,18 +1,37 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
+  Get,
+  HttpCode,
   HttpException,
   HttpStatus,
+  Logger,
+  Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { RagService } from './rag.service';
+import {
+  CONVERSATION_FULL,
+  ConversationsService,
+  MAX_TURNS,
+} from './conversations.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
-import { IsString, MinLength, MaxLength, IsNotEmpty } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export const MAX_QUESTION_LENGTH = 500;
 export const QUESTIONS_PER_MINUTE = 10;
@@ -25,6 +44,11 @@ class RagQueryDto {
   @MaxLength(MAX_QUESTION_LENGTH)
   @IsNotEmpty()
   question!: string;
+
+  // A follow-up in one of the user's own conversations; without it a new conversation starts.
+  @IsOptional()
+  @IsUUID()
+  conversationId?: string;
 }
 
 /**
@@ -60,15 +84,71 @@ export class QuestionRateLimiter {
 @UseGuards(JwtAuthGuard)
 export class RagController {
   private readonly limiter = new QuestionRateLimiter();
+  private readonly logger = new Logger(RagController.name);
 
-  constructor(private ragService: RagService) {}
+  constructor(
+    private ragService: RagService,
+    private conversations: ConversationsService,
+  ) {}
 
   @Post('query')
-  query(@CurrentUser() user: AuthenticatedUser, @Body() dto: RagQueryDto) {
+  async query(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: RagQueryDto,
+  ) {
     if (!this.limiter.allow(user.userId)) {
       throw new HttpException(TOO_MANY_QUESTIONS, HttpStatus.TOO_MANY_REQUESTS);
     }
-    return this.ragService.query(user.organizationId, dto.question);
+    const { organizationId, userId } = user;
+    // 404 for a conversation that is not the user's own, before any model call.
+    const context = dto.conversationId
+      ? await this.conversations.context(
+          organizationId,
+          userId,
+          dto.conversationId,
+        )
+      : undefined;
+    if (context && context.turns >= MAX_TURNS) {
+      throw new BadRequestException(CONVERSATION_FULL);
+    }
+    const reply = await this.ragService.query(
+      organizationId,
+      dto.question,
+      context,
+    );
+    // The answer matters more than its history: if saving fails, the user still gets it.
+    const conversationId = await this.conversations
+      .record(organizationId, userId, dto.conversationId, dto.question, reply)
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Could not save the assistant conversation: ${String(err)}`,
+        );
+        return undefined;
+      });
+    return { ...reply, conversationId };
+  }
+
+  // The signed-in user's own conversations, newest first.
+  @Get('conversations')
+  listConversations(@CurrentUser() user: AuthenticatedUser) {
+    return this.conversations.list(user.organizationId, user.userId);
+  }
+
+  @Get('conversations/:id')
+  getConversation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.conversations.get(user.organizationId, user.userId, id);
+  }
+
+  @Delete('conversations/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteConversation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.conversations.remove(user.organizationId, user.userId, id);
   }
 
   // Re-embedding every incident of the organization is the most expensive assistant action:
