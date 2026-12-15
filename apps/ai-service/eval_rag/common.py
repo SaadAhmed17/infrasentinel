@@ -71,6 +71,9 @@ def load_branch_env(branch: str = "frozen", path: str = ENV_FILE, child_path: st
     if branch == "frozen":
         return env
     child = load_fixture_env(child_path)
+    # The child file's own PROTECTED_DB_HOST may be wrong: check its URLs against the frozen
+    # file's main host too (refuse_protected also always refuses MAIN_ENDPOINT).
+    refuse_protected(env["PROTECTED_DB_HOST"], child["DATABASE_URL"], child["RAG_DATABASE_URL"])
     frozen = {endpoint_of(host_of(env[k])) for k in ("DATABASE_URL", "RAG_DATABASE_URL")}
     if any(endpoint_of(host_of(child[k])) in frozen for k in ("DATABASE_URL", "RAG_DATABASE_URL")):
         raise EvalError(f"{os.path.basename(child_path)} points at the frozen evaluation branch, "
@@ -84,6 +87,11 @@ def endpoint_of(host: str) -> str:
     return (host or "").strip().lower().split(".")[0].removesuffix("-pooler")
 
 
+# Main's Neon endpoint, as in apps/api/scripts/migrate-branch.ts. Always refused, even when a
+# settings file's PROTECTED_DB_HOST names something else by mistake.
+MAIN_ENDPOINT = "ep-misty-heart-aiczm5vm"
+
+
 def refuse_protected(protected_host: str, *urls: str) -> None:
     """Refuses any URL on main's endpoint, whether it names the pooler or the direct host."""
     protected = endpoint_of(host_of(protected_host) if "@" in (protected_host or "") else protected_host)
@@ -91,7 +99,7 @@ def refuse_protected(protected_host: str, *urls: str) -> None:
         raise EvalError("Refusing to run: PROTECTED_DB_HOST is empty")
     for url in urls:
         host = host_of(url)
-        if not host or endpoint_of(host) == protected:
+        if not host or endpoint_of(host) in (protected, MAIN_ENDPOINT):
             raise EvalError("Refusing to run: a URL in the settings file points at the main database (or has no host)")
 
 

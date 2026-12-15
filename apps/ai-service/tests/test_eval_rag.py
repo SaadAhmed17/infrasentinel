@@ -292,13 +292,13 @@ CHILD = "postgresql://u:p@ep-child-pooler.c-4.us-east-1.aws.neon.tech/db"
 MAIN_HOST = "ep-main.c-4.us-east-1.aws.neon.tech"
 
 
-def write_branch_files(tmp_path, child_url=CHILD, child_rag_url=CHILD):
+def write_branch_files(tmp_path, child_url=CHILD, child_rag_url=CHILD, child_protected=MAIN_HOST):
     frozen = tmp_path / ".env.rag-eval"
     frozen.write_text(f'DATABASE_URL="{FROZEN}"\nRAG_DATABASE_URL="{FROZEN}"\n'
                       f'PROTECTED_DB_HOST="{MAIN_HOST}"\nEVAL_GROQ_API_KEY_A="key-a"\n')
     child = tmp_path / ".env.rag-eval-r3"
     child.write_text(f'DATABASE_URL="{child_url}"\nRAG_DATABASE_URL="{child_rag_url}"\n'
-                     f'PROTECTED_DB_HOST="{MAIN_HOST}"\n')
+                     f'PROTECTED_DB_HOST="{child_protected}"\n')
     return str(frozen), str(child)
 
 
@@ -319,6 +319,31 @@ def test_a_child_file_that_names_the_wrong_branch_is_refused(tmp_path, child_url
     frozen, child = write_branch_files(tmp_path, child_rag_url=child_url)
     with pytest.raises(common.EvalError, match=problem):
         common.load_branch_env("child", frozen, child)
+
+
+REAL_MAIN = f"{common.MAIN_ENDPOINT}.c-4.us-east-1.aws.neon.tech"
+
+
+@pytest.mark.parametrize("child_url", [
+    # the frozen file's main host, direct and pooler
+    f"postgresql://u:p@{MAIN_HOST}/db",
+    f"postgresql://u:p@{MAIN_HOST.replace('ep-main', 'ep-main-pooler')}/db",
+    # the real main endpoint, direct and pooler
+    f"postgresql://u:p@{REAL_MAIN}/db",
+    f"postgresql://u:p@{REAL_MAIN.replace(common.MAIN_ENDPOINT, common.MAIN_ENDPOINT + '-pooler')}/db",
+])
+@pytest.mark.parametrize("field", ["DATABASE_URL", "RAG_DATABASE_URL"])
+def test_a_child_file_naming_main_is_refused_even_with_a_wrong_protected_host(tmp_path, child_url, field):
+    urls = {"child_url": child_url} if field == "DATABASE_URL" else {"child_rag_url": child_url}
+    frozen, child = write_branch_files(tmp_path, child_protected="ep-something-else.neon.tech", **urls)
+    with pytest.raises(common.EvalError, match="main database"):
+        common.load_branch_env("child", frozen, child)
+
+
+@pytest.mark.parametrize("protected", ["ep-something-else.neon.tech", MAIN_HOST])
+def test_the_main_endpoint_is_always_refused(protected):
+    with pytest.raises(common.EvalError, match="main database"):
+        common.refuse_protected(protected, f"postgresql://u:p@{REAL_MAIN}/db")
 
 
 def test_a_missing_child_file_or_unknown_branch_is_refused(tmp_path):
