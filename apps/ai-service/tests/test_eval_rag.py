@@ -1191,3 +1191,82 @@ def test_regression_writes_the_result_file_before_printing(monkeypatch, tmp_path
         R.main(["--org-id", "org-1", "--rounds", "1", "--pace", "0"])
     (written,) = list(tmp_path.glob("regression-*.json"))
     assert json.loads(written.read_text(encoding="utf-8"))["records"][0]["answer"] == "2 incidents."
+
+
+def test_the_v2_time_check_reads_local_times():
+    rows = [("i1", utc(2026, 12, 13, 11, 41, 30), "SSH Brute-Force Detection", "INVESTIGATING")]
+    v2 = "1 incident matches.\n- 2026-12-13 16:41 PKT (11:41 UTC), SSH Brute-Force Detection, INVESTIGATING"
+    assert R.check_answer("incidents_status", rows, v2, "Asia/Karachi")["auto_pass"]
+    assert R.minute_strings(utc(2026, 12, 13, 11, 41, 30), "Asia/Karachi")[0] == "2026-12-13 16:41"
+    assert R.minute_strings(utc(2026, 12, 13, 11, 41, 30))[0] == "2026-12-13 11:41"
+
+
+def _fake_rag(url, scoped):
+    return types.SimpleNamespace(_database=lambda: (url, scoped))
+
+
+@pytest.mark.parametrize("url, scoped", [
+    ("postgresql://neondb_owner:p@ep-main-pooler.neon.tech/neondb", False),  # no RAG_DATABASE_URL: owner fallback
+    ("postgresql://neondb_owner:p@ep-main-pooler.neon.tech/neondb", True),  # owner pasted as RAG_DATABASE_URL
+    ("", True),
+])
+def test_regression_refuses_anything_but_the_restricted_role(url, scoped):
+    with pytest.raises(SystemExit, match="restricted role"):
+        R.restricted_connection(_fake_rag(url, scoped))
+
+
+def test_regression_names_the_host_and_role_it_uses_without_the_password():
+    said = R.restricted_connection(_fake_rag("postgresql://infrasentinel_app:s3cret@ep-main-pooler.neon.tech/neondb", True))
+    assert said == "ep-main-pooler.neon.tech as infrasentinel_app" and "s3cret" not in said
+
+
+def test_regression_needs_the_organization_id():
+    with pytest.raises(SystemExit):
+        R.main(["--rounds", "1"])
+
+
+def test_regression_asks_the_new_pipeline_with_local_time_checks(monkeypatch):
+    rag_ = _fake_rag("postgresql://infrasentinel_app:p@ep-x.neon.tech/neondb", True)
+    asked = []
+    monkeypatch.setattr(R, "ground_truth", lambda *a: [("i1", utc(2026, 12, 13, 11, 41), "SSH", "OPEN")])
+    monkeypatch.setattr(R, "ask_v1", lambda *a: pytest.fail("v1 must not be asked"))
+
+    def ask_v2(_rag, org, question, tz):
+        asked.append((org, tz))
+        return {"answer": "1 incident.\n- 2026-12-13 16:41 PKT (11:41 UTC), SSH, OPEN", "sources": 1,
+                "ms": dict.fromkeys(("total", "embed", "retrieval", "llm", "rest"), 1),
+                "tokens": {"prompt": 1, "completion": 1}, "evidence": 2, "tools": ["incidents"], "fallback": False}
+
+    monkeypatch.setattr(R, "ask_v2", ask_v2)
+    report = R.run(rag_, "org-1", 1, "Asia/Karachi", 0, "v2")
+    assert report["pipeline"] == "v2" and asked == [("org-1", "Asia/Karachi")] * len(R.QUESTIONS)
+    first = report["records"][0]
+    assert first["checks"]["times_listed"] == {str(utc(2026, 12, 13, 11, 41)): True}
+    assert first["tools"] == ["incidents"] and first["fallback"] is False
+
+
+def test_ask_v2_keeps_the_pipelines_timings_and_tokens(monkeypatch):
+    from assistant import llm as live_llm
+    from assistant import pipeline, router
+
+    class Provider:
+        def __init__(self, *_a):
+            pass
+
+        def complete(self, messages):
+            return live_llm.Completion("an answer", "stop", 700, 60)
+
+    def answer(org, question, *, complete, tz_name, **_kw):
+        complete([{"role": "user", "content": question}])
+        return {"answer": "an answer", "sources": [{}], "evidence": [{}, {}], "tools": ["incidents"],
+                "timings": {"embed_ms": 10.0, "retrieval_ms": 200.0, "llm_ms": 900.0, "total_ms": 1110.0}}
+
+    monkeypatch.setattr(live_llm, "GroqProvider", Provider)
+    monkeypatch.setattr(pipeline, "catalog_for", lambda *a: router.Catalog())
+    monkeypatch.setattr(pipeline, "answer", answer)
+    rag_ = types.SimpleNamespace(_database=lambda: ("postgresql://app@h/db", True), get_groq_client=None,
+                                 GROQ_MODEL="m", embed_text=None, with_live_status=None)
+    out = R.ask_v2(rag_, "org-1", "Which incidents are open?", "Asia/Karachi")
+    assert out["tokens"] == {"prompt": 700, "completion": 60}
+    assert (out["ms"]["embed"], out["ms"]["retrieval"], out["ms"]["llm"]) == (10, 200, 900)
+    assert out["sources"] == 1 and out["evidence"] == 2 and out["fallback"] is False

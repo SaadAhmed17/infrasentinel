@@ -1,16 +1,21 @@
 """The 6 demo questions, asked to the live assistant after every phase (PROTOCOL.md).
 
-Read-only. It calls the assistant's own query function (rag.query_incidents) with the service's
-.env, so it uses the live database through the restricted role exactly as the Assistant page does,
-and the real LLM. Right before each question it computes that question's ground truth with SQL on
-the same restricted connection. It prints both side by side with automatic checks (count, incident
-times, statuses, server names) and per-stage timings over several rounds. The owner decides pass
-or fail; the automatic checks only help.
+Read-only. It calls the assistant's own answer function with the service's .env, so it uses the
+live database through the restricted role exactly as the Assistant page does, and the real LLM:
+--pipeline v1 asks rag.query_incidents (the current assistant), --pipeline v2 asks the new pipeline
+(assistant/pipeline.py, as /rag/query does with ASSISTANT_PIPELINE=v2). Right before each question
+it computes that question's ground truth with SQL on the same restricted connection. It prints both
+side by side with automatic checks (count, incident times, statuses, server names) and per-stage
+timings over several rounds. The owner decides pass or fail; the automatic checks only help.
+
+It refuses to run unless the service's .env sets RAG_DATABASE_URL to a role other than the owner,
+and --org-id is required, so it never connects as the owner. It prints the host and role it uses.
 
 From apps/ai-service, with the venv active:
-    python eval_rag/regression.py --rounds 7 --timezone UTC
-"--timezone" sets what "today" and "this morning" mean: UTC for the current assistant (its prompt
-works in UTC), Asia/Karachi once the new pipeline is live.
+    python -X utf8 eval_rag/regression.py --pipeline v1 --org-id <demo org id> --rounds 3 --pace 30
+    python -X utf8 eval_rag/regression.py --pipeline v2 --org-id <demo org id> --rounds 3 --pace 30
+"--timezone" sets what "today" and "this morning" mean: UTC by default for v1 (its prompt works in
+UTC), Asia/Karachi by default for v2, which also writes its times in that timezone.
 """
 
 import argparse
@@ -69,12 +74,14 @@ def time_bounds(now: datetime, tz_name: str) -> dict:
     return {"now": to_naive(now), "day_start": to_naive(day_start), "morning_end": to_naive(morning_end)}
 
 
-def minute_strings(ts: datetime) -> list[str]:
-    """The incident time as the assistant writes it (YYYY-MM-DD HH:MM, UTC), with one minute either side."""
-    return [(ts + timedelta(minutes=d)).strftime("%Y-%m-%d %H:%M") for d in (0, -1, 1)]
+def minute_strings(ts: datetime, tz_name: str = "UTC") -> list[str]:
+    """The incident time as the assistant writes it (YYYY-MM-DD HH:MM in tz_name; the database
+    stores naive UTC), with one minute either side."""
+    local = (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(tz_name))
+    return [(local + timedelta(minutes=d)).strftime("%Y-%m-%d %H:%M") for d in (0, -1, 1)]
 
 
-def check_answer(kind: str, rows: list[tuple], answer: str) -> dict:
+def check_answer(kind: str, rows: list[tuple], answer: str, times_tz: str = "UTC") -> dict:
     low = (answer or "").lower()
     checks = {}
     if kind == "servers":
@@ -84,7 +91,8 @@ def check_answer(kind: str, rows: list[tuple], answer: str) -> dict:
         n = len(rows)
         checks["count"] = M.number_found(answer, n) or (n == 0 and bool(re.search(r"\b(no|none)\b", low)))
         if n <= 10:  # the answer lists at most 10 bullets
-            checks["times_listed"] = {str(r[1]): any(s in answer for s in minute_strings(r[1])) for r in rows}
+            checks["times_listed"] = {str(r[1]): any(s in answer for s in minute_strings(r[1], times_tz))
+                                      for r in rows}
         if kind == "incidents_status":
             checks["statuses_named"] = {r[3]: r[3].lower() in low for r in rows}
     ok = all(v if isinstance(v, bool) else all(v.values()) for v in checks.values())
@@ -148,45 +156,86 @@ def ground_truth(rag, org_id: str, sql: str, params: dict) -> list[tuple]:
                             {**params, "org": org_id}, scoped=scoped)
 
 
-def demo_org_id(rag) -> str:
-    """The organization with the most incidents (the demo organization), read-only as the owner."""
-    import psycopg2
-    conn = psycopg2.connect(rag.DATABASE_URL)
-    try:
-        conn.set_session(readonly=True)
-        with conn.cursor() as cur:
-            cur.execute('SELECT "organizationId" FROM "Incident" GROUP BY 1 ORDER BY count(*) DESC LIMIT 1')
-            return cur.fetchone()[0]
-    finally:
-        conn.rollback()
-        conn.close()
+def restricted_connection(rag) -> str:
+    """The assistant's database connection, refused unless it is the restricted role: without
+    RAG_DATABASE_URL the assistant falls back to the owner URL, which this check never uses."""
+    from urllib.parse import urlsplit
+
+    url, scoped = rag._database()
+    parts = urlsplit(url or "")
+    role = parts.username or ""
+    if not scoped or not role or role.endswith("_owner"):
+        raise SystemExit("REFUSED: the service's .env must set RAG_DATABASE_URL to the restricted role "
+                         "(infrasentinel_app), not the owner")
+    return f"{parts.hostname} as {role}"
 
 
-def run(rag, org_id: str, rounds: int, tz_name: str, pace: float) -> dict:
+def ask_v2(rag, org_id: str, question: str, tz_name: str) -> dict:
+    """As pipeline.answer_live (/rag/query with ASSISTANT_PIPELINE=v2), keeping the timings and
+    tokens, with the timezone of --timezone."""
+    from assistant import db, pipeline
+    from assistant import llm as live_llm
+
+    url, scoped = rag._database()
+
+    def fetch(sql, params):
+        return db.fetch_all(url, org_id, sql, params, scoped=scoped)
+
+    provider = live_llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL)
+    tokens = {"prompt": None, "completion": None}
+
+    def complete(messages):
+        completion = provider.complete(messages)
+        tokens.update(prompt=completion.prompt_tokens, completion=completion.completion_tokens)
+        return completion
+
+    started = time.perf_counter()  # as in /rag/query, the (cached) catalog lookup is part of the time
+    catalog = pipeline.catalog_for((url, org_id), org_id, fetch)
+    out = pipeline.answer(org_id, question, fetch=fetch, embed=rag.embed_text, complete=complete,
+                          live_status=rag.with_live_status, tz_name=tz_name, catalog=catalog)
+    total = time.perf_counter() - started
+    t = out.get("timings", {})
+    stages = {"embed": t.get("embed_ms", 0.0), "retrieval": t.get("retrieval_ms", 0.0), "llm": t.get("llm_ms", 0.0)}
+    ms = {"total": round(total * 1000), **{k: round(v) for k, v in stages.items()}}
+    ms["rest"] = round(total * 1000 - sum(stages.values()))
+    return {"answer": out["answer"], "sources": len(out.get("sources", [])), "ms": ms, "tokens": tokens,
+            "evidence": len(out.get("evidence", [])), "tools": out.get("tools", []),
+            "fallback": "notice" in out}
+
+
+def ask_v1(rag, org_id: str, question: str) -> dict:
+    with _Timer(rag) as timer:
+        started = time.perf_counter()
+        result = rag.query_incidents(org_id, question)
+        total = time.perf_counter() - started
+    t = timer.t
+    return {"answer": result["answer"], "sources": len(result["sources"]),
+            "ms": {"total": round(total * 1000), "embed": round(t["embed"] * 1000),
+                   "retrieval": round(t["retrieval"] * 1000), "llm": round(t["llm"] * 1000),
+                   "rest": round((total - t["embed"] - t["retrieval"] - t["llm"]) * 1000)},
+            "tokens": {"prompt": t["prompt_tokens"], "completion": t["completion_tokens"]}}
+
+
+def run(rag, org_id: str, rounds: int, tz_name: str, pace: float, pipeline: str = "v1") -> dict:
+    print(f"asking the {pipeline} pipeline on {restricted_connection(rag)}, timezone {tz_name}", flush=True)
+    times_tz = tz_name if pipeline == "v2" else "UTC"  # v1 writes UTC times; v2 writes them in tz_name
     records = []
     for rnd in range(1, rounds + 1):
         for q in QUESTIONS:
             now = datetime.now(timezone.utc)
             gt = ground_truth(rag, org_id, q["sql"], time_bounds(now, tz_name))
-            with _Timer(rag) as timer:
-                started = time.perf_counter()
-                result = rag.query_incidents(org_id, q["question"])
-                total = time.perf_counter() - started
-            t = timer.t
+            result = ask_v2(rag, org_id, q["question"], tz_name) if pipeline == "v2" else ask_v1(rag, org_id, q["question"])
             records.append({
                 "round": rnd, "key": q["key"], "question": q["question"], "asked_at": now.isoformat(),
-                "ground_truth": [[str(c) for c in row] for row in gt], "answer": result["answer"],
-                "sources": len(result["sources"]), "checks": check_answer(q["kind"], gt, result["answer"]),
-                "ms": {"total": round(total * 1000), "embed": round(t["embed"] * 1000),
-                       "retrieval": round(t["retrieval"] * 1000), "llm": round(t["llm"] * 1000),
-                       "rest": round((total - t["embed"] - t["retrieval"] - t["llm"]) * 1000)},
-                "tokens": {"prompt": t["prompt_tokens"], "completion": t["completion_tokens"]},
+                "ground_truth": [[str(c) for c in row] for row in gt],
+                "checks": check_answer(q["kind"], gt, result["answer"], times_tz), **result,
             })
             r = records[-1]
             print(f"round {rnd} {q['key']:18s} auto={'pass' if r['checks']['auto_pass'] else 'CHECK'}"
                   f"  total {r['ms']['total']} ms (llm {r['ms']['llm']})", flush=True)
             time.sleep(pace)
-    return {"timezone": tz_name, "rounds": rounds, "records": records, "latency": latency(records)}
+    return {"pipeline": pipeline, "timezone": tz_name, "rounds": rounds, "records": records,
+            "latency": latency(records)}
 
 
 def latency(records: list[dict]) -> dict:
@@ -231,7 +280,8 @@ def use_utf8_output():
 
 def write_report(report: dict) -> str:
     os.makedirs(RESULTS_DIR, exist_ok=True)
-    path = os.path.join(RESULTS_DIR, f"regression-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = os.path.join(RESULTS_DIR, f"regression-{report.get('pipeline', 'v1')}-{stamp}.json")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(mask_deep(report), f, indent=2, ensure_ascii=False)
     return path
@@ -240,16 +290,19 @@ def write_report(report: dict) -> str:
 def main(argv=None):
     use_utf8_output()
     parser = argparse.ArgumentParser(description="The 6 demo questions on the live assistant (read-only)")
+    parser.add_argument("--pipeline", choices=("v1", "v2"), default="v1",
+                        help="v1: the current assistant; v2: the new pipeline")
     parser.add_argument("--rounds", type=int, default=7)
-    parser.add_argument("--timezone", default="UTC", help="UTC for the current assistant; Asia/Karachi for v2")
+    parser.add_argument("--timezone", help="default: UTC for v1, Asia/Karachi for v2")
     parser.add_argument("--pace", type=float, default=2.0, help="seconds between questions")
-    parser.add_argument("--org-id", help="default: the organization with the most incidents")
+    parser.add_argument("--org-id", required=True,
+                        help="the demo organization's id (required: the script never looks it up as the owner)")
     args = parser.parse_args(argv)
-    ZoneInfo(args.timezone)  # fail early on a bad name
+    tz_name = args.timezone or ("Asia/Karachi" if args.pipeline == "v2" else "UTC")
+    ZoneInfo(tz_name)  # fail early on a bad name
 
     import rag  # the live assistant, with the service's own .env
-    org_id = args.org_id or demo_org_id(rag)
-    report = run(rag, org_id, args.rounds, args.timezone, args.pace)
+    report = run(rag, args.org_id, args.rounds, tz_name, args.pace, args.pipeline)
     path = write_report(report)  # first, so a printing problem can't lose the answers
     print(f"written to {path}", flush=True)
     print_side_by_side(report)
