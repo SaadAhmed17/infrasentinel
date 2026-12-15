@@ -10,6 +10,7 @@ import glob
 import io
 import json
 import os
+import subprocess
 import sys
 import types
 from argparse import Namespace
@@ -330,7 +331,7 @@ def test_a_missing_child_file_or_unknown_branch_is_refused(tmp_path):
 
 def test_each_configuration_reads_its_own_branch():
     assert H.branch_for("C1") == "frozen" and H.branch_for("C2") == "frozen"
-    assert H.branch_for("C4-R3") == "child"
+    assert H.branch_for("C4-R3") == "child" and H.branch_for("C4") == "child"
 
 
 def test_check_reads_the_branch_it_is_asked_for(tmp_path):
@@ -480,6 +481,7 @@ def run_args(**over):
     ({"config": "C9"}, True, "unknown configuration"),
     ({"split": "test", "final": True, "only": "x"}, True, "not allowed"),
     ({"split": "test", "final": True, "config": "C4-R3"}, True, "dev-only snapshot"),
+    ({"split": "test", "config": "C4"}, True, "needs --final"),  # C4 is a final configuration (R8)
 ])
 def test_runs_that_would_break_the_rules_are_refused(tmp_path, over, locked, problem):
     with pytest.raises(common.EvalError, match=problem):
@@ -543,6 +545,99 @@ def test_c4r3_evidence_keeps_record_ids_and_calculated_items_are_not_ranked(monk
     # the record in second place overall is first among records
     turn = {"relevant": [{"type": "INCIDENT", "id": "i-1"}], "numbers": []}
     assert M.check_turn(turn, {}, "a", "q", out["evidence"])["retrieval"]["rr"] == 1.0
+
+
+# --- C4: the hybrid pipeline (R4) ----------------------------------------------------------
+
+def c4_runner(llm, monkeypatch, results=(), docs=()):
+    """The real pipeline with R4's search, the database replaced: fixed tool and search results."""
+    from assistant import router, tools
+    monkeypatch.setattr(tools, "load_catalog", lambda fetch, org: router.Catalog())
+    knowledge = tools.ToolResult("knowledge", tools.OK, {}, {"docs": list(docs), "counts": {"vector": len(docs)}})
+    monkeypatch.setattr(tools, "run", lambda *a, **k: [*results, knowledge])
+    return H.Runner("C4", {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, llm, AS_OF,
+                    embed=lambda _t: [0.0] * 384)
+
+
+def doc(source_id, distance=0.2, **over):
+    return {"sourceType": "INCIDENT", "sourceId": source_id, "chunk": 0, "title": f"T {source_id}",
+            "content": f"Incident {source_id}", "severity": "HIGH", "status": "OPEN", "distance": distance,
+            "byWords": True, "byIdentifier": False, **over}
+
+
+def test_c4_uses_the_hybrid_search_and_records_the_answer_checks(monkeypatch):
+    llm = FakeLLM("One incident matched [E1] [E9].")
+    out = c4_runner(llm, monkeypatch, docs=[doc("i-1")]).answer("org-1", "what happened?", "Asia/Karachi")
+    assert out["answer"] == "One incident matched [E1]."
+    assert [(e["type"], e["id"], e["source"]) for e in out["evidence"]] == [("INCIDENT", "i-1", "search")]
+    checks = out["answer_checks"]
+    assert checks["flagged"] is True and checks["invalidCitations"] == ["E9"]
+    assert [c["id"] for c in checks["citations"]] == ["E1"] and checks["groundedness"] == "cited"
+    assert "[E2]" in H.prompt_text(out["messages"])  # the citation rules
+
+
+def test_c4_answers_without_the_model_when_nothing_was_found(monkeypatch):
+    llm = FakeLLM()
+    far = doc("i-1", distance=0.95, byWords=False)
+    out = c4_runner(llm, monkeypatch, docs=[far]).answer("org-1", "zebra quokka", "Asia/Karachi")
+    assert out["llm_called"] is False and llm.calls == [] and out["answer_checks"]["insufficientEvidence"] is True
+
+
+def test_c4r3_keeps_the_r3_search_and_prompt(monkeypatch):
+    llm = FakeLLM("ok")
+    out = c4r3_runner(llm, monkeypatch).answer("org-1", "Which incidents are open?", "Asia/Karachi")
+    assert "answer_checks" not in out and "[E2]" not in H.prompt_text(out["messages"])
+
+
+class IndexConn:
+    def __init__(self):
+        self.commits, self.closed = 0, False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.commits += exc[0] is None
+        return False
+
+    def cursor(self):
+        return mock.MagicMock()
+
+    def close(self):
+        self.closed = True
+
+
+def test_index_fills_the_child_branch_for_every_fixture_organization_and_the_runbooks(tmp_path, monkeypatch, capsys):
+    from assistant import indexer
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"orgs": {"demo": {"id": "org-demo"}, "canary": {"id": "org-canary"}}}))
+    seen, branches, conn = [], [], IndexConn()
+    child = {"DATABASE_URL": "postgresql://o:p@ep-child-123.neon.tech/neondb"}
+    monkeypatch.setattr(H, "load_branch_env", lambda b: branches.append(b) or child)
+    monkeypatch.setattr(indexer, "sync_organization", lambda cur, org, embed: seen.append(org) or {"embedded": 1})
+    monkeypatch.setattr(indexer, "sync_runbooks", lambda cur, docs, embed: seen.append("runbooks") or {"embedded": 2})
+    H.cmd_index(Namespace(confirm_host="ep-child-123.neon.tech"), connect=lambda url: conn,
+                embed=lambda texts: [], manifest_path=str(manifest))
+    assert branches == ["child"] and seen == ["org-canary", "org-demo", "runbooks"]
+    assert conn.commits == 3 and conn.closed
+    assert "child branch" in capsys.readouterr().out
+
+
+def test_index_refuses_a_host_that_was_not_confirmed(monkeypatch):
+    monkeypatch.setattr(H, "load_branch_env", lambda b: {"DATABASE_URL": "postgresql://o:p@ep-child-123.neon.tech/db"})
+    connect = mock.Mock()
+    with pytest.raises(common.EvalError, match="--confirm-host"):
+        H.cmd_index(Namespace(confirm_host="ep-other.neon.tech"), connect=connect)
+    connect.assert_not_called()
+
+
+def test_the_harness_runs_as_a_script_from_any_folder(tmp_path):
+    # Run as a script, it must import the assistant package (C4-R3, C4, index). A host that is never
+    # confirmed stops it before any connection, whatever settings files exist.
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_rag", "harness.py")
+    done = subprocess.run([sys.executable, script, "index", "--confirm-host", "never-a-host.invalid"],
+                          cwd=str(tmp_path), capture_output=True, text=True, timeout=120, check=False)
+    assert "ModuleNotFoundError" not in done.stderr and "REFUSED" in done.stderr + done.stdout
 
 
 def test_a_second_test_run_of_a_configuration_is_refused(tmp_path):

@@ -38,6 +38,7 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # apps/ai-service: assistant/, rag
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import baseline_v1 as V1
 import fixture
@@ -52,6 +53,7 @@ from common import (
     EvalError,
     eval_groq_key,
     groq_key_label,
+    host_of,
     load_branch_env,
     load_questions,
     mask_deep,
@@ -60,12 +62,12 @@ from common import (
 )
 from llm import GroqChat, load_settings
 
-CONFIGS = ("C1", "C2", "C4-R3")  # C3, C4 and C5 are registered in R4 and R7
+CONFIGS = ("C1", "C2", "C4-R3", "C4")  # C5 is registered in R7, if run
 # C4-R3, the new pipeline as it stands at the end of R3, guides development only (PROTOCOL.md,
 # amendment of 2026-12-14): it is never run on the test split.
 DEV_ONLY_CONFIGS = ("C4-R3",)
 # The evaluation branch each configuration reads (PROTOCOL.md); any other reads the frozen one.
-CONFIG_BRANCH = {"C4-R3": "child"}
+CONFIG_BRANCH = {"C4-R3": "child", "C4": "child"}  # they need the knowledge store
 
 
 def branch_for(config: str) -> str:
@@ -97,6 +99,12 @@ class Runner:
         self.config, self.env, self.llm, self.as_of, self._embed = config, env, llm, as_of, embed
         self._catalogs: dict = {}
 
+    @staticmethod
+    def embed_texts(texts: list[str]) -> list[list[float]]:
+        """A batch of texts with the service's embedding model (indexing the child branch)."""
+        from sentence_transformers import SentenceTransformer
+        return [v.tolist() for v in SentenceTransformer("all-MiniLM-L6-v2").encode(texts)]
+
     def embed(self, text):
         if self._embed is None:
             from sentence_transformers import SentenceTransformer
@@ -106,7 +114,7 @@ class Runner:
 
     def warm_up(self):
         """Load the embedding model before the first timed turn, so its load time is not latency."""
-        if self.config in ("C2", "C4-R3"):
+        if self.config in ("C2", "C4-R3", "C4"):
             self.embed("warm-up")
 
     def answer(self, org_id: str, question: str, tz_name: str) -> dict:
@@ -132,12 +140,15 @@ class Runner:
             out["llm_retries"] = llm.retries
             return out
         if self.config == "C4-R3":
-            return self._answer_v2(org_id, question, tz_name)
+            return self._answer_v2(org_id, question, tz_name, search="incidents")
+        if self.config == "C4":
+            return self._answer_v2(org_id, question, tz_name, search="hybrid")
         raise EvalError(f"configuration {self.config} is not available yet")
 
-    def _answer_v2(self, org_id: str, question: str, tz_name: str) -> dict:
-        """C4-R3: the new pipeline (assistant/pipeline.py) on the child branch, as the restricted
-        role, at T_eval. Only the model call differs from the live service: the evaluation's
+    def _answer_v2(self, org_id: str, question: str, tz_name: str, search: str) -> dict:
+        """C4-R3 (search="incidents", R3's search and prompt) and C4 (search="hybrid", R4's
+        knowledge-store search, evidence budget and citations): the new pipeline
+        (assistant/pipeline.py) on the child branch, as the restricted role, at T_eval. Only the model call differs from the live service: the evaluation's
         locked settings and keys. Like the live provider, an empty or cut-off answer makes the
         pipeline list the evidence without the model (recorded as a fallback); any other model
         failure stops the run, so it can be resumed instead of recording a fallback answer."""
@@ -172,7 +183,7 @@ class Runner:
 
         out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
                               live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
-                              catalog=self._catalogs[org_id], search="incidents")  # the R3 snapshot
+                              catalog=self._catalogs[org_id], search=search)
         if calls["error"] is not None:
             raise calls["error"]
         timings = dict(out["timings"])
@@ -190,7 +201,13 @@ class Runner:
                                                        "completion": result.completion_tokens},
                 "finish_reason": None if result is None else result.finish_reason,
                 "llm_retries": llm.retries,
-                "route": {"scope": out["scope"], "tools": out["tools"], "fallback": "notice" in out}}
+                "route": {"scope": out["scope"], "tools": out["tools"], "fallback": "notice" in out},
+                **({"answer_checks": {k: out.get(k) for k in CHECK_FIELDS}} if search == "hybrid" else {})}
+
+
+# What the answer checker found (assistant/answer.py), kept with each C4 answer for grading.
+CHECK_FIELDS = ("citations", "groundedness", "insufficientEvidence", "flagged", "invalidCitations",
+                "unsupportedNumbers")
 
 
 class _WaitCounter:
@@ -246,6 +263,8 @@ def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=fr
             }
             if "route" in out:
                 row["route"] = out["route"]
+            if "answer_checks" in out:
+                row["answer_checks"] = out["answer_checks"]
             if write:
                 write(row, {"id": item["id"], "turn": n, "messages": out["messages"]})
             rows.append(row)
@@ -402,6 +421,33 @@ def cmd_check(args, connect=None):
     print(f"fixture ({branch} branch): matches fixture_manifest.json")
 
 
+def cmd_index(args, connect=None, embed=None, manifest_path=FIXTURE_MANIFEST):
+    """Fill the knowledge store of the child branch for C4: every fixture organization's incidents
+    and rules, and the shared runbooks, as index_runbooks.py and the service's backfill do. It
+    WRITES, so it only ever runs on the child branch (the frozen branch never changes), and
+    --confirm-host must repeat the child's host. Unchanged documents are not re-embedded."""
+    from assistant import indexer
+    from index_runbooks import load_runbooks
+
+    env = load_branch_env("child")
+    host = host_of(env["DATABASE_URL"])
+    if host != args.confirm_host:
+        raise EvalError(f"the child branch's DATABASE_URL is on {host}, but --confirm-host says {args.confirm_host}")
+    orgs = fixture.load(manifest_path)["orgs"]
+    embed = embed or Runner.embed_texts
+    conn = (connect or _connect)(env["DATABASE_URL"])
+    try:
+        for name, org in sorted(orgs.items()):
+            with conn, conn.cursor() as cur:
+                counts = indexer.sync_organization(cur, org["id"], embed)
+            print(f"{name}: {counts}")
+        with conn, conn.cursor() as cur:
+            print(f"runbooks: {indexer.sync_runbooks(cur, load_runbooks(), embed)}")
+    finally:
+        conn.close()
+    print(f"knowledge store on {host} (child branch) is up to date")
+
+
 # --- grading ----------------------------------------------------------------------------
 
 # Official numerical accuracy (amendment of 2026-12-14): a grader's yes/no per turn with
@@ -534,6 +580,8 @@ def build_parser():
     check = sub.add_parser("check", help="validate questions, settings and the fixture")
     check.add_argument("--branch", choices=("frozen", "child"), default="frozen",
                        help="frozen: .env.rag-eval; child: the migrated child branch in .env.rag-eval-r3")
+    index = sub.add_parser("index", help="fill the child branch's knowledge store for C4 (writes to the child only)")
+    index.add_argument("--confirm-host", required=True, help="the child branch's DATABASE_URL host, typed again")
     run = sub.add_parser("run", help="answer every question of a split with one configuration")
     run.add_argument("--split", choices=("dev", "test"), required=True)
     run.add_argument("--config", required=True)
@@ -558,7 +606,7 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    commands = {"check": cmd_check, "run": cmd_run, "grading-sheet": cmd_grading_sheet,
+    commands = {"check": cmd_check, "index": cmd_index, "run": cmd_run, "grading-sheet": cmd_grading_sheet,
                 "score-grades": cmd_score_grades}
     try:
         commands[args.command](args)
