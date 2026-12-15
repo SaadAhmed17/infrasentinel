@@ -23,10 +23,12 @@ _HEADING = re.compile(r"^[A-Z][^.!?]{0,60}:\s*$")
 _DECLINE = re.compile(r"\b(not available|cannot see|can't see|does not record|doesn't record|not recorded|"
                       r"no (?:data|evidence|record)|could not find|couldn't find|i found no|found no)\b", re.IGNORECASE)
 
+# Pages that exist in the web app: /incidents?incident=<id> opens that incident expanded,
+# /servers/<id> is the server's page.
 LINKS = {
     ev.INCIDENT: "/incidents?incident={id}",
     ev.SERVER: "/servers/{id}",
-    ev.RULE: "/rules?rule={id}",
+    ev.RULE: "/rules",  # the Rules page has no link to one rule yet
 }
 
 

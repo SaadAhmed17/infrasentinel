@@ -64,3 +64,8 @@ def test_the_citation_rules_are_in_the_r4_prompt_only():
 def answer_rules(prompt):
     start = prompt.index("Citations:")
     return prompt[start:prompt.index("Keep the whole answer")]
+
+
+def test_a_rule_citation_links_to_the_rules_page():
+    rule = ev.Evidence("E1", ev.RULE, "rule-1", "rules", "Rule SSH", "Raises an alert")
+    assert answer.check("SSH rule [E1].", [rule])["citations"][0]["link"] == "/rules"
