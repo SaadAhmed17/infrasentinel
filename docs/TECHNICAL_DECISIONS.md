@@ -342,6 +342,15 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Limits:** 50 questions per conversation, 100 conversations per user (the oldest removed). If saving fails, the answer is still returned.
 - **Evaluation:** C4 asks an item's turns as one conversation (PROTOCOL amendment of 2026-12-16); C1, C2 and C4-R3 ask each turn alone.
 
+## Web interface
+
+**D40. The web app uses the "Ledger" look, and the landing page opens with a scroll-driven 3D story (2026-12-15).** The owner compared four design directions and two full 3D prototypes, and chose Ledger: cream, ink and burnt orange, Inter Tight with one Instrument Serif italic word per headline. It reads as calm and trustworthy to small-business owners, and is easy on the eyes for pages used all day.
+- **Colours through theme tokens:** `globals.css` remaps the Tailwind slate, indigo, cyan and violet scales (warm stone, burnt orange, amber), so existing pages change colour without editing each class. Red, amber and emerald keep their status meanings. Orange marks anomalies in charts; normal series are ink and warm grey. The dark theme is a warm ink version of the same palette.
+- **3D hero:** `components/landing/scroll-film.tsx` uses three.js (the only new dependency). It is imported only on the landing page, after the page has rendered. It drops to a lower pixel ratio on slow machines, shows one still frame for visitors who ask for reduced motion, and falls back to the old network illustration if WebGL fails. Its colours were tuned without three.js colour management; the component switches it off while the scene runs.
+- **Every page, one set of styles:** `components/ui/styles.ts` holds the shared field and table classes, and `components/ui/states.tsx` the card, empty state and page header (dot eyebrow plus one italic accent word). Pages use these instead of their own copies, so the look stays consistent and the dark theme keeps working. Buttons are rounded-full, fields rounded-xl with an orange focus ring, icon tiles are ink circles with an orange icon. Greetings and summaries are built only from real API data.
+- **Assistant page:** restyled by class names only (2026-12-15). Its state, requests and chat text are untouched, because a separate RAG session owns its behaviour.
+- **Checked by lint, tests and build only:** the signed-in pages have not yet been viewed in a browser (see PROGRESS.md, "Ledger web redesign").
+
 ## Process
 
 **D18. CI is a quality gate for lint and build only.** It runs web and api lint/build, `ruff` and the Python import check on PRs and pushes to `develop`/`main`. Tests are not yet part of CI.

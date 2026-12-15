@@ -7,9 +7,11 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  /* --font-inter is set on <html> by next/font in layout.tsx (self-hosted, no network at runtime).
-     This used to read var(--font-sans), which refers to itself, so every page fell back to a serif font. */
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  /* --font-inter-tight and --font-instrument-serif are set on <html> by next/font in layout.tsx
+     (self-hosted, no network at runtime). --font-sans must not read var(--font-sans), which
+     refers to itself and made every page fall back to a serif font once. */
+  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: var(--font-instrument-serif), Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -51,24 +53,24 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --background: oklch(95.2% 0.014 82);
+  --foreground: oklch(20% 0.01 60);
+  --card: oklch(98.4% 0.007 85);
+  --card-foreground: oklch(20% 0.01 60);
+  --popover: oklch(98.4% 0.007 85);
+  --popover-foreground: oklch(20% 0.01 60);
+  --primary: oklch(20% 0.01 60);
+  --primary-foreground: oklch(97% 0.01 85);
+  --secondary: oklch(92.4% 0.016 80);
+  --secondary-foreground: oklch(20% 0.01 60);
+  --muted: oklch(92.4% 0.016 80);
+  --muted-foreground: oklch(49% 0.017 66);
+  --accent: oklch(92.4% 0.016 80);
+  --accent-foreground: oklch(20% 0.01 60);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: oklch(88% 0.018 78);
+  --input: oklch(88% 0.018 78);
+  --ring: oklch(60.5% 0.185 38);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -111,12 +113,59 @@
   --chart-5: oklch(0.269 0 0);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary: oklch(65% 0.18 40);
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/*
+ * Ledger palette (light theme, the default). The pages are written with Tailwind's slate greys
+ * and an indigo accent. Like the dark theme below, the look is changed once here instead of in
+ * every file: slate becomes warm stone (cream to ink), indigo becomes burnt orange, and cyan,
+ * which only appears beside indigo in gradients, becomes a warm amber. Red stays red, so
+ * critical alerts are still unmistakable.
+ */
+:root {
+  --color-slate-50: oklch(95.2% 0.014 82);
+  --color-slate-100: oklch(92.4% 0.016 80);
+  --color-slate-200: oklch(88% 0.018 78);
+  --color-slate-300: oklch(79% 0.02 75);
+  --color-slate-400: oklch(65% 0.02 70);
+  --color-slate-500: oklch(54% 0.018 68);
+  --color-slate-600: oklch(45% 0.016 65);
+  --color-slate-700: oklch(36% 0.014 62);
+  --color-slate-800: oklch(27% 0.012 60);
+  --color-slate-900: oklch(20% 0.01 60);
+  --color-slate-950: oklch(15% 0.008 60);
+
+  --color-indigo-50: oklch(96.5% 0.022 60);
+  --color-indigo-100: oklch(93% 0.045 55);
+  --color-indigo-200: oklch(87% 0.085 50);
+  --color-indigo-300: oklch(78% 0.13 46);
+  --color-indigo-400: oklch(70.5% 0.165 42);
+  --color-indigo-500: oklch(65% 0.18 40);
+  --color-indigo-600: oklch(60.5% 0.185 38);
+  --color-indigo-700: oklch(52% 0.165 36);
+  --color-indigo-800: oklch(44% 0.135 35);
+  --color-indigo-900: oklch(37% 0.105 35);
+  --color-indigo-950: oklch(26% 0.07 35);
+
+  --color-cyan-50: oklch(97% 0.03 85);
+  --color-cyan-100: oklch(94% 0.06 85);
+  --color-cyan-200: oklch(90% 0.09 82);
+  --color-cyan-300: oklch(85% 0.12 80);
+  --color-cyan-400: oklch(80% 0.14 75);
+  --color-cyan-500: oklch(74% 0.15 70);
+  --color-cyan-600: oklch(63% 0.14 65);
+  --color-cyan-700: oklch(53% 0.12 62);
+
+  --color-violet-50: oklch(95.5% 0.025 40);
+  --color-violet-400: oklch(66% 0.16 32);
+  --color-violet-500: oklch(58% 0.17 30);
+  --color-violet-600: oklch(50% 0.16 30);
 }
 
 /*
@@ -133,21 +182,21 @@
  */
 .dark {
   color-scheme: dark;
-  --background: oklch(15.5% 0.035 265);
-  --card: oklch(20.8% 0.042 265.755);
-  --popover: oklch(20.8% 0.042 265.755);
+  --background: oklch(17% 0.01 60);
+  --card: oklch(21.5% 0.012 60);
+  --popover: oklch(21.5% 0.012 60);
 
-  --color-slate-50: oklch(15.5% 0.035 265);
-  --color-slate-100: oklch(25.5% 0.04 262);
-  --color-slate-200: oklch(30.5% 0.042 260);
-  --color-slate-300: oklch(40% 0.044 257);
-  --color-slate-400: oklch(58% 0.04 257);
-  --color-slate-500: oklch(70.4% 0.04 256.788);
-  --color-slate-600: oklch(78% 0.032 255);
-  --color-slate-700: oklch(86.9% 0.022 252.894);
-  --color-slate-800: oklch(92.9% 0.013 255.508);
-  --color-slate-900: oklch(96.8% 0.007 247.896);
-  --color-slate-950: oklch(98.4% 0.003 247.858);
+  --color-slate-50: oklch(17% 0.01 60);
+  --color-slate-100: oklch(25.5% 0.013 62);
+  --color-slate-200: oklch(30.5% 0.014 64);
+  --color-slate-300: oklch(40% 0.016 66);
+  --color-slate-400: oklch(58% 0.018 70);
+  --color-slate-500: oklch(70% 0.018 72);
+  --color-slate-600: oklch(78% 0.016 75);
+  --color-slate-700: oklch(87% 0.014 78);
+  --color-slate-800: oklch(92.5% 0.012 80);
+  --color-slate-900: oklch(96.5% 0.01 82);
+  --color-slate-950: oklch(98.4% 0.006 85);
 
   --color-red-50: oklch(63.7% 0.237 25.331 / 0.12);
   --color-red-100: oklch(63.7% 0.237 25.331 / 0.2);
@@ -184,19 +233,19 @@
   --color-teal-800: oklch(91% 0.096 180.426);
   --color-teal-900: oklch(95.3% 0.051 180.801);
 
-  --color-indigo-50: oklch(58.5% 0.233 277.117 / 0.14);
-  --color-indigo-100: oklch(58.5% 0.233 277.117 / 0.22);
-  --color-indigo-200: oklch(58.5% 0.233 277.117 / 0.35);
-  --color-indigo-700: oklch(78.5% 0.115 274.713);
-  --color-indigo-800: oklch(87% 0.065 274.039);
-  --color-indigo-900: oklch(93% 0.034 272.788);
+  --color-indigo-50: oklch(65% 0.18 40 / 0.14);
+  --color-indigo-100: oklch(65% 0.18 40 / 0.22);
+  --color-indigo-200: oklch(65% 0.18 40 / 0.35);
+  --color-indigo-700: oklch(78% 0.12 48);
+  --color-indigo-800: oklch(86% 0.075 52);
+  --color-indigo-900: oklch(93% 0.035 58);
 
-  --color-cyan-50: oklch(71.5% 0.143 215.221 / 0.12);
-  --color-cyan-100: oklch(71.5% 0.143 215.221 / 0.2);
-  --color-cyan-200: oklch(71.5% 0.143 215.221 / 0.3);
-  --color-cyan-700: oklch(86.5% 0.127 207.078);
-  --color-cyan-800: oklch(91.7% 0.08 205.041);
-  --color-cyan-900: oklch(95.6% 0.045 203.388);
+  --color-cyan-50: oklch(78% 0.14 75 / 0.12);
+  --color-cyan-100: oklch(78% 0.14 75 / 0.2);
+  --color-cyan-200: oklch(78% 0.14 75 / 0.3);
+  --color-cyan-700: oklch(86% 0.11 80);
+  --color-cyan-800: oklch(91.5% 0.075 82);
+  --color-cyan-900: oklch(95.5% 0.04 84);
 
   --color-violet-50: oklch(60.6% 0.25 292.717 / 0.14);
   --color-violet-100: oklch(60.6% 0.25 292.717 / 0.22);
@@ -212,6 +261,10 @@
  * focus: class on the same element still wins (rows keep their hover colour).
  */
 @layer utilities {
+  /* Ledger: white cards become warm paper on the cream page (white text keeps --color-white). */
+  :where(html:not(.dark)) .bg-white {
+    background-color: var(--card);
+  }
   /* Cards: bg-white would stay white, because --color-white also colours white text. */
   :where(.dark) .bg-white {
     background-color: var(--card);
@@ -219,7 +272,7 @@
   /* 600 text is used for links and numbers; too dark on a dark card, so use the 400 shade. */
   :where(.dark) .text-indigo-600,
   :where(.dark) .hover\:text-indigo-600:hover {
-    color: oklch(67.3% 0.182 276.935);
+    color: oklch(72% 0.16 44);
   }
   :where(.dark) .text-red-600 {
     color: oklch(70.4% 0.191 22.216);
@@ -237,21 +290,21 @@
     color: oklch(70.2% 0.183 293.541);
   }
   :where(.dark) .text-cyan-600 {
-    color: oklch(78.9% 0.154 211.53);
+    color: oklch(80% 0.14 75);
   }
   /* Light text on an indigo-600 button or chip keeps its light shade. */
   :where(.dark) .text-indigo-100 {
-    color: oklch(93% 0.034 272.788);
+    color: oklch(93% 0.035 58);
   }
   /* Indigo buttons darken to 700 on hover, which is now a light shade: use 500 instead. */
   :where(.dark) .hover\:bg-indigo-700:hover {
-    background-color: oklch(58.5% 0.233 277.117);
+    background-color: oklch(65% 0.18 40);
   }
 }
 /* Chart grid and axis lines (recharts draws them with light-grey attributes). */
 .dark .recharts-cartesian-grid line,
 .dark .recharts-cartesian-axis-line {
-  stroke: oklch(30.5% 0.042 260);
+  stroke: oklch(30.5% 0.014 64);
 }
 
 @layer base {
@@ -260,6 +313,12 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  /* Ledger headings: tight tracking, like the design. */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.025em;
   }
   html {
     @apply font-sans;
@@ -315,18 +374,28 @@
 /* Faint grid behind the hero, fading out towards the edges (readable on light and dark). */
 .hero-grid {
   background-image:
-    linear-gradient(to right, rgb(100 116 139 / 0.11) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(100 116 139 / 0.11) 1px, transparent 1px);
+    linear-gradient(to right, rgb(22 19 15 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(22 19 15 / 0.06) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 75%);
 }
 
-/* Soft indigo and cyan light at the left and right edges of a section, so wide screens do not
+/* Soft warm orange and sand light at the left and right edges of a section, so wide screens do not
    show flat empty margins. Transparent colours, so it suits both themes. */
 .section-glow {
   background-image:
-    radial-gradient(36rem 28rem at 0% 15%, rgb(99 102 241 / 0.07), transparent 70%),
-    radial-gradient(36rem 28rem at 100% 85%, rgb(34 211 238 / 0.07), transparent 70%);
+    radial-gradient(36rem 28rem at 0% 15%, rgb(217 84 30 / 0.045), transparent 70%),
+    radial-gradient(36rem 28rem at 100% 85%, rgb(190 150 90 / 0.07), transparent 70%);
+}
+
+/* Ledger accent: one italic serif word in a headline, in the accent colour.
+   Usage: <h1>Know before it <em className="accent-serif">breaks.</em></h1> */
+.accent-serif {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  color: var(--color-indigo-600);
 }
 
 /* Fade-in on scroll (components/landing/reveal.tsx sets data-shown). */

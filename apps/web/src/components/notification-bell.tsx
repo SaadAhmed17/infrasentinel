@@ -124,25 +124,28 @@ export function NotificationBell() {
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="relative rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+        className="relative rounded-full p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
         aria-label={unseen > 0 ? `Alerts: ${unseen} new` : 'Alerts'}
         aria-haspopup="true"
         aria-expanded={open}
       >
         <Bell className="size-5" aria-hidden />
         {unseen > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white ring-2 ring-card">
+          <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-semibold text-white ring-2 ring-slate-50">
             {unseen > 9 ? '9+' : unseen}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+        <div className="absolute right-0 z-50 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5">
             <div>
-              <p className="text-sm font-semibold text-slate-900">Open alerts</p>
-              <p className="text-xs text-slate-500">
+              <p className="flex items-center gap-2 text-sm font-semibold tracking-[-0.01em] text-slate-900">
+                <span className="size-1.5 rounded-full bg-indigo-600" aria-hidden />
+                Open alerts
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
                 {alerts === null ? 'Loading…' : `${list.length} open${unseen > 0 ? ` · ${unseen} new` : ''}`}
               </p>
             </div>
@@ -150,7 +153,7 @@ export function NotificationBell() {
               type="button"
               onClick={markAllSeen}
               disabled={unseen === 0}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:cursor-default disabled:text-slate-400 disabled:hover:bg-transparent"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-xs font-medium text-indigo-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50 disabled:cursor-default disabled:border-transparent disabled:text-slate-400 disabled:hover:bg-transparent"
             >
               <CheckCheck className="size-3.5" aria-hidden />
               Mark all as seen
@@ -165,10 +168,10 @@ export function NotificationBell() {
 
           {alerts !== null && list.length === 0 ? (
             <div className="flex flex-col items-center px-4 py-8 text-center">
-              <span className="flex size-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <span className="flex size-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
                 <ShieldCheck className="size-5" aria-hidden />
               </span>
-              <p className="mt-3 text-sm font-medium text-slate-900">No open alerts</p>
+              <p className="mt-3 text-sm font-semibold tracking-[-0.01em] text-slate-900">No open alerts</p>
               <p className="mt-1 text-xs text-slate-500">Everything detected so far has been resolved.</p>
             </div>
           ) : (
@@ -180,10 +183,10 @@ export function NotificationBell() {
                     <Link
                       href={`/incidents?incident=${a.incidentId}`}
                       onClick={() => setOpen(false)}
-                      className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-slate-50"
+                      className={`flex items-start gap-3 px-4 py-3 transition-colors hover:bg-slate-50 ${fresh ? 'bg-indigo-50/40' : ''}`}
                     >
                       <span
-                        className={`mt-1.5 size-2 shrink-0 rounded-full ${fresh ? 'bg-indigo-500' : 'bg-transparent'}`}
+                        className={`mt-1.5 size-2 shrink-0 rounded-full ${fresh ? 'bg-indigo-600' : 'bg-transparent'}`}
                         title={fresh ? 'New' : undefined}
                         aria-hidden
                       />
@@ -191,7 +194,7 @@ export function NotificationBell() {
                         <span className={`block truncate text-sm ${fresh ? 'font-semibold text-slate-900' : 'text-slate-700'}`}>
                           {a.ruleName}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs text-slate-500">
+                        <span className="mt-0.5 block truncate font-mono text-[11px] text-slate-500">
                           {a.serverName && `${a.serverName} · `}
                           <span title={dateTime(a.createdAt)}>{timeAgo(a.createdAt)}</span>
                         </span>
@@ -207,7 +210,7 @@ export function NotificationBell() {
           <Link
             href="/incidents?status=OPEN"
             onClick={() => setOpen(false)}
-            className="flex items-center justify-center gap-1 border-t border-slate-100 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+            className="flex items-center justify-center gap-1 border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
             {list.length > SHOWN ? `View all ${list.length} open alerts in Incidents` : 'Open the Incidents page'}
             <ChevronRight className="size-3.5" aria-hidden />

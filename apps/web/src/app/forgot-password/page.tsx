@@ -30,7 +30,8 @@ function ForgotPassword() {
 
   return (
     <AuthLayout
-      title="Reset your password"
+      title="Reset your"
+      accent="password"
       subtitle="Enter your account's email and we'll send you a link to choose a new password."
       footer={
         <>

@@ -7,19 +7,16 @@ import { roleLabel } from '@/components/app-shell';
 import { ProtectedRoute } from '@/components/protected-route';
 import { apiClient } from '@/lib/api-client';
 import { Card, PageHeader } from '@/components/ui/states';
-
-const FIELD =
-  'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
-const LABEL = 'block text-sm font-medium text-slate-700';
+import { FIELD, LABEL } from '@/components/ui/styles';
 
 function SectionTitle({ icon: Icon, title, hint }: { icon: typeof KeyRound; title: string; hint: string }) {
   return (
     <div className="mb-5 flex items-start gap-3">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
         <Icon className="size-5" aria-hidden />
       </span>
       <div>
-        <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+        <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-900">{title}</h2>
         <p className="text-sm text-slate-500">{hint}</p>
       </div>
     </div>
@@ -58,7 +55,7 @@ function ResetLinkOption({ email }: { email: string }) {
         type="button"
         onClick={sendLink}
         disabled={sending || sent}
-        className="mt-3 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+        className="mt-3 rounded-full border border-slate-300 bg-white px-5 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:opacity-50"
       >
         {sending ? 'Sending...' : 'Email me a reset link'}
       </button>
@@ -111,22 +108,22 @@ function SettingsContent() {
   }
 
   return (
-    <div className="p-6 lg:p-8">
+    <div className="p-6 lg:p-10">
       <div className="mx-auto max-w-2xl">
-        <PageHeader title="Settings" description="Your account and password." />
+        <PageHeader eyebrow="Settings" title="Account" accent="settings." description="Your account and password." />
 
         {user && (
           <Card className="mb-6 p-6">
             <SectionTitle icon={UserCircle2} title="Account" hint="Signed in to this organization as:" />
             <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Email</dt>
-                <dd className="mt-1 text-slate-900">{user.email}</dd>
+                <dt className="text-xs font-medium text-slate-500">Email</dt>
+                <dd className="mt-1 break-all font-medium text-slate-900">{user.email}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Role</dt>
+                <dt className="text-xs font-medium text-slate-500">Role</dt>
                 <dd className="mt-1">
-                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
                     {roleLabel(user.role)}
                   </span>
                 </dd>
@@ -171,9 +168,9 @@ function SettingsContent() {
                 />
               </div>
             </div>
-            {error && <p className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+            {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
             {success && (
-              <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+              <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">
                 <CheckCircle2 className="size-4" aria-hidden />
                 Password changed. You were signed out everywhere else.
               </p>
@@ -181,7 +178,7 @@ function SettingsContent() {
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Change Password'}
             </button>
