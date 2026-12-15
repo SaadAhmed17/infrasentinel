@@ -5,7 +5,6 @@ import {
   BellRing,
   BrainCircuit,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Gauge,
   Layers,
@@ -19,7 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AuthActions, PublicLayout } from '@/components/public-layout';
-import { HeroBackground, HeroNetwork } from '@/components/landing/hero-visual';
+import { ScrollFilm } from '@/components/landing/scroll-film';
 import { ProductPreview } from '@/components/landing/product-preview';
 import { Reveal } from '@/components/landing/reveal';
 import { ContactCards, SectionHeading, SupervisorCard, TeamCards } from '@/components/landing/team-and-contact';
@@ -80,50 +79,8 @@ const STACK = ['Next.js', 'NestJS', 'FastAPI', 'PostgreSQL (Neon)', 'Prisma', 'P
 export default function Home() {
   return (
     <PublicLayout>
-      {/* Hero */}
-      <section className="relative overflow-hidden">
-        <HeroBackground />
-        <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-6 pt-20 pb-24 lg:grid-cols-[1.05fr_1fr] lg:px-8 lg:pt-24 lg:pb-32">
-          <Reveal>
-            <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-              <Activity className="size-3.5" aria-hidden />
-              AI-augmented operational intelligence
-            </span>
-            <h1 className="mt-6 text-4xl leading-[1.1] font-semibold tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
-              Monitor every server.
-              <br />
-              <span className="bg-gradient-to-r from-indigo-600 via-cyan-500 to-emerald-500 bg-clip-text text-transparent dark:from-indigo-300 dark:via-cyan-300 dark:to-emerald-300">
-                Catch incidents early.
-              </span>
-            </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600">
-              InfraSentinel brings metrics and security events from all your servers into one place, detects problems
-              with SIEM-style rules and an LSTM model, and explains incidents in plain English. Built for small and
-              medium software houses and IT teams.
-            </p>
-            <div className="mt-9">
-              <AuthActions size="lg" />
-            </div>
-            <ul className="mt-10 flex flex-wrap gap-x-6 gap-y-3 text-sm text-slate-600">
-              {['Rules + LSTM detection', 'Self-resolving incidents', 'Role-based, multi-tenant'].map((t) => (
-                <li key={t} className="flex items-center gap-2">
-                  <CheckCircle2 className="size-4 text-emerald-600" aria-hidden />
-                  {t}
-                </li>
-              ))}
-            </ul>
-          </Reveal>
-          <Reveal delay={150}>
-            <HeroNetwork />
-          </Reveal>
-        </div>
-        <Link
-          href="#problem"
-          className="absolute bottom-6 left-1/2 hidden -translate-x-1/2 items-center gap-1 text-xs text-slate-500 transition-colors hover:text-slate-900 md:flex"
-        >
-          Scroll to explore <ChevronDown className="size-4" aria-hidden />
-        </Link>
-      </section>
+      {/* Hero: the scroll-driven 3D story (components/landing/scroll-film.tsx). */}
+      <ScrollFilm actions={<AuthActions size="lg" />} />
 
       {/* The problem */}
       <section id="problem" className="section-glow bg-white">
