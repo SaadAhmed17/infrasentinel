@@ -1,14 +1,13 @@
-// Status and severity pills used on every page, so colours mean the same thing everywhere.
-// Severity (Ledger): critical = filled orange, high = orange outline, medium = amber, low = stone.
-// Status: red = open / offline, amber = being worked on, green = resolved / online.
+// Status and severity pills used on every page, so colours mean the same thing everywhere:
+// red = open / critical, amber = being worked on / medium, green = resolved / online.
 
 const BASE = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap';
 
 const SEVERITY: Record<string, string> = {
-  CRITICAL: 'bg-indigo-600 text-white ring-indigo-600',
-  HIGH: 'bg-white text-indigo-600 ring-indigo-600/50',
+  CRITICAL: 'bg-red-600 text-white ring-red-600',
+  HIGH: 'bg-orange-50 text-orange-700 ring-orange-600/25',
   MEDIUM: 'bg-amber-50 text-amber-700 ring-amber-600/25',
-  LOW: 'bg-slate-100 text-slate-600 ring-slate-500/20',
+  LOW: 'bg-slate-50 text-slate-600 ring-slate-500/20',
 };
 
 export function SeverityBadge({ severity }: { severity: string }) {

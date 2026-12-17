@@ -584,19 +584,9 @@ Owner decision: RLS live on the real database before the presentation. Design an
 - If Neon stamped the row, `Metric − heartbeat` would be about 2.7 s. It is 0.23 s.
 - So labels (API time) and metrics share the laptop clock, and drift of the laptop against real time does not affect alignment.
 
-## Ledger web redesign (2026-12-15)
+## Ledger web redesign: reverted on team-dev (2026-12-18)
 
-Branch `claude/ui-redesign-4c49be`, merged into `team-dev` on 2026-12-16 (git: 2026-12-15). Decision D40.
-
-- **Done:** palette tokens, fonts, app shell and buttons, three.js, the 3D landing hero, landing/About/Contact sections, sign-in pages, server-detail charts and the shared page header.
-- **Verified:** web lint, the 8 web tests and `next build` before each commit. The public pages (landing, About, Contact, login, signup) were checked in the browser at desktop and phone width and in the dark theme.
-- **Not verified:** the signed-in pages (dashboard, servers, incidents, rules, settings, assistant) were not viewed, because they need the API and a database; they were checked by build and by reading the code. Reduced motion was checked only by code. The 3D scene has not been tried on a real phone or a low-end laptop.
-
-**Second pass: every page (2026-12-15, 11 commits, `7a00029`..`9571d23`).**
-- **Done:** shared Ledger class strings for fields and tables (`components/ui/styles.ts`), restyled cards, empty states, page header (eyebrow and italic accent word) and badges; sidebar, top bar, phone menu and notification panel; a branded loading screen and a new not-found page; the dashboard (greeting derived from the real open-incident count), servers list and form, server detail with the LSTM panel as an ink card, incidents and timeline, rules table and editor, settings, the sign-in/invite/verify/password pages (an optional accent word in `AuthLayout`, fields share the app-wide styles), and the Assistant page (class names only; its state, requests and chat text are unchanged).
-- **Verified:** before each commit, from `apps/web`: `eslint src` clean, the 8 web tests passing, `next build` succeeding.
-- **Browser check (2026-12-15):** every signed-in page, the 404, sign-in and sign-up pages were screenshotted with a fake API (sample data, no real API or database), at 1440 and 390 px wide, in light and dark, and viewed. Five fixes followed (`df4e106`..`264d286`): the 404 page without the sidebar when signed in, incident badges and server names on phones, load average on its own chart axis (an older bug) and readable chart legends.
-- **Still open:** the Assistant shows markdown `**bold**` as literal asterisks (seen with a fake answer; belongs to the RAG work); the servers "Offline" filter also counts Unknown servers (2 vs 1 on the dashboard); the 3D hero is untested on a real phone or a low-end laptop.
+The Ledger redesign (branch `claude/ui-redesign-4c49be`, D40) was merged into `team-dev` in `6e3208a` (git: 2026-12-15) without the owner's approval. The merge was reverted on 2026-12-18. The work is kept unchanged on branch `ui-ledger-redesign` (`198924f`, pushed to origin) for a separate review; its full record (what was done, verified and left open) stays in that branch's PROGRESS.md.
 
 ## Next steps
 

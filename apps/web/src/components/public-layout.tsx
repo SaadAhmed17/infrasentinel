@@ -22,8 +22,8 @@ const SECTION_LINKS = [
 export function AuthActions({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
   const { user, loading } = useAuth();
   const pad = size === 'lg' ? 'px-5 py-3 text-base' : 'px-4 py-2 text-sm';
-  const primary = `inline-flex items-center gap-2 rounded-full bg-indigo-600 font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 ${pad}`;
-  const secondary = `inline-flex items-center rounded-full border border-slate-300 bg-white font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 ${pad}`;
+  const primary = `inline-flex items-center gap-2 rounded-lg bg-indigo-600 font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 ${pad}`;
+  const secondary = `inline-flex items-center rounded-lg border border-slate-300 bg-white font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 ${pad}`;
 
   // Until the saved session is read, keep the space without showing the wrong buttons.
   if (loading) return <span className={`inline-block ${size === 'lg' ? 'h-12 w-48' : 'h-9 w-40'}`} aria-hidden />;

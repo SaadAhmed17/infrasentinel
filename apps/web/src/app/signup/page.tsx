@@ -28,8 +28,7 @@ export default function SignupPage() {
 
   return (
     <AuthLayout
-      title="Create your"
-      accent="organization"
+      title="Create your organization"
       subtitle="You become its owner and can invite your team afterwards."
       footer={
         <>

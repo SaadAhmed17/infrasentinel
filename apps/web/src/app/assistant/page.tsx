@@ -80,7 +80,7 @@ const EXAMPLE_QUESTIONS = [
 
 function Avatar({ role }: { role: ChatMessage['role'] }) {
   return role === 'assistant' ? (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-sm">
       <Bot className="size-4" aria-hidden />
     </span>
   ) : (
@@ -215,7 +215,7 @@ function AssistantContent() {
 
   return (
     // fills the content area below the top bar; the message list scrolls inside it
-    <div className="flex h-full flex-col p-6 lg:p-10">
+    <div className="flex h-full flex-col p-6 lg:p-8">
       <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col lg:flex-row lg:gap-6">
         <ConversationList
           conversations={conversations}
@@ -234,7 +234,7 @@ function AssistantContent() {
                 <button
                   onClick={handleReindex}
                   disabled={reindexing}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
                 >
                   <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
                   {reindexing ? 'Reindexing...' : 'Reindex incidents'}
@@ -245,14 +245,14 @@ function AssistantContent() {
 
           <div
             ref={listRef}
-            className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
           >
             {messages.length === 0 && (
               <div className="flex h-full flex-col items-center justify-center text-center">
-                <span className="mb-4 flex size-12 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
+                <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
                   <MessageSquareText className="size-6" aria-hidden />
                 </span>
-                <p className="text-base font-semibold tracking-[-0.01em] text-slate-900">Ask about your incidents</p>
+                <p className="text-sm font-medium text-slate-700">Ask about your incidents</p>
                 <p className="mt-1 max-w-sm text-sm text-slate-500">
                   Type a question below, or pick one of the example questions.
                 </p>
@@ -283,7 +283,7 @@ function AssistantContent() {
                   {m.notice && (
                     <p
                       role="status"
-                      className="mt-2 flex items-start gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                      className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
                     >
                       <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
                       {m.notice}
@@ -299,12 +299,12 @@ function AssistantContent() {
                         {m.sources.map((s) => (
                           <li
                             key={s.incidentId}
-                            className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
                           >
                             <SeverityBadge severity={s.severity} />
                             <StatusBadge status={s.status} />
                             <span className="min-w-0 flex-1 text-slate-800">{s.title}</span>
-                            <span className="font-mono text-slate-400">
+                            <span className="text-slate-400">
                               {s.relevance === null ? 'recent or open' : `${(s.relevance * 100).toFixed(0)}% relevant`}
                             </span>
                           </li>
@@ -328,7 +328,7 @@ function AssistantContent() {
             )}
           </div>
 
-          {error && <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
+          {error && <p className="mt-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
 
           <div className="mt-4 flex flex-wrap gap-2">
             {EXAMPLE_QUESTIONS.map((q) => (
@@ -337,25 +337,25 @@ function AssistantContent() {
                 type="button"
                 onClick={() => ask(q)}
                 disabled={loading}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+                className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
               >
                 {q}
               </button>
             ))}
           </div>
 
-          <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-full border border-slate-300 bg-white p-1.5 shadow-xs transition-colors focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20">
+          <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               maxLength={MAX_QUESTION_LENGTH}
               placeholder="Ask about your incidents, or a follow-up such as “why?”"
-              className="min-w-0 flex-1 bg-transparent px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
             />
             <button
               type="submit"
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <SendHorizontal className="size-4" aria-hidden />
               Send

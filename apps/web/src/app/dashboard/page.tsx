@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowUpRight,
   ChevronRight,
   Server,
   ServerOff,
@@ -19,8 +18,6 @@ import { describeAlert } from '@/lib/alert-details';
 import { dateTime, timeAgo } from '@/lib/format';
 import { SeverityBadge } from '@/components/ui/badges';
 import { Card, EmptyState, PageHeader, Skeleton, SkeletonRows } from '@/components/ui/states';
-import { FIELD, INPUT, LABEL, TABLE, TD, TH, THEAD_ROW, TR } from '@/components/ui/styles';
-import { roleLabel } from '@/components/app-shell';
 
 interface Member {
   id: string;
@@ -52,17 +49,8 @@ const ROLES = ['OWNER', 'ADMIN', 'SECURITY_ANALYST', 'DEVOPS_ENGINEER', 'DEVELOP
 const REFRESH_MS = 15000;
 const OPEN_ALERTS_SHOWN = 6;
 
-/** "Good morning" / "Good afternoon" / "Good evening" from the browser's clock. */
-function greeting(now: Date) {
-  const h = now.getHours();
-  if (h < 12) return 'Good morning.';
-  if (h < 18) return 'Good afternoon.';
-  return 'Good evening.';
-}
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
+const INPUT =
+  'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20';
 
 function StatCard({
   href,
@@ -80,35 +68,34 @@ function StatCard({
   suffix?: string;
   caption: string;
   icon: LucideIcon;
-  tone: 'emerald' | 'red' | 'accent' | 'ink';
-  highlight: boolean; // colour the number and dot when it needs attention (or, for emerald, is healthy)
+  tone: 'emerald' | 'red' | 'indigo' | 'orange';
+  highlight: boolean; // colour the number when it needs attention
 }) {
-  const number = { emerald: 'text-emerald-600', red: 'text-red-600', accent: 'text-indigo-600', ink: 'text-slate-900' }[tone];
-  const dot = { emerald: 'bg-emerald-500', red: 'bg-red-500', accent: 'bg-indigo-600', ink: 'bg-slate-400' }[tone];
+  const tile = {
+    emerald: 'bg-emerald-50 text-emerald-600',
+    red: 'bg-red-50 text-red-600',
+    indigo: 'bg-indigo-50 text-indigo-600',
+    orange: 'bg-orange-50 text-orange-600',
+  }[tone];
+  const number = { emerald: 'text-emerald-600', red: 'text-red-600', indigo: 'text-indigo-600', orange: 'text-orange-600' }[tone];
   return (
     <Link
       href={href}
-      className="group flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md hover:shadow-slate-900/5"
+      className="group flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md"
     >
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-slate-600">{label}</p>
-        <span className="flex size-9 items-center justify-center rounded-full bg-slate-900 text-indigo-400">
-          <Icon className="size-4" aria-hidden />
+      <div className="flex items-start justify-between">
+        <p className="text-sm font-medium text-slate-500">{label}</p>
+        <span className={`flex size-10 items-center justify-center rounded-lg ${tile}`}>
+          <Icon className="size-5" aria-hidden />
         </span>
       </div>
-      <p className={`mt-6 text-4xl font-semibold tracking-[-0.04em] tabular-nums ${highlight ? number : 'text-slate-900'}`}>
+      <p className={`mt-3 text-3xl font-semibold tabular-nums ${highlight ? number : 'text-slate-900'}`}>
         {value}
-        {suffix && <span className="ml-1 text-lg font-normal tracking-normal text-slate-400">{suffix}</span>}
+        {suffix && <span className="text-base font-normal text-slate-400"> {suffix}</span>}
       </p>
-      <p className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500">
-        <span className="flex items-center gap-1.5">
-          <span className={`size-1.5 rounded-full ${highlight ? dot : 'bg-slate-300'}`} aria-hidden />
-          {caption}
-        </span>
-        <ArrowUpRight
-          className="size-4 text-slate-300 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-indigo-600"
-          aria-hidden
-        />
+      <p className="mt-1 flex items-center justify-between text-xs text-slate-500">
+        {caption}
+        <ChevronRight className="size-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-indigo-500" aria-hidden />
       </p>
     </Link>
   );
@@ -196,58 +183,40 @@ function DashboardContent() {
     )
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  // Headline built only from real numbers: "All quiet." when nothing is open.
-  const headline =
-    summary === null ? undefined : summary.openIncidents === 0 ? 'All quiet.' : `${plural(summary.openIncidents, 'open incident')}.`;
-  const overview =
-    summary === null
-      ? 'Live overview of your servers, incidents and detection rules.'
-      : `${summary.servers.online} of ${plural(summary.servers.total, 'server')} online · ${plural(summary.activeRules, 'active rule')} watching them.`;
-
   return (
-    <div className="p-6 lg:p-10">
+    <div className="p-6 lg:p-8">
       <div className="mx-auto max-w-6xl">
         <PageHeader
-          eyebrow="Dashboard"
-          title={greeting(new Date())}
-          accent={headline}
-          description={overview}
+          title="Dashboard"
+          description="Live overview of your servers, incidents and detection rules."
           actions={
             updatedAt && (
-              <span className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600">
-                <span className="relative flex size-2" aria-hidden>
-                  <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/60" />
-                  <span className="relative size-2 rounded-full bg-emerald-500" />
-                </span>
-                Live · updated <span className="font-mono">{updatedAt.toLocaleTimeString()}</span>
+              <span className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="size-2 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+                Live · updated {updatedAt.toLocaleTimeString()}
               </span>
             )
           }
         />
 
-        {error && <p className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
+        {error && <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
 
         {inviteLink && (
-          <div className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-5">
-            <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <span className="size-1.5 rounded-full bg-indigo-600" aria-hidden />
-              Invitation created. Share this link:
-            </p>
-            <code className="mt-3 block rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs break-all text-slate-700">
-              {inviteLink}
-            </code>
-            <button onClick={() => setInviteLink(null)} className="mt-3 text-xs font-medium text-indigo-600 hover:text-indigo-700">
+          <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm font-medium text-amber-900">Invitation created. Share this link:</p>
+            <code className="mt-2 block break-all rounded-lg bg-white p-2 text-xs text-slate-700">{inviteLink}</code>
+            <button onClick={() => setInviteLink(null)} className="mt-2 text-xs font-medium text-amber-800 underline">
               Dismiss
             </button>
           </div>
         )}
 
-        <div className="mb-8 grid auto-rows-fr grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-6 grid auto-rows-fr grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {summary ? (
             <>
               <StatCard
                 href="/servers"
-                label="Servers online"
+                label="Servers Online"
                 value={summary.servers.online}
                 suffix={`/ ${summary.servers.total}`}
                 caption="Reporting metrics now"
@@ -257,59 +226,47 @@ function DashboardContent() {
               />
               <StatCard
                 href="/incidents?status=OPEN"
-                label="Open incidents"
+                label="Open Incidents"
                 value={summary.openIncidents}
                 caption="Open or being investigated"
                 icon={Siren}
-                tone="accent"
+                tone="red"
                 highlight={summary.openIncidents > 0}
               />
               <StatCard
                 href="/rules"
-                label="Active rules"
+                label="Active Rules"
                 value={summary.activeRules}
                 caption="SIEM and LSTM detection"
                 icon={ShieldCheck}
-                tone="ink"
-                highlight={false}
+                tone="indigo"
+                highlight
               />
               <StatCard
                 href="/servers?status=OFFLINE"
-                label="Servers offline"
+                label="Servers Offline"
                 value={summary.servers.offline}
                 caption="Not reporting"
                 icon={ServerOff}
-                tone="red"
+                tone="orange"
                 highlight={summary.servers.offline > 0}
               />
             </>
           ) : (
-            Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-44 rounded-2xl" />)
+            Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-36 rounded-xl" />)
           )}
         </div>
 
-        <Card className="mb-8 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-900">
-                Open <em className="accent-serif">alerts</em>
-              </h2>
+        <Card className="mb-6 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold text-slate-900">Open Alerts</h2>
               {incidents && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ring-1 ring-inset ${
-                    openAlerts.length > 0 ? 'bg-indigo-50 text-indigo-700 ring-indigo-600/25' : 'bg-slate-100 text-slate-600 ring-slate-500/20'
-                  }`}
-                >
-                  {openAlerts.length}
-                </span>
+                <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{openAlerts.length}</span>
               )}
             </div>
-            <Link
-              href="/incidents"
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-900"
-            >
-              View all incidents
-              <ChevronRight className="size-4" aria-hidden />
+            <Link href="/incidents" className="text-sm font-medium text-indigo-600 hover:text-indigo-700">
+              View all incidents →
             </Link>
           </div>
 
@@ -328,150 +285,112 @@ function DashboardContent() {
                 <li key={a.id}>
                   <Link
                     href={`/incidents?incident=${a.incidentId}`}
-                    className="group flex items-center gap-4 px-6 py-3.5 transition-colors hover:bg-slate-50"
+                    className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-slate-50"
                   >
                     <SeverityBadge severity={a.severity} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium tracking-[-0.01em] text-slate-900">
+                      <p className="truncate text-sm font-medium text-slate-900">
                         {a.rule.name}
-                        {a.server && <span className="font-mono text-xs font-normal text-slate-500"> · {a.server.name}</span>}
+                        {a.server && <span className="font-normal text-slate-500"> · {a.server.name}</span>}
                       </p>
-                      <p className="mt-0.5 truncate text-xs text-slate-500">{describeAlert(a.rule.ruleType, a.details)}</p>
+                      <p className="truncate text-xs text-slate-500">{describeAlert(a.rule.ruleType, a.details)}</p>
                     </div>
-                    <span className="hidden shrink-0 font-mono text-xs text-slate-500 sm:inline" title={dateTime(a.createdAt)}>
+                    <span className="shrink-0 text-xs text-slate-500" title={dateTime(a.createdAt)}>
                       {timeAgo(a.createdAt)}
                     </span>
-                    <ChevronRight
-                      className="size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-indigo-600"
-                      aria-hidden
-                    />
+                    <ChevronRight className="size-4 shrink-0 text-slate-300" aria-hidden />
                   </Link>
                 </li>
               ))}
             </ul>
           )}
           {openAlerts.length > OPEN_ALERTS_SHOWN && (
-            <p className="border-t border-slate-100 bg-slate-50 px-6 py-2.5 text-xs text-slate-500">
+            <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-500">
               Showing the newest {OPEN_ALERTS_SHOWN} of {openAlerts.length} open alerts.
             </p>
           )}
         </Card>
 
-        <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
-            <div>
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-slate-900">
-                Your <em className="accent-serif">team</em>
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {plural(members.length, 'member')} in this organization
-              </p>
-            </div>
+        <Card>
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <h2 className="text-base font-semibold text-slate-900">Organization Members</h2>
             {canManageMembers && (
               <button
                 onClick={() => setShowInviteForm(!showInviteForm)}
-                aria-expanded={showInviteForm}
-                className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700"
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
               >
                 <UserPlus className="size-4" aria-hidden />
-                Invite member
+                Invite Member
               </button>
             )}
           </div>
 
           {showInviteForm && (
-            <form onSubmit={handleInvite} className="flex flex-wrap items-end gap-3 border-b border-slate-100 bg-slate-50 px-6 py-5">
+            <form onSubmit={handleInvite} className="flex flex-wrap items-end gap-3 border-b border-slate-100 bg-slate-50 px-5 py-4">
               <div className="min-w-56 flex-1">
-                <label htmlFor="invite-email" className={LABEL}>
-                  Email
-                </label>
+                <label className="block text-xs font-medium text-slate-600">Email</label>
                 <input
-                  id="invite-email"
                   type="email"
                   required
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="name@company.com"
-                  className={FIELD}
+                  className={`mt-1 w-full bg-white ${INPUT}`}
                 />
               </div>
               <div>
-                <label htmlFor="invite-role" className={LABEL}>
-                  Role
-                </label>
-                <select id="invite-role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className={`mt-1 ${INPUT}`}>
+                <label className="block text-xs font-medium text-slate-600">Role</label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
+                  className={`mt-1 bg-white ${INPUT}`}
+                >
                   {ROLES.filter((r) => r !== 'OWNER').map((r) => (
-                    <option key={r} value={r}>
-                      {roleLabel(r)}
-                    </option>
+                    <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
               </div>
               <button
                 type="submit"
                 disabled={inviting}
-                className="rounded-full bg-slate-900 px-5 py-2 text-sm font-medium text-slate-50 shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
               >
-                {inviting ? 'Sending...' : 'Send invite'}
+                {inviting ? 'Sending...' : 'Send Invite'}
               </button>
             </form>
           )}
 
-          <div className="overflow-x-auto">
-            <table className={TABLE}>
-              <thead>
-                <tr className={THEAD_ROW}>
-                  <th className={TH}>Member</th>
-                  <th className={TH}>Role</th>
-                  <th className={`${TH} hidden sm:table-cell`}>Joined</th>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3">Email</th>
+                <th className="px-5 py-3">Role</th>
+                <th className="px-5 py-3">Joined</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {members.map((m) => (
+                <tr key={m.id} className="hover:bg-slate-50">
+                  <td className="px-5 py-3 text-slate-900">{m.email}</td>
+                  <td className="px-5 py-3">
+                    {canManageMembers && m.role !== 'OWNER' ? (
+                      <select
+                        value={m.role}
+                        onChange={(e) => handleRoleChange(m.id, e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:border-indigo-500 focus:outline-none"
+                      >
+                        {ROLES.filter((r) => r !== 'OWNER').map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">{m.role}</span>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 text-slate-500">{new Date(m.createdAt).toLocaleDateString()}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.id} className={TR}>
-                    <td className={TD}>
-                      <span className="flex items-center gap-3">
-                        <span
-                          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-indigo-400"
-                          aria-hidden
-                        >
-                          {m.email.charAt(0).toUpperCase()}
-                        </span>
-                        <span className="truncate text-slate-900">{m.email}</span>
-                      </span>
-                    </td>
-                    <td className={TD}>
-                      {canManageMembers && m.role !== 'OWNER' ? (
-                        <select
-                          value={m.role}
-                          onChange={(e) => handleRoleChange(m.id, e.target.value)}
-                          aria-label={`Role for ${m.email}`}
-                          className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
-                        >
-                          {ROLES.filter((r) => r !== 'OWNER').map((r) => (
-                            <option key={r} value={r}>
-                              {roleLabel(r)}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${
-                            m.role === 'OWNER' ? 'bg-slate-900 text-slate-50 ring-slate-900' : 'bg-slate-100 text-slate-600 ring-slate-500/20'
-                          }`}
-                        >
-                          {roleLabel(m.role)}
-                        </span>
-                      )}
-                    </td>
-                    <td className={`${TD} hidden font-mono text-xs text-slate-500 sm:table-cell`}>
-                      {new Date(m.createdAt).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </Card>
       </div>
     </div>

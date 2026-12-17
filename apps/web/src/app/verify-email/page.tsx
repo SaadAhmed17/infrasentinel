@@ -44,7 +44,7 @@ function VerifyEmail() {
   }
 
   return (
-    <AuthLayout title="Verifying your" accent="email">
+    <AuthLayout title="Verifying your email">
       <div className="flex items-center justify-center gap-2 text-sm text-slate-600" role="status">
         <Loader2 className="size-4 animate-spin" aria-hidden />
         Confirming your address and signing you in...

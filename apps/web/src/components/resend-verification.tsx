@@ -41,7 +41,7 @@ export function ResendVerification({ email, startWithCooldown = false }: { email
         type="button"
         onClick={resend}
         disabled={sending || cooldown > 0}
-        className="w-full rounded-full border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+        className="w-full rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
       >
         {sending ? 'Sending...' : cooldown > 0 ? `Resend verification email (${cooldown}s)` : 'Resend verification email'}
       </button>

@@ -60,7 +60,7 @@ function AcceptInviteForm() {
   }
 
   return (
-    <AuthLayout title="Join your team on" accent="InfraSentinel" subtitle="Set a password to accept this invitation.">
+    <AuthLayout title="Join your team on InfraSentinel" subtitle="Set a password to accept this invitation.">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className={AUTH_LABEL}>Password</label>
