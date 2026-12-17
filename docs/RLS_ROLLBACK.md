@@ -21,7 +21,7 @@ The API logs one line at startup:
 > **Warning: only ONE `DATABASE_URL` line may be active in `apps/api/.env`.** If two are active, the last one wins, and the API may quietly run in the other mode. Always comment one out with `#`.
 
 1. **`apps/api/.env`:** put `#` in front of the `infrasentinel_app` `DATABASE_URL` line, and remove the `#` from the owner `DATABASE_URL` line. Leave `SYSTEM_DATABASE_URL` as it is.
-2. **`apps/ai-service/.env`:** put `#` in front of the `RAG_DATABASE_URL` line.
+2. **`apps/ai-service/.env`:** leave it as it is. Since 2026-12-17 the AI service runs only as the restricted role and sets the organization itself (D44); it refuses to start with an owner URL. Rollback is for the API only.
 3. **Restart.** Watch mode does not reload `.env`.
    - `pnpm dev`: press Ctrl+C, then run `pnpm dev` again.
    - Production builds: press Ctrl+C in both terminals. Then run `pnpm --filter api start:prod`, and in `apps/ai-service` run `venv\Scripts\python.exe -m uvicorn main:app --port 8000`.
@@ -29,11 +29,11 @@ The API logs one line at startup:
 
 **Why this works:**
 - **Security:** PostgreSQL never applies RLS to the table owner (`neondb_owner`, which also has BYPASSRLS). The policies stay in the database, unused.
-- **Speed:** when both URLs log in as the same user, the API skips the per-query organization setting. Without `RAG_DATABASE_URL`, the assistant skips it too. So the original speed comes back as well.
+- **Speed:** when both URLs log in as the same user, the API skips the per-query organization setting, so the API's original speed comes back. The assistant keeps its setting; it is sent in the same message as each query.
 
 ## Turn RLS back on
 
-Do steps 1 and 2 in reverse, restart, and check that the log shows `Row-level security: ON`.
+Do step 1 in reverse, restart, and check that the log shows `Row-level security: ON`.
 
 ## The `.env` layout this card assumes
 
@@ -47,7 +47,7 @@ DATABASE_URL="postgresql://infrasentinel_app:<password>@<main host>/neondb?<opti
 SYSTEM_DATABASE_URL="<owner URL>"
 ```
 
-`apps/ai-service/.env`: `RAG_DATABASE_URL="postgresql://infrasentinel_app:<password>@<main host>/neondb?<options>"`. The existing `DATABASE_URL` there stays on the owner, for training, scoring and evaluation.
+`apps/ai-service/.env`: `DATABASE_URL` and `RAG_DATABASE_URL` are both `postgresql://infrasentinel_app:<password>@<main host>/neondb?<options>` (D44). Training and the evaluation scripts never read this file: they use the file that `TRAIN_ENV_FILE` names, outside the repository.
 
 ## Prisma commands while RLS is on
 

@@ -10,13 +10,17 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from assistant import pipeline
-from assistant.db import DatabaseUnavailable, close_all
+from assistant.db import DatabaseUnavailable, close_all, refuse_owner_role
 from data_pipeline import load_recent_metrics_for_org
 from inference import score_server
 from rag import index_single_incident, query_incidents, reindex_organization
 
 load_dotenv(dotenv_path=os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+# On a cloud database the service runs only as the restricted role (D33): an owner URL in
+# DATABASE_URL or RAG_DATABASE_URL stops it here, before it serves a request.
+refuse_owner_role(os.environ)
 
 # Which assistant answers /rag/query: v1 (default, rag.query_incidents) or v2 (assistant/pipeline.py).
 # Any other value stops the service here instead of silently answering with the wrong one.

@@ -21,20 +21,24 @@ sys.path.insert(0, str(SERVICE_DIR))
 # Settings files whose databases tests must never reach: the service's own (main) and the
 # assistant evaluation's branches (the frozen one and its migrated child).
 PROTECTED_ENV_FILES = (".env", ".env.rag-eval", ".env.rag-eval-r3")
+# Every database variable those files, the service or training can hold. A new one is added here
+# in the same commit (CLAUDE.md, database safety).
+DATABASE_VARIABLES = ("DATABASE_URL", "RAG_DATABASE_URL", "TRAIN_DATABASE_URL")
 
 
-def _service_db_endpoints(service_dir: Path = SERVICE_DIR) -> set[str]:
-    """Neon endpoint ids (pooler or direct host) of the databases named in PROTECTED_ENV_FILES."""
+def _service_db_endpoints(service_dir: Path = SERVICE_DIR, environ=os.environ) -> set[str]:
+    """Neon endpoint ids (pooler or direct host) of the databases named in PROTECTED_ENV_FILES, in the
+    training settings file that TRAIN_ENV_FILE names (outside the repository), and in the environment."""
     from dotenv import dotenv_values
 
     endpoints = set()
-    for name in PROTECTED_ENV_FILES:
-        env_file = service_dir / name
-        if not env_file.exists():
-            continue
-        values = dotenv_values(env_file)
+    files = [service_dir / name for name in PROTECTED_ENV_FILES]
+    if environ.get("TRAIN_ENV_FILE"):
+        files.append(Path(environ["TRAIN_ENV_FILE"]).expanduser())
+    sources = [dotenv_values(f) for f in files if f.is_file()] + [dict(environ)]
+    for values in sources:
         hosts = [values.get("PROTECTED_DB_HOST") or ""]
-        for key in ("DATABASE_URL", "RAG_DATABASE_URL"):
+        for key in DATABASE_VARIABLES:
             match = re.search(r"@([^/?:]+)", values.get(key) or "")
             hosts.append(match.group(1) if match else "")
         for host in hosts:
@@ -52,9 +56,22 @@ def _service_db_endpoints(service_dir: Path = SERVICE_DIR) -> set[str]:
 # database tests point at their own disposable database. The .env file is still
 # read (never loaded) to learn which endpoints to refuse below.
 dotenv.load_dotenv = lambda *args, **kwargs: False
+
+# Like the service at start-up (main.py), the tests refuse to run when the environment gives the
+# service an owner-role URL on a cloud host: that run was not meant to be a test run.
+from assistant.db import owner_role_problems
+
+_owner_urls = owner_role_problems(os.environ)
+if _owner_urls:
+    pytest.exit("REFUSED: tests do not run with an owner-role cloud database in the environment: "
+                + "; ".join(_owner_urls), returncode=2)
+
 PROTECTED_DB_ENDPOINTS = _service_db_endpoints()
 os.environ["DATABASE_URL"] = "postgresql://tests-must-not-use-this@127.0.0.1:9/none"
 os.environ["RAG_DATABASE_URL"] = ""
+# Training reads only the file TRAIN_ENV_FILE names; without it, training refuses in tests.
+os.environ.pop("TRAIN_ENV_FILE", None)
+os.environ.pop("TRAIN_DATABASE_URL", None)
 os.environ["GROQ_API_KEY"] = ""
 
 _real_connect = psycopg2.connect

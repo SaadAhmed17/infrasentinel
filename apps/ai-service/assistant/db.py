@@ -32,6 +32,44 @@ SET_ORG_SQL = "SELECT set_config('app.current_org_id', %(_org)s, true); "
 SET_TIMEOUT_SQL = "SELECT set_config('statement_timeout', %(_timeout)s, true); "
 
 
+# The running service connects to a cloud database only as the restricted role, so row-level security
+# always applies to it (D33). The owner role is for migrations, shared runbooks and training, which
+# run as separate scripts with their own settings files, never through the service.
+RESTRICTED_ROLES = frozenset({"infrasentinel_app"})
+SERVICE_DATABASE_VARIABLES = ("DATABASE_URL", "RAG_DATABASE_URL")
+LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})  # "" = a local socket
+
+
+def owner_role_problems(env) -> list[str]:
+    """One line per service database variable that uses another role on a non-local host.
+    Names the variable, role and host only, never the password."""
+    problems = []
+    for name in SERVICE_DATABASE_VARIABLES:
+        url = (env.get(name) or "").strip()
+        if not url:
+            continue
+        try:
+            parts = extensions.parse_dsn(url)
+        except psycopg2.ProgrammingError:
+            problems.append(f"{name} cannot be read as a connection string")
+            continue
+        hosts = [h.strip().lower() for h in parts.get("host", "").split(",")]
+        if all(h in LOCAL_HOSTS for h in hosts):
+            continue
+        role = parts.get("user", "")
+        if role not in RESTRICTED_ROLES:
+            problems.append(f"{name} uses role '{role or '(none)'}' on {', '.join(h for h in hosts if h)}")
+    return problems
+
+
+def refuse_owner_role(env) -> None:
+    """Stop the service when a database variable could connect to a cloud database as the owner."""
+    problems = owner_role_problems(env)
+    if problems:
+        raise SystemExit("REFUSED: the AI service connects to a cloud database only as "
+                         f"{', '.join(sorted(RESTRICTED_ROLES))}: " + "; ".join(problems))
+
+
 class DatabaseUnavailable(Exception):
     """The database cannot be reached, or every pooled connection is busy. The service answers 503."""
 

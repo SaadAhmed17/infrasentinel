@@ -1,24 +1,33 @@
 """
 Reads metric rows from Postgres for training and live scoring.
 
-Changes in this version:
-- The .env file is loaded by absolute path (the old bare load_dotenv() depended
-  on the folder the process was started from).
+Two connections, kept apart:
+- Live scoring (load_recent_metrics_for_org) runs inside the service, on the service's
+  DATABASE_URL: the restricted role with the organization set.
+- Training and the evaluation scripts (get_connection) read every server's history, which the
+  restricted role cannot see. They use TRAIN_DATABASE_URL from the file that TRAIN_ENV_FILE
+  names. That file must be outside the repository; the service's .env is never read here.
+  Their sessions are read-only.
+
+Earlier changes:
 - load_recent_metrics() fetches only the newest N rows. Scoring used to load a
   server's entire history (35,000+ rows) to use 20 of them on every call.
 - Rows are read with a cursor, which removes the pandas "SQLAlchemy" warning.
 """
 
 import os
+from pathlib import Path
 
 import pandas as pd
 import psycopg2
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 from assistant import db
 from lstm_config import BASE_DIR, FEATURE_COLUMNS
 
-load_dotenv(dotenv_path=os.path.join(BASE_DIR, ".env"))
+REPO_DIR = Path(BASE_DIR).resolve().parents[1]
+TRAIN_ENV_FILE = "TRAIN_ENV_FILE"  # names the settings file outside the repository
+TRAIN_DATABASE_URL = "TRAIN_DATABASE_URL"  # the connection string inside that file
 
 _COLUMNS_SQL = ", ".join(f'"{c}"' for c in FEATURE_COLUMNS)
 
@@ -40,8 +49,33 @@ RECENT_METRICS_SQL = f"""SET LOCAL transaction_read_only = on;
 """
 
 
+class TrainingDatabaseError(RuntimeError):
+    """The training connection is not set up as required."""
+
+
+def training_database_url(env=os.environ) -> str:
+    """TRAIN_DATABASE_URL from the file that TRAIN_ENV_FILE names. The file must exist and be
+    outside the repository, so the connection string can never be committed."""
+    name = (env.get(TRAIN_ENV_FILE) or "").strip()
+    if not name:
+        raise TrainingDatabaseError(f"REFUSED: set {TRAIN_ENV_FILE} to a file outside the repository that "
+                                    f"holds {TRAIN_DATABASE_URL} (training never reads the service's .env)")
+    path = Path(name).expanduser().resolve()
+    if path == REPO_DIR or REPO_DIR in path.parents:
+        raise TrainingDatabaseError(f"REFUSED: {TRAIN_ENV_FILE} must be outside the repository")
+    if not path.is_file():
+        raise TrainingDatabaseError(f"REFUSED: {TRAIN_ENV_FILE} does not name an existing file")
+    url = (dotenv_values(path).get(TRAIN_DATABASE_URL) or "").strip()
+    if not url:
+        raise TrainingDatabaseError(f"REFUSED: the {TRAIN_ENV_FILE} file has no {TRAIN_DATABASE_URL}")
+    return url
+
+
 def get_connection():
-    return psycopg2.connect(os.getenv("DATABASE_URL"))
+    """A read-only connection for training and the evaluation scripts (all servers' history)."""
+    conn = psycopg2.connect(training_database_url())
+    conn.set_session(readonly=True)  # every transaction starts READ ONLY
+    return conn
 
 
 def _query_dataframe(sql: str, params: tuple) -> pd.DataFrame:

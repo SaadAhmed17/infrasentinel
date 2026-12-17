@@ -17,7 +17,7 @@ Metric.timestamp. This script measures it directly, and two supporting values:
 Verdict: if every metric_minus_heartbeat_s is between 0 and 1 s, label times line
 up with Metric.timestamp to within about 1 s and need no correction.
 
-Run from apps/ai-service with the venv active (needs DATABASE_URL in .env):
+Run from apps/ai-service with the venv active (needs TRAIN_ENV_FILE, see data_pipeline.py):
     python eval/clock_check.py --api-url http://<api-host>:3001
     python eval/clock_check.py --api-url http://<api-host>:3001 --record --note "dev part 1 start"
 """
