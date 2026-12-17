@@ -81,23 +81,6 @@ SEED = 42
 THRESHOLD_PERCENTILE = 95
 THRESHOLD_MARGIN = 1.0
 
-# Live alerting only (owner decision, 2026-12-16): normal desktop use on the Ubuntu VMs, such as
-# opening a browser, raised the error just above the trained threshold and showed an anomaly.
-# The live check multiplies each server's stored threshold by this factor. The trained models,
-# their stored thresholds and the Stage 2 evaluation are unchanged. LSTM_THRESHOLD_MULTIPLIER in
-# the environment overrides it (between 1.0 and 3.0).
-LIVE_THRESHOLD_MULTIPLIER = 1.4
-
-
-def live_threshold_multiplier() -> float:
-    raw = os.getenv("LSTM_THRESHOLD_MULTIPLIER")
-    if raw is None or raw.strip() == "":
-        return LIVE_THRESHOLD_MULTIPLIER
-    value = float(raw)
-    if not 1.0 <= value <= 3.0:
-        raise ValueError(f"LSTM_THRESHOLD_MULTIPLIER must be between 1.0 and 3.0, got {value}")
-    return value
-
 # --- Runtime inference --------------------------------------------------------
 # A verdict is only given on readings this fresh; older data means the server is
 # offline, and scoring it would produce a stale, misleading result.
