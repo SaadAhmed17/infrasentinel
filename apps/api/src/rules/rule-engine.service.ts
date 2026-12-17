@@ -815,7 +815,10 @@ export class RuleEngineService {
 
     for (const server of servers) {
       if (server.status !== 'ONLINE') continue;
-      const score = await this.anomalyService.getAnomalyScore(server.id);
+      const score = await this.anomalyService.getAnomalyScore(
+        server.id,
+        server.organizationId, // from the server record, never from a request
+      );
 
       if (!score || !score.isAnomaly) continue;
 

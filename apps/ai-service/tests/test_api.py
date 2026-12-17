@@ -64,7 +64,7 @@ def test_AI_API_002_malformed_rag_requests_are_rejected_with_422(client, body):
 
 
 def test_AI_API_003_anomaly_score_for_an_untrained_server_is_an_explained_error(client):
-    response = client.get("/anomaly-score/no-such-server")
+    response = client.get("/anomaly-score/no-such-server", params={"organizationId": "org-A"})
 
     assert response.status_code == 200
     assert "No trained model" in response.json()["error"]

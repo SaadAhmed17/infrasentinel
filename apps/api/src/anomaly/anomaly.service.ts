@@ -20,12 +20,18 @@ export class AnomalyService {
   private readonly aiServiceUrl =
     process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
+  /**
+   * The LSTM score of one server. `organizationId` must come from the server record the caller
+   * loaded, never from a request: the AI service reads that organization's metrics only (D33).
+   */
   async getAnomalyScore(
     serverId: string,
+    organizationId: string,
   ): Promise<AnomalyScoreResponse | null> {
     try {
+      const query = new URLSearchParams({ organizationId });
       const response = await fetch(
-        `${this.aiServiceUrl}/anomaly-score/${serverId}`,
+        `${this.aiServiceUrl}/anomaly-score/${encodeURIComponent(serverId)}?${query}`,
         {
           headers: aiServiceAuthHeaders(),
           signal: AbortSignal.timeout(ANOMALY_SCORE_TIMEOUT_MS),

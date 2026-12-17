@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from assistant import pipeline
 from assistant.db import DatabaseUnavailable, close_all
+from data_pipeline import load_recent_metrics_for_org
 from inference import score_server
 from rag import index_single_incident, query_incidents, reindex_organization
 
@@ -81,8 +82,14 @@ def health_check():
 
 
 @app.get("/anomaly-score/{server_id}")
-def anomaly_score(server_id: str):
-    return score_server(server_id)
+def anomaly_score(server_id: str, organizationId: str | None = None):
+    """The LSTM score of one server. The API sends the organization from the server record it
+    loaded; metrics are read only within it (D33). Without one the request is refused: there is
+    no unscoped read."""
+    if not organizationId:
+        return JSONResponse(status_code=400, content={
+            "detail": "organizationId is required: metrics are read only for one organization"})
+    return score_server(server_id, loader=lambda sid, limit: load_recent_metrics_for_org(organizationId, sid, limit))
 
 
 class HistoryMessage(BaseModel):

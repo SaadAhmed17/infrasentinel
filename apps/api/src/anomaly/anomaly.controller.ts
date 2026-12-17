@@ -31,7 +31,11 @@ export class AnomalyController {
       });
     if (!server) throw new NotFoundException('Server not found');
 
-    const result = await this.anomalyService.getAnomalyScore(serverId);
+    // The organization comes from the server record found above, not from the request.
+    const result = await this.anomalyService.getAnomalyScore(
+      server.id,
+      server.organizationId,
+    );
     return result ?? { error: 'Anomaly score unavailable for this server' };
   }
 }

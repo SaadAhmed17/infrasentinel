@@ -229,6 +229,34 @@ describe('Tenant isolation (TENANT)', () => {
       expect(res.status).toBe(200); // the AI service is offline in tests: an explained "unavailable" body
     });
 
+    it('TENANT-027 the anomaly score is asked for with the server’s own organization, not one from the request', async () => {
+      const fetchSpy = jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ error: 'No trained model exists for server' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+
+      try {
+        const res = await request(
+          t.app,
+          'GET',
+          `/servers/${A.server.id}/anomaly-score?organizationId=${B.org.id}`,
+          { token: A.tokens.VIEWER },
+        );
+
+        expect(res.status).toBe(200);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const sent = new URL((fetchSpy.mock.calls as [string][])[0][0]);
+        expect(sent.pathname).toBe(`/anomaly-score/${A.server.id}`);
+        expect(sent.searchParams.get('organizationId')).toBe(A.org.id);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
     it('TENANT-019 cross-org toggle / status update answers 404 (not 200)', async () => {
       const res = await request(
         t.app,
