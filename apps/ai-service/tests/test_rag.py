@@ -13,17 +13,36 @@ import unittest
 from contextlib import contextmanager
 from unittest import mock
 
+import numpy as np
 import pytest
 
 AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AI_DIR)
 
 
+class _ZeroEmbedder:
+    """Stand-in for the embedder under plain unittest: one zero vector per text, batches included."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def encode(self, text, **_kwargs):
+        return np.zeros((len(text), 384)) if isinstance(text, list) else np.zeros(384)
+
+
 def _import_rag():
-    """Import rag.py without loading the real SentenceTransformer model."""
-    fake = types.ModuleType("sentence_transformers")
-    fake.SentenceTransformer = lambda _name: mock.Mock(encode=lambda _t: mock.Mock(tolist=lambda: [0.0] * 384))
+    """Import rag.py without loading the real SentenceTransformer model.
+
+    Under pytest, conftest.py has already put its FakeEmbedder in place of the package; it is kept,
+    so the embedder rag.py holds is the same whichever test file imports rag first (a Mock here
+    once broke the reindex test of test_assistant_db.py when this file ran first). Under plain
+    unittest there is no conftest, so a small fake of the same shape is used for the import."""
     saved = sys.modules.get("sentence_transformers")
+    if saved is not None and getattr(saved, "__file__", None) is None:  # conftest's fake package
+        import rag
+        return rag
+    fake = types.ModuleType("sentence_transformers")
+    fake.SentenceTransformer = _ZeroEmbedder
     sys.modules["sentence_transformers"] = fake
     try:
         import rag
