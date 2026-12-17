@@ -2,7 +2,7 @@
 
 route() turns a question into what the tools need: intents, a time range (assistant/timeparse.py),
 the servers it names, IP addresses, usernames, and filters (status, severity, rule kind, metric,
-event type). Why rules and not an LLM (D38): they are testable and predictable, add about a
+event type). Why rules and not an LLM (D42): they are testable and predictable, add about a
 millisecond and no tokens, and text the question retrieves (attacker-controlled log lines) can never
 choose a tool. The LLM never sees a tool list.
 

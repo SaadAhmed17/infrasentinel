@@ -1,7 +1,7 @@
 """Read-only database tools of the new pipeline (R3): incidents, events, metrics, server status and
 rules, plus the organization's catalog of servers and rules for the router.
 
-Safety (D38):
+Safety (D42):
 - Every tool is a fixed SQL template written here. Values from the question (server ids, IPs,
   usernames, times, statuses) are only ever psycopg2 parameters; column names come only from the
   fixed maps below. There is no text-to-SQL and the LLM never chooses a tool.

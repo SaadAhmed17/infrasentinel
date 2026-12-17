@@ -225,6 +225,8 @@ Suites at commit 7: ai-service 639 passed, 8 skipped.
 
 ## 10. R3 status and the runs left (16 Dec 2026, Hashim)
 
+*Date note (2026-12-17): §10 and §11 were committed on 15 Dec 2026 (git), not 16 Dec.*
+
 Hashim's laptop can't run the ai-service against a database: Windows Smart App Control blocks psycopg2's unsigned `libpq` DLL, and WSL2 doesn't fit its storage. So the code for the rest of R3 is done there, and **the steps that need a database are run by Saad** (or anyone whose laptop runs the ai-service), with Claude Code and the safety rules in §2. Claude Code on Hashim's laptop writes the results docs and the dev grading once the results come back.
 
 ### 10.1 Corrections to this file

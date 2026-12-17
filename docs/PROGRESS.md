@@ -543,6 +543,7 @@ Owner decision: RLS live on the real database before the presentation. Design an
 - **Next:** runbook indexing after the team's OK; then R3 (tools, including events as evidence items with their ids).
 
 ### Conversation memory, R5 (2026-12-16, `team-dev`)
+- **Date note (2026-12-17):** this section and the R6 and R4 sections below are dated 2026-12-16, but git shows they were committed on 2026-12-15, as was the Ledger merge into `team-dev`. The text is kept as written; the git date is the record.
 - **Status:** code complete; the migration has run only on the local PGlite test database, not on any Neon branch.
 - **Commits:** `8c7c85e` the two tables with row-level security and a rollback; `3baea58` saving every question, follow-ups with history and scope, and list/open/delete for the user's own conversations; `3ac9838` follow-up rules in the router, history in the prompt as not evidence, C4 memory in the harness; `b3164c2` the conversation list on the assistant page (D39).
 - **Tests (PGlite only):** row-level security of the new tables 6/6 (organization isolation, no organization set, no cross-organization message, role check, messages not editable, user deletion); HTTP tests 5/5 (follow-up context, another user of the same organization and another organization get 404 before any model call, delete, bad ids, sign-in); API rag unit tests 20/20; router follow-up tests, the follow-up end to end on PGlite (scope reused, foreign server id dropped, history escaped and outside the evidence), the service's request validation and C4's memory and resume in the harness. `tsc`, eslint, ruff and `next build` pass.
@@ -584,7 +585,7 @@ Owner decision: RLS live on the real database before the presentation. Design an
 
 ## Ledger web redesign (2026-12-15)
 
-Branch `claude/ui-redesign-4c49be`, merged into `team-dev` on 2026-12-16. Decision D40.
+Branch `claude/ui-redesign-4c49be`, merged into `team-dev` on 2026-12-16 (git: 2026-12-15). Decision D40.
 
 - **Done:** palette tokens, fonts, app shell and buttons, three.js, the 3D landing hero, landing/About/Contact sections, sign-in pages, server-detail charts and the shared page header.
 - **Verified:** web lint, the 8 web tests and `next build` before each commit. The public pages (landing, About, Contact, login, signup) were checked in the browser at desktop and phone width and in the dark theme.

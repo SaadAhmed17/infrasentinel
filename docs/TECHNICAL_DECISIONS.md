@@ -342,6 +342,18 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Limits:** 50 questions per conversation, 100 conversations per user (the oldest removed). If saving fails, the answer is still returned.
 - **Evaluation:** C4 asks an item's turns as one conversation (PROTOCOL amendment of 2026-12-16); C1, C2 and C4-R3 ask each turn alone.
 
+*Date note (2026-12-17):* D38, D39, the correction to D17 ("R8 audit") and the PROTOCOL amendment are dated 2026-12-16, but git shows they were committed on 2026-12-15 (all 72 `team-dev` commits after the handover point `6eb3791` carry that date). The text is kept as written; the git date is the record. The migration name `20261216120000_…` stays, because renaming an applied migration breaks Prisma's history.
+
+**D42. The new pipeline's router is fixed rules, and its tools are fixed read-only SQL (R3, approved by the owner 2026-12-14; recorded 2026-12-17).** With `ASSISTANT_PIPELINE=v2`, a question is routed and answered from exact database results before any search text (D38). The code first cited D38 for this by mistake; there was no entry for it.
+- **Router** (`assistant/router.py`): fixed rules, no language model. It finds intents, a time range (`assistant/timeparse.py`, relative to `as_of`, Asia/Karachi by default), named servers, IP addresses, usernames and filters. Roman Urdu and mixed questions are mapped to English first, from general language. A question the rules can't place gets the general route, which searches as v1 does. Action requests, topics InfraSentinel doesn't record, forecasts and unknown or ambiguous servers get a fixed reply with no data and no model call.
+  - *Why rules:* they are testable and predictable, add about a millisecond and no tokens, and text that a question retrieves (attacker-controlled log lines) can never choose a tool. The LLM never sees a tool list.
+  - *Not chosen:* an LLM router. It is to be measured on dev for comparison only (R3 commit 9); the rules stay.
+- **Tools** (`assistant/tools.py`): `server_status`, `events`, `metrics`, `incidents` (open means OPEN or INVESTIGATING) and `rules`. Each is a fixed SQL template; values from the question are only psycopg2 parameters, and column names come only from fixed maps. There is no text-to-SQL.
+  - The tools a question needs run as one read-only statement with a 5 s timeout, on the restricted role with the organization set, so row-level security limits every table; each part also filters by organization.
+  - Times are parameters (`as_of`, `T_eval` in the evaluation), never the database's `NOW()`. Every part has a `LIMIT`, and a clipped time window is reported.
+- **Evidence** (`assistant/evidence.py`): every row becomes an item with its record type and id. Event text is untrusted and escaped (D36). Counts and averages come from SQL as `CALCULATED` items, so numbers are not made up by the model.
+- **Deferred to R6:** a timezone field in the API and the browser's timezone.
+
 ## Web interface
 
 **D40. The web app uses the "Ledger" look, and the landing page opens with a scroll-driven 3D story (2026-12-15).** The owner compared four design directions and two full 3D prototypes, and chose Ledger: cream, ink and burnt orange, Inter Tight with one Instrument Serif italic word per headline. It reads as calm and trustworthy to small-business owners, and is easy on the eyes for pages used all day.
