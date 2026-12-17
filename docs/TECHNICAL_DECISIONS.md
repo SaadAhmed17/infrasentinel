@@ -365,6 +365,7 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Training and evaluation scripts** (`preprocess.py`, `eval/evaluate.py`, `eval/clock_check.py`, `eval/cross_check.py`, `eval/analysis/final_analysis.py`, through `data_pipeline.get_connection`) read every server's history, which the restricted role cannot see. They use `TRAIN_DATABASE_URL` from the file that `TRAIN_ENV_FILE` names. The file must be outside the repository; `data_pipeline.py` no longer loads the service's `.env`. Every session is read-only (`set_session(readonly=True)`, sent with each BEGIN, so it also works through the pooler).
 - **Still the owner role, outside the service:** migrations (`apps/api/scripts/migrate-branch.ts`, settings file outside the repository), shared runbooks (`index_runbooks.py --env-file`, because a row with no organization fails the restricted role's insert policy), training reads (above), the assistant evaluation's fixture scripts (their own git-ignored files, refusing main), and the API's `SYSTEM_DATABASE_URL`.
 - **Rollback:** RLS_ROLLBACK.md now turns RLS off for the API only; the AI service stays on the restricted role.
+- **Assistant fallback:** without `RAG_DATABASE_URL` the assistant uses `DATABASE_URL` and still sets the organization (`rag._database()` always scopes). Before, that path skipped the setting, which under the restricted role meant empty answers. With neither variable set it answers 503.
 
 ## Web interface
 

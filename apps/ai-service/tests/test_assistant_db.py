@@ -313,6 +313,22 @@ def _org_setting_on_a_pooled_connection(url):
         db._release(url, conn)
 
 
+def test_without_rag_database_url_the_restricted_role_still_gets_the_organizations_rows(pg_url, monkeypatch):
+    """The fallback to DATABASE_URL sets the organization too (D44). Run as the restricted role (PGlite
+    has one user, so the role is set in the same message): before, this path skipped the setting and
+    row-level security then showed nothing."""
+    monkeypatch.setattr(rag, "RAG_DATABASE_URL", "")
+    monkeypatch.setattr(rag, "DATABASE_URL", pg_url)
+    monkeypatch.setattr(rag, "RETRIEVAL_SQL", "SET LOCAL ROLE infrasentinel_app; " + rag.RETRIEVAL_SQL)
+    try:
+        org, other = _seed(pg_url, 3, 7), _seed(pg_url, 2, 8)
+        rows = rag.retrieve_incidents(org, [1.0] + [0.0] * 383, as_of=AS_OF)
+        assert rows and {r[0] for r in rows} <= {f"{org}-inc-{i}" for i in range(3)}
+        assert not any(r[0].startswith(other) for r in rows)
+    finally:
+        db.close_all()
+
+
 def test_a_returned_connection_has_no_organization_set_after_a_read(pooled):
     org = _seed(pooled, 3, 5)
     assert rag.retrieve_incidents(org, [1.0] + [0.0] * 383, as_of=AS_OF)

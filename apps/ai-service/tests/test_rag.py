@@ -172,7 +172,7 @@ class TestPrompt(unittest.TestCase):
 
 
 class TestConnection(unittest.TestCase):
-    """The organization setting is sent only with the restricted role (RAG_DATABASE_URL)."""
+    """The organization setting is always sent, with or without RAG_DATABASE_URL (D44)."""
 
     def retrieve(self, rag_url):
         retrieval = FakeRetrieval([], [], [])
@@ -188,10 +188,25 @@ class TestConnection(unittest.TestCase):
         self.assertEqual((call["url"], call["org"], call["scoped"]),
                          ("postgresql://infrasentinel_app@db/neondb", "org-1", True))
 
-    def test_rolled_back_to_the_owner_no_organization_setting_is_sent(self):
+    def test_without_rag_database_url_the_organization_is_still_set(self):
         for rag_url in (None, ""):
             call = self.retrieve(rag_url)
-            self.assertEqual((call["url"], call["scoped"]), ("postgresql://owner@db/neondb", False))
+            self.assertEqual((call["url"], call["org"], call["scoped"]),
+                             ("postgresql://owner@db/neondb", "org-1", True))
+
+    def test_writes_without_rag_database_url_are_scoped_too(self):
+        with mock.patch.object(rag, "RAG_DATABASE_URL", ""), \
+                mock.patch.object(rag, "DATABASE_URL", "postgresql://infrasentinel_app@db/neondb"), \
+                mock.patch.object(rag.db, "transaction") as transaction:
+            rag.org_transaction("org-1")
+        transaction.assert_called_once_with("postgresql://infrasentinel_app@db/neondb", "org-1", scoped=True)
+
+    def test_with_no_database_url_at_all_the_assistant_is_unavailable(self):
+        with mock.patch.object(rag, "RAG_DATABASE_URL", None), mock.patch.object(rag, "DATABASE_URL", None), \
+                mock.patch.object(rag.db, "fetch_all") as fetch, \
+                self.assertRaisesRegex(rag.db.DatabaseUnavailable, "neither RAG_DATABASE_URL nor DATABASE_URL"):
+            rag.retrieve_incidents("org-1", [0.0] * 384)
+        fetch.assert_not_called()
 
     def test_writes_use_one_pooled_transaction_scoped_the_same_way(self):
         with mock.patch.object(rag, "RAG_DATABASE_URL", "postgresql://infrasentinel_app@db/neondb"), \
