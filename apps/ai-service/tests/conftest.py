@@ -161,6 +161,9 @@ normal_telemetry = _normal_telemetry
 
 # --- real PostgreSQL + pgvector for RAG isolation tests -----------------------
 
+MIGRATED_TEST_DATABASE = "INFRASENTINEL_MIGRATED_TEST_DATABASE"  # the test database this run migrated
+
+
 def _apply_migrations(url):
     import psycopg2
 
@@ -197,7 +200,12 @@ def pg_url():
 
     if re.search(r"neon\.tech|amazonaws|supabase", url):
         pytest.exit("Refusing to run destructive tests against a cloud database")
-    _apply_migrations(url)
+    # A pytest started by a test (tests/test_import_order.py) inherits this marker. In CI it gets the
+    # same service-container database, which this run has already migrated: applying the migrations
+    # again would fail on tables that exist. Locally each child starts its own PGlite (another URL).
+    if os.environ.get(MIGRATED_TEST_DATABASE) != url:
+        _apply_migrations(url)
+        os.environ[MIGRATED_TEST_DATABASE] = url
     yield url
 
     if process:
