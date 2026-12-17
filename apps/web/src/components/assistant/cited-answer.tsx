@@ -46,10 +46,10 @@ export function ScopeLine({ scope }: { scope?: Scope }) {
 
 export function ModelLine({ model }: { model?: AnswerModel }) {
   if (!model) return null;
-  const where = model.external ? 'external service' : 'local model';
+  // Groq is the only model, so the answer always comes from an external service.
   return (
     <p className="mt-0.5 text-[11px] text-slate-400">
-      Written by {model.model ?? model.provider} ({model.provider}, {where})
+      Written by {model.model ?? model.provider} ({model.provider}, external service)
     </p>
   );
 }

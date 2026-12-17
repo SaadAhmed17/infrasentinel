@@ -354,6 +354,11 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Evidence** (`assistant/evidence.py`): every row becomes an item with its record type and id. Event text is untrusted and escaped (D36). Counts and averages come from SQL as `CALCULATED` items, so numbers are not made up by the model.
 - **Deferred to R6:** a timezone field in the API and the browser's timezone.
 
+**D43. The assistant uses Groq only; the local model (Ollama) is out of scope (owner decision, 2026-12-17).** R6 had added `LLM_PROVIDER=groq|ollama|none` (`6575958`) and a smaller evidence budget for a local model (`1011ae0`). The owner removed the local model from the assistant's scope. It had never been installed or measured.
+- **Removed:** `OllamaProvider`, the switched-off provider, `LLM_PROVIDER` and the Ollama settings, the start-up check in `main.py`, and `LOCAL_TOTAL_CHARS`. v1 (`rag.generate_answer`) and v2 (`pipeline.answer_live`) call `GroqProvider` directly again, with the 6,000-character evidence budget (D38).
+- **Kept:** the fallback that lists the evidence when Groq fails (D35); the answer's `model` field and the page's "Written by …" line, which now always says external service; and `1011ae0`'s fix that a matching rule does not hide "nothing found" for a question limited to servers or a period.
+- **Design document:** the local-model parts of RAG_AUDIT_AND_DESIGN.md (sections 5.12 and R6, and the C4-local configuration) no longer apply. The CLAUDE.md rule against installing Ollama or models without approval stays.
+
 ## Web interface
 
 **D40. The web app uses the "Ledger" look, and the landing page opens with a scroll-driven 3D story (2026-12-15).** The owner compared four design directions and two full 3D prototypes, and chose Ledger: cream, ink and burnt orange, Inter Tight with one Instrument Serif italic word per headline. It reads as calm and trustworthy to small-business owners, and is easy on the eyes for pages used all day.

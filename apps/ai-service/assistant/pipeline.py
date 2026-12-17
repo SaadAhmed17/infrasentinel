@@ -187,9 +187,8 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
-           clock=time.perf_counter, search: str = "hybrid", provider_name: str = "groq",
-           history: list[dict] | None = None, previous: dict | None = None,
-           evidence_chars: int = context.TOTAL_CHARS) -> dict:
+           clock=time.perf_counter, search: str = "hybrid",
+           history: list[dict] | None = None, previous: dict | None = None) -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
@@ -200,9 +199,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
 
     history and previous (R5, only with the hybrid search): the conversation's recent turns and the
     previous answer's scope. A follow-up reuses that scope; the turns go into the prompt as context
-    for what the question refers to, never as evidence.
-
-    evidence_chars: how much evidence text goes into the prompt (a local model gets less)."""
+    for what the question refers to, never as evidence."""
     if search not in SEARCHES:
         raise ValueError(f"unknown search {search!r}")
     hybrid = search == "hybrid"
@@ -241,7 +238,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
         found = next((x.data for x in results if x.tool == "knowledge"), None) or {"docs": [], "counts": {}}
         results = [x for x in results if x.tool != "knowledge"]
         timings["retrieval_ms"] = _ms(clock() - t)
-        items, budget = context.select(ev.build(results, tz), found["docs"], tz, total_chars=evidence_chars)
+        items, budget = context.select(ev.build(results, tz), found["docs"], tz)
         stats.update(candidates=found.get("counts", {}), **{f"context_{k}": v for k, v in budget.items()})
         search_rows = []
         if context.insufficient(results, found, scoped=bool(r.servers or r.time)):
@@ -274,7 +271,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     try:
         completion = complete(messages)
         text = completion.text
-        stats.update(provider=provider_name, fallback=False, prompt_tokens=completion.prompt_tokens,
+        stats.update(provider=llm.GroqProvider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
                      completion_tokens=completion.completion_tokens, finish_reason=completion.finish_reason)
     except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence
         reason = str(err) if isinstance(err, llm.LLMUnavailable) else "the language model could not be reached"
@@ -345,14 +342,11 @@ def answer_live(organization_id: str, question: str, history: list[dict] | None 
         return db.fetch_all(url, organization_id, sql, params, scoped=scoped)
 
     catalog = catalog_for((url, organization_id), organization_id, fetch)
-    provider = llm.provider_from_env(rag.get_groq_client, rag.GROQ_MODEL)  # LLM_PROVIDER, groq by default
+    provider = llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL)
     out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text, complete=provider.complete,
-                 live_status=rag.with_live_status, catalog=catalog, provider_name=provider.name,
-                 history=history, previous=previous,
-                 # a local model has a smaller context window and is slower on long prompts
-                 evidence_chars=context.TOTAL_CHARS if provider.external else context.LOCAL_TOTAL_CHARS)
+                 live_status=rag.with_live_status, catalog=catalog, history=history, previous=previous)
     if out.get("llmCalled") and "notice" not in out:
-        out["model"] = llm.describe(provider)  # which model wrote the answer, and whether it is external
+        out["model"] = llm.describe(provider)  # which model wrote the answer (shown on the assistant page)
     return {k: out[k] for k in PUBLIC_FIELDS if k in out}
 
 

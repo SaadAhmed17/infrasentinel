@@ -295,9 +295,8 @@ def generate_answer(messages: list[dict], rows: list[tuple], stats: dict | None 
     `stats`, if given, receives the provider used and the token counts (for the log line)."""
     stats = {} if stats is None else stats
     try:
-        provider = llm.provider_from_env(get_groq_client, GROQ_MODEL)  # LLM_PROVIDER, groq by default
-        completion = provider.complete(messages)
-        stats.update(provider=provider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
+        completion = llm.GroqProvider(get_groq_client, GROQ_MODEL).complete(messages)
+        stats.update(provider=llm.GroqProvider.name, fallback=False, prompt_tokens=completion.prompt_tokens,
                      completion_tokens=completion.completion_tokens, finish_reason=completion.finish_reason)
         return completion.text, None
     except Exception as err:  # noqa: BLE001 - whatever failed, the user still gets the evidence

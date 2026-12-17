@@ -301,4 +301,4 @@ Before **every** step: Claude Code prints the hosts (never the URLs) of every da
 
 **After the runs (also the teammate, with Claude Code):** grade the dev answers by hand as PROTOCOL.md says, write the dev results and the R3/R4 docs (P8, P9), decide on R7 (optional reranker), then R8: one sealed test run per configuration, blind grading by two graders, and the final report. Ask Hashim before any test-split run, any migration on main and any push to `develop` or `main`.
 
-**Open, not blocking:** installing Ollama and a small model on D: (needs approval) to measure the local-model option; a conversation can pass its 50-question limit by a few if questions are sent at the same moment (low impact, recorded here as a known limit).
+**Open, not blocking:** a conversation can pass its 50-question limit by a few if questions are sent at the same moment (low impact, recorded here as a known limit). The local-model option (Ollama) is out of scope since 2026-12-17 (D43).

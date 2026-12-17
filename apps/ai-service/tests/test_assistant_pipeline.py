@@ -211,37 +211,17 @@ def test_the_live_answer_returns_only_the_public_fields(monkeypatch):
                 "items": ["internal"], "messages": ["internal"], "llmCalled": True, "timings": {}}
 
     monkeypatch.setattr(pipeline, "answer", fake_answer)
-    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert pipeline.answer_live("org", "q") == {
         "answer": "a", "sources": [], "evidence": [], "scope": {}, "pipeline": "v2",
         "model": {"provider": "groq", "model": rag.GROQ_MODEL, "external": True}}
     assert seen["catalog"] == "catalog" and seen["live_status"] is rag.with_live_status
-    assert seen["provider_name"] == "groq"
-    assert seen["evidence_chars"] == pipeline.context.TOTAL_CHARS
-
-
-def test_a_live_answer_from_a_local_model_gets_the_smaller_evidence_budget(monkeypatch):
-    import rag
-    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
-    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
-    seen = {}
-
-    def fake_answer(org, question, **kwargs):
-        seen.update(kwargs)
-        return {"answer": "a", "llmCalled": True}
-
-    monkeypatch.setattr(pipeline, "answer", fake_answer)
-    monkeypatch.setenv("LLM_PROVIDER", "ollama")
-    monkeypatch.delenv("OLLAMA_URL", raising=False)  # the default is this machine
-    pipeline.answer_live("org", "q")
-    assert seen["provider_name"] == "ollama"
-    assert seen["evidence_chars"] == pipeline.context.LOCAL_TOTAL_CHARS
+    assert "provider_name" not in seen and "evidence_chars" not in seen  # Groq only, one evidence budget
 
 
 def test_a_live_answer_without_the_model_does_not_name_one(monkeypatch):
     import rag
     monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
     monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    # the model failed and the evidence was listed (a notice), so no model wrote the answer
     monkeypatch.setattr(pipeline, "answer", lambda org, q, **k: {"answer": "listed", "notice": "n", "llmCalled": True})
-    monkeypatch.setenv("LLM_PROVIDER", "none")
     assert "model" not in pipeline.answer_live("org", "q")

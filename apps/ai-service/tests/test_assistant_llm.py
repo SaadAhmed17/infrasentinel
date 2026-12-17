@@ -5,7 +5,6 @@ No real Groq call: the client is a fake.
 """
 
 from types import SimpleNamespace
-from unittest import mock
 
 import groq
 import httpx
@@ -160,80 +159,3 @@ def test_the_response_carries_the_notice_only_when_the_model_was_not_used(monkey
     assert "notice" in result and [s["incidentId"] for s in result["sources"]] == ["inc-1", "inc-2"]
     monkeypatch.setattr(rag, "get_groq_client", lambda: Client(("All good.", "stop")))
     assert set(rag.query_incidents("org-1", "what happened?")) == {"answer", "sources"}
-
-
-# --- the local model (R6) -----------------------------------------------------------------------
-
-class FakeResponse:
-    def __init__(self, data, status=200):
-        self._data, self.status_code = data, status
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError("bad", request=httpx.Request("POST", "http://x"), response=None)
-
-    def json(self):
-        return self._data
-
-
-def ollama(reply=None, error=None):
-    calls = []
-
-    def post(url, json, timeout):
-        calls.append((url, json, timeout))
-        if error:
-            raise error
-        return FakeResponse(reply)
-    return llm.OllamaProvider("http://127.0.0.1:11434/", "qwen2.5:3b-instruct", post=post), calls
-
-
-def test_ollama_sends_one_bounded_non_streaming_chat_and_reads_the_answer():
-    provider, calls = ollama({"message": {"content": "2 incidents [E1]."}, "done_reason": "stop",
-                              "prompt_eval_count": 900, "eval_count": 40})
-    out = provider.complete([{"role": "user", "content": "q"}])
-    assert (out.text, out.prompt_tokens, out.completion_tokens) == ("2 incidents [E1].", 900, 40)
-    url, body, timeout = calls[0]
-    assert url == "http://127.0.0.1:11434/api/chat" and body["stream"] is False
-    assert body["options"]["num_ctx"] == llm.OLLAMA_NUM_CTX and body["options"]["temperature"] == llm.TEMPERATURE
-    assert timeout == llm.OLLAMA_TIMEOUT_S and provider.external is False
-
-
-@pytest.mark.parametrize("reply, error, reason", [
-    (None, httpx.ReadTimeout("slow"), "did not answer in time"),
-    (None, httpx.ConnectError("refused"), "could not be reached"),
-    ({"message": {"content": "   "}, "done_reason": "stop"}, None, "empty answer"),
-    ({"message": {"content": "half"}, "done_reason": "length"}, None, "cut off"),
-])
-def test_a_failed_local_model_raises_so_the_evidence_is_listed(reply, error, reason):
-    provider, _ = ollama(reply, error)
-    with pytest.raises(llm.LLMUnavailable, match=reason):
-        provider.complete([{"role": "user", "content": "q"}])
-
-
-@pytest.mark.parametrize("url, private", [
-    ("http://localhost:11434", True), ("http://127.0.0.1:11434", True), ("http://[::1]:11434", True),
-    ("http://192.168.1.20:11434", True), ("http://10.0.0.5:11434", True),
-    ("https://api.example.com", False), ("http://8.8.8.8:11434", False), ("http://ollama.internal:11434", False),
-])
-def test_the_local_model_must_be_on_this_machine_or_a_private_network(url, private):
-    assert llm.is_private_url(url) is private
-    if not private:
-        with pytest.raises(ValueError, match="OLLAMA_URL"):
-            llm.OllamaProvider(url, "m")
-        assert llm.OllamaProvider(url, "m", allow_remote=True).url == url.rstrip("/")
-
-
-def test_the_provider_is_chosen_by_the_environment_and_never_falls_back_to_groq():
-    get_client = mock.Mock()
-    assert isinstance(llm.provider_from_env(get_client, "g", env={}), llm.GroqProvider)
-    local = llm.provider_from_env(get_client, "g", env={"LLM_PROVIDER": "ollama", "LLM_MODEL": "llama3.2:3b"})
-    assert isinstance(local, llm.OllamaProvider) and local.model == "llama3.2:3b"
-    assert llm.describe(local) == {"provider": "ollama", "model": "llama3.2:3b", "external": False}
-    off = llm.provider_from_env(get_client, "g", env={"LLM_PROVIDER": "none"})
-    with pytest.raises(llm.LLMUnavailable, match="switched off"):
-        off.complete([])
-    with pytest.raises(ValueError, match="LLM_PROVIDER"):
-        llm.provider_from_env(get_client, "g", env={"LLM_PROVIDER": "openai"})
-    with pytest.raises(ValueError, match="OLLAMA_URL"):
-        llm.provider_from_env(get_client, "g", env={"LLM_PROVIDER": "ollama", "OLLAMA_URL": "https://x.example.com"})
-    get_client.assert_not_called()

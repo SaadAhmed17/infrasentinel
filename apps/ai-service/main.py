@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from assistant import llm, pipeline
+from assistant import pipeline
 from assistant.db import DatabaseUnavailable, close_all
 from inference import score_server
 from rag import index_single_incident, query_incidents, reindex_organization
@@ -22,8 +22,6 @@ load_dotenv(dotenv_path=os.path.join(
 ASSISTANT_PIPELINE = pipeline.pipeline_setting(os.getenv("ASSISTANT_PIPELINE"))
 if ASSISTANT_PIPELINE == "v2":
     pipeline.default_timezone()  # an unknown ASSISTANT_TIMEZONE also stops it at start-up
-# An unknown LLM_PROVIDER, or an OLLAMA_URL outside this machine's network, also stops it here.
-llm.provider_from_env(None, None)
 
 def _show_assistant_log() -> None:
     """The assistant's one-line-per-question log (rag.log_question) at INFO, on the console."""

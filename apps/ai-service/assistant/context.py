@@ -19,8 +19,7 @@ import re
 from assistant import evidence as ev
 from assistant import tools
 
-TOTAL_CHARS = 6000  # about 1,500 tokens for Groq; a local model gets LOCAL_TOTAL_CHARS (R6)
-LOCAL_TOTAL_CHARS = 4000
+TOTAL_CHARS = 6000  # about 1,500 tokens
 MAX_RUNBOOK_CHUNKS = 1
 # A search document closer than this cosine distance counts as evidence for the no-evidence check.
 # PROVISIONAL: set before any dev result; it is calibrated on dev questions only, from the C4 run's
