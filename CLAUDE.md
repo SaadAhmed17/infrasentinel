@@ -108,6 +108,7 @@ Commit messages and authorship:
 - Never modify Git user.name or user.email without approval.
 - Respect the project's configured Git attribution preferences.
 - Do not append automatic Claude, Anthropic, Generated with Claude Code, or AI co-author attribution to commits or pull requests when attribution has been disabled.
+- **No AI attribution in commits or pull requests (standing rule, 2026-12-17).** No `Co-Authored-By: Claude`, no "Generated with Claude Code", no session links. It is turned off for everyone in `.claude/settings.json` (`attribution`: empty `commit` and `pr`, `sessionUrl: false`), and `.githooks/commit-msg` refuses a message that carries it. Each person turns the hook on once per clone: `git config core.hooksPath .githooks` (the owner and the teammate run this themselves; Claude never runs `git config`). History already pushed stays as it is.
 - Do not fabricate commit dates, timestamps, author identities, empty commits or artificial development activity.
 - Follow any applicable academic AI-use disclosure requirements.
 
@@ -118,6 +119,8 @@ Git safety:
 - Never delete branches without approval.
 - Never automatically push to GitHub.
 - Never automatically merge into main.
+- **`team-dev` reaches `develop` only through a merge the owner confirms (standing rule, 2026-12-17).** Never merge it, or cherry-pick from it, on your own.
+- **Gate first (standing rule, 2026-12-17):** no R5 or R6 work is merged into `develop` until the C4 gate has been evaluated on the dev split and the owner has seen the result.
 - Never include credentials, secrets, .env files or sensitive data in commits.
 - Do not perform destructive Git operations without explicit permission.
 
