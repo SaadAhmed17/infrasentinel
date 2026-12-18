@@ -30,6 +30,18 @@ def test_a_group_keeps_its_valid_ids_and_citations_map_to_records_with_links():
          "link": "/servers/srv-1"}]
 
 
+def test_full_width_and_zero_width_space_brackets_count_as_citations():
+    # The model sometimes writes 【E2】, ［E3］ or [\u200bE1] (a zero-width space); seen in the C4 dev run.
+    text = ("I found 2 incidents [\u200bE1].\n- SSH Brute-Force at 2026-12-13 16:41 PKT 【E2】\n"
+            "- InfraServer02 ONLINE ［E3］\n- Both 【E1，\u200bE3】 and an invented one 【E9】")
+    out = answer.check(text, items())
+    assert [c["id"] for c in out["citations"]] == ["E1", "E2", "E3"]
+    assert out["groundedness"] == "cited"
+    assert out["invalidCitations"] == ["E9"] and out["flagged"] is True
+    assert "【" not in out["answer"] and "\u200b" not in out["answer"]  # rewritten as plain [E2]
+    assert "16:41 PKT [E2]" in out["answer"] and "Both [E1, E3]" in out["answer"]
+
+
 def test_numbers_not_in_the_evidence_question_or_scope_are_listed():
     out = answer.check("There were 2 incidents with 25 failed logins and 40 blocked [E1] [E2].", items(),
                        question="in the last 3 days")

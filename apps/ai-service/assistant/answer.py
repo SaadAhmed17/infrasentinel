@@ -16,7 +16,10 @@ import re
 
 from assistant import evidence as ev
 
-_GROUP = re.compile(r"\s*\[\s*(E\d+(?:\s*[,;]\s*E\d+)*)\s*\]")
+# A citation group: [E2] or [E2, E3]. The model sometimes writes full-width brackets (【E2】, ［E2］), a
+# full-width comma, or puts a zero-width space inside; they count the same and are rewritten as [E2].
+_SPACE = r"[\s\u200b\u200c\u200d\u2060\ufeff]*"
+_GROUP = re.compile(rf"{_SPACE}[\[【［]{_SPACE}(E\d+(?:{_SPACE}[,;，]{_SPACE}E\d+)*){_SPACE}[\]】］]")
 _ID = re.compile(r"E\d+")
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w])")
 _HEADING = re.compile(r"^[A-Z][^.!?]{0,60}:\s*$")
