@@ -608,6 +608,21 @@ def test_c4_answers_without_the_model_when_nothing_was_found(monkeypatch):
     assert out["llm_called"] is False and llm.calls == [] and out["answer_checks"]["insufficientEvidence"] is True
 
 
+def test_c41_is_c4_with_the_unresolved_incidents_for_a_general_question(monkeypatch):
+    from assistant import router, tools
+    monkeypatch.setattr(tools, "load_catalog", lambda fetch, org: router.Catalog())
+    knowledge = tools.ToolResult("knowledge", tools.OK, {}, {"docs": [], "counts": {}})
+    planned = {}
+    for config in ("C4", "C4.1"):
+        monkeypatch.setattr(tools, "run", lambda r, org, as_of, fetch, names, extra=(), c=config:
+                            planned.__setitem__(c, list(names)) or [knowledge])
+        H.Runner(config, {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, FakeLLM(), AS_OF,
+                 embed=lambda _t: [0.0] * 384).answer("org-1", "Give me a short update for the team.", "Asia/Karachi")
+    assert planned == {"C4": ["server_status"], "C4.1": ["server_status", "open_incidents"]}  # C4 as it was run
+    assert "C4.1" in H.CONFIGS and H.branch_for("C4.1") == "child"
+    assert "C4.1" in H.MEMORY_CONFIGS and "C4.1" not in H.DEV_ONLY_CONFIGS
+
+
 def test_c4r3_keeps_the_r3_search_and_prompt(monkeypatch):
     llm = FakeLLM("ok")
     out = c4r3_runner(llm, monkeypatch).answer("org-1", "Which incidents are open?", "Asia/Karachi")

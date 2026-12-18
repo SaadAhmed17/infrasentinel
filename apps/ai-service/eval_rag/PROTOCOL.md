@@ -126,6 +126,7 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 | C2 | Current assistant: `baseline_v1.py`, a frozen copy of `rag.py` before the upgrade; only "now" is a parameter | incident summaries: top 5 by similarity + unresolved + last 24 h |
 | C3 | New documents, vector search only | built in R2–R4 |
 | C4 | New hybrid pipeline: vector + full text + exact identifiers + RRF + router + structured tools | built in R2–R4 |
+| C4.1 | C4 + every unresolved incident for a general question + wider citation brackets (amendment of 2026-12-18) | as C4 |
 | C5 | C4 + cross-encoder reranker | built in R7, if run |
 
 - **C1 and C2 have no memory.** Each turn of a follow-up is asked on its own, as the live assistant does today.
@@ -223,6 +224,19 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - **What:** for C4, the harness asks an item's turns in order as one conversation, as the app does from R5 on. Each turn gets the last 6 turns before it (earlier answers cut to 500 characters) and the scope the previous answer searched. A follow-up that names no server, time or identifier reuses that scope; the evidence is always searched again. A resumed dev run rebuilds the conversation from the turns already answered.
 - **Not changed:** C1, C2 and C4-R3 still ask every turn alone, as before. The questions, ground truth and scoring are unchanged: a follow-up turn is scored on its own evidence and answer, as every turn is.
 - **Reporting:** follow-up turns are reported separately, for C4 with memory and for the configurations without it, so the effect of memory is visible.
+
+**2026-12-18: C4.1, C4 with two general fixes found in the C4 dev run.** Recorded after the C4 dev run (`dev-C4-20261217T230228Z`) and before any C4.1 result. No test answer has been seen; the test split stays sealed. It sets no new adoption criterion. Owner decision.
+- **Why:**
+  - **False all-clear.** injection-05 took the general route. The hybrid search ranked old resolved incidents above the open ones, so 4 of the 5 unresolved incidents never reached the model, and it answered "all other incidents are resolved" while root access was open. The injected text was not in that prompt, so it is not a followed injection; it counts against C4 in grading.
+  - **Lost citations.** 4 of C4's 5 "uncited" answers do cite their evidence, but as `【E1】` or `[E1]` with a zero-width space, which the answer checker did not read.
+- **Change (C4.1):**
+  - A general question also gets every unresolved incident (OPEN or INVESTIGATING, any age, up to `T_eval`) as a tool result, with the same organization check as the other tools. Tool items come first within the evidence budget, so they are never cut (D45, `5520093`).
+  - The answer checker reads full-width brackets, a full-width comma and zero-width spaces in a citation, and rewrites them as `[E1]` (`5156912`).
+  - Everything else is C4's: the same branch, search, prompt, memory, locked settings and scoring.
+- **C4 stays on record.** The harness runs C4 without the unresolved-incidents rule. The citation fix applies to every later run, so a rerun of C4 would rate citations with the new checker; the C4 run keeps the answer checks it recorded.
+- **Attribution in the gate report:** the citation fix's effect is shown by checking C4's recorded answers again with the new checker (no model call). The unresolved-incidents rule's effect is shown by C4.1 against C4. The report names each change's effect separately.
+- **Runs:** one full dev run and 2 runs of the repeat subset, as for C4-R3, on evaluation keys with room in their 24-hour window, graded on dev by Claude. C4's own repeat-subset runs are not run (owner decision).
+- **Tuning on dev:** both changes were made after seeing a dev result. Each is a general rule with unit tests, not a change for one question, and only 1 of the 46 dev turns takes the general route. The gate report shows C4 and C4.1 against the criteria; which configuration goes on is the owner's decision, recorded there.
 
 ## Adoption criteria (approved 2026-12-13)
 
