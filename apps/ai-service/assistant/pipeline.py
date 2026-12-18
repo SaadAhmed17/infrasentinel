@@ -188,7 +188,7 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
            clock=time.perf_counter, search: str = "hybrid",
-           history: list[dict] | None = None, previous: dict | None = None) -> dict:
+           history: list[dict] | None = None, previous: dict | None = None, open_incidents: bool = True) -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
@@ -199,7 +199,12 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
 
     history and previous (R5, only with the hybrid search): the conversation's recent turns and the
     previous answer's scope. A follow-up reuses that scope; the turns go into the prompt as context
-    for what the question refers to, never as evidence."""
+    for what the question refers to, never as evidence.
+
+    open_incidents (D45, only with the hybrid search): a general question also gets every unresolved
+    incident as a tool result, so the open ones are never left to the search's ranking. R3's search
+    covers general questions itself (search_part), so the C4-R3 snapshot never uses it; False
+    reproduces the C4 run."""
     if search not in SEARCHES:
         raise ValueError(f"unknown search {search!r}")
     hybrid = search == "hybrid"
@@ -212,7 +217,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     if not hybrid:
         history, previous = None, None  # the R3 snapshot has no memory
     r = route(question, catalog, as_of, tz, previous=previous if isinstance(previous, dict) else None)
-    planned = tools.plan(r)
+    planned = tools.plan(r, open_incidents=open_incidents and hybrid)
     timings["route_ms"] = _ms(clock() - started)
     result = {"pipeline": "v2", "scope": scope_of(r), "tools": planned, "sources": [], "evidence": [],
               "items": [], "messages": [], "llmCalled": False}
@@ -315,7 +320,7 @@ def _sources(results: list[tools.ToolResult], search: list[tuple], items: list[e
     it into the evidence)."""
     sources = [{"incidentId": x["id"], "title": x["title"], "severity": x["severity"], "status": x["status"],
                 "relevance": None}
-               for res in results if res.tool == "incidents" and res.status == tools.OK
+               for res in results if res.tool in ("incidents", "open_incidents") and res.status == tools.OK
                for x in res.data.get("rows", [])]
     sources += [{"incidentId": row[0], "title": row[2], "severity": row[3], "status": row[4],
                  "relevance": None if row[5] is None else round(1 - row[5], 4)} for row in search]

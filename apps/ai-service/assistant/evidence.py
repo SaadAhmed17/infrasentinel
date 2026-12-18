@@ -106,6 +106,8 @@ def build(results: list[ToolResult], tz: str) -> list[Evidence]:
             continue
         if res.tool == "incidents":
             _incidents(res, scope, tz, add)
+        elif res.tool == "open_incidents":
+            _incidents(res, scope, tz, add, title="Unresolved incidents")
         elif res.tool == "events":
             _events(res, scope, tz, add)
         elif res.tool == "metrics":
@@ -123,7 +125,8 @@ def build(results: list[ToolResult], tz: str) -> list[Evidence]:
     return items
 
 
-def _incidents(res: ToolResult, scope: str, tz: str, add) -> None:
+def _incidents(res: ToolResult, scope: str, tz: str, add, title: str = "Incident counts") -> None:
+    """The incidents tool, or the unresolved incidents of a general question (source open_incidents)."""
     d = res.data
     statuses = ", ".join(f"{k} {v}" for k, v in sorted(d["byStatus"].items())) or "none"
     summary = f"Calculated by the database: {d['total']} incident(s) match ({statuses}). {scope}."
@@ -135,7 +138,7 @@ def _incidents(res: ToolResult, scope: str, tz: str, add) -> None:
             summary += f" Incidents {label}: {_counts(d[name], tz)}."
     if d["total"] > len(d["rows"]):
         summary += f" Only the newest {len(d['rows'])} are listed."
-    add(CALCULATED, None, "incidents", "Incident counts", summary, [r["id"] for r in d["rows"]])
+    add(CALCULATED, None, res.tool, title, summary, [r["id"] for r in d["rows"]])
     details = {x["incident"]["id"]: x for x in d.get("detail", [])}
     seen_events = set()
     for row in d["rows"]:
@@ -146,11 +149,11 @@ def _incidents(res: ToolResult, scope: str, tz: str, add) -> None:
                 server = f" on {alert['server']}" if alert.get("server") else ""
                 text += (f" Alert {when(alert['time'], tz)}: rule {alert['rule']} ({alert['ruleType']}){server}: "
                          f"{details_text(alert.get('details'))}.")
-        add(INCIDENT, row["id"], "incidents", f"Incident {row['title']}", text)
+        add(INCIDENT, row["id"], res.tool, f"Incident {row['title']}", text)
         for event in (extra or {}).get("events", []):
             if event["id"] not in seen_events:
                 seen_events.add(event["id"])
-                add(EVENT, event["id"], "incidents", f"Event {event['type']}",
+                add(EVENT, event["id"], res.tool, f"Event {event['type']}",
                     "Around this incident: " + _event_text(event, tz))
 
 

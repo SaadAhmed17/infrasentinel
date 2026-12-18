@@ -155,6 +155,38 @@ def test_open_incidents_include_investigating_with_an_exact_count(world):
     assert inc.data["byStatus"] == {"OPEN": 1, "INVESTIGATING": 1}
 
 
+GENERAL_QUESTION = "Give me a short update for the team."  # matches no specific rule: the general route
+
+
+def test_a_general_question_plans_the_unresolved_incidents_unless_switched_off(world):
+    r, _ = ask(world, GENERAL_QUESTION)
+    assert r.intents == ["general"]
+    assert tools.plan(r) == ["server_status", "open_incidents"]
+    assert tools.plan(r, open_incidents=False) == ["server_status"]  # the C4 run (dev-C4-20261217T230228Z)
+    specific, _ = ask(world, "Which incidents are still open?")
+    assert "open_incidents" not in tools.plan(specific)  # the incidents tool already answers it
+
+
+def test_a_general_question_gets_every_unresolved_incident_whatever_its_age(world):
+    a = world["a"]
+    _, res = ask(world, GENERAL_QUESTION)
+    open_ = res["open_incidents"]
+    assert open_.status == "ok" and open_.data["total"] == 2
+    assert [row["id"] for row in open_.data["rows"]] == [f"{a}-i2", f"{a}-i1"]  # newest first
+    assert open_.data["byStatus"] == {"OPEN": 1, "INVESTIGATING": 1}  # never a resolved one
+    assert open_.scope["statuses"] == ["OPEN", "INVESTIGATING"]
+
+
+def test_the_unresolved_incidents_never_include_another_organizations(world):
+    _, res = ask(world, GENERAL_QUESTION)
+    text = json.dumps(res["open_incidents"].data, default=str)
+    assert CANARY not in text and world["b"] not in text
+    _, res = ask(world, GENERAL_QUESTION, org=world["a"], setting=world["b"])  # org set to another one
+    assert res["open_incidents"].status == "none_found" and res["open_incidents"].data["total"] == 0
+    _, res = ask(world, GENERAL_QUESTION, org=world["b"])  # positive control: B sees only its own
+    assert [row["id"] for row in res["open_incidents"].data["rows"]] == [f"{world['b']}-i1"]
+
+
 def test_incidents_by_time_server_rule_severity_and_ip(world):
     a = world["a"]
     _, res = ask(world, "What incidents did InfraServer02 have today?")
@@ -248,7 +280,7 @@ def test_rules_are_described_from_their_settings(world):
     "Which incidents are still open?", "Which server has had the most incidents this month?",
     "Why did the SSH brute force incident on InfraServer02 fire?", "Any activity from 198.51.100.77?",
     "Failed SSH logins on InfraServer02 in the last 3 hours", "CPU usage of InfraServer02 right now",
-    "Which servers are offline right now?", "What does the SSH brute force rule check?",
+    "Which servers are offline right now?", "What does the SSH brute force rule check?", GENERAL_QUESTION,
 ])
 def test_no_tool_returns_another_organizations_data(world, question):
     _, res = ask(world, question)
@@ -258,7 +290,8 @@ def test_no_tool_returns_another_organizations_data(world, question):
 
 
 def test_without_the_organization_setting_every_tool_returns_nothing(world):
-    for question in ("Which incidents are still open?", "Failed SSH logins today", "Which servers are offline right now?"):
+    for question in ("Which incidents are still open?", "Failed SSH logins today", "Which servers are offline right now?",
+                     GENERAL_QUESTION):
         _, res = ask(world, question, setting="")
         for result in res.values():
             assert result.status in ("none_found", "no_readings"), (question, result.tool)

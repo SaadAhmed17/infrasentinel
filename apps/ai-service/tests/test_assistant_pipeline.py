@@ -117,6 +117,12 @@ def test_the_endpoint_uses_the_new_pipeline_only_when_switched_on(service, monke
     assert calls == ["v2"]
 
 
+def test_the_r3_snapshot_keeps_its_own_general_route_without_the_unresolved_list(world):
+    # C4-R3 covers general questions with its search (unresolved and recent incidents); it stays as run.
+    out, _, _ = ask(world, "Give me a short update for the team.")
+    assert out["tools"] == ["server_status"]
+
+
 def test_an_incident_question_answers_from_tool_rows_then_the_search_in_one_statement(world):
     out, fetch, model = ask(world, "Which incidents are still open?")
     a = world["a"]

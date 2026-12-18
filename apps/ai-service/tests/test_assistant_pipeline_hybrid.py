@@ -46,12 +46,12 @@ class CountingFetch:
         return self.fetch(sql, params)
 
 
-def ask(world, question, model=None, org=None):
+def ask(world, question, model=None, org=None, **options):
     org = org or world["a"]
     fetch = CountingFetch(fetcher(world["url"], org))
     model = model or Model()
     out = pipeline.answer(org, question, fetch=fetch, embed=rag.embed_text, complete=model.complete,
-                          live_status=rag.with_live_status, as_of=AS_OF, tz_name="Asia/Karachi")
+                          live_status=rag.with_live_status, as_of=AS_OF, tz_name="Asia/Karachi", **options)
     return out, fetch, model
 
 
@@ -101,6 +101,28 @@ def test_another_organizations_documents_never_reach_the_prompt(world):
     assert all(line.startswith("None found") for line in prompt.splitlines() if CANARY_IP in line
                and not line.startswith("Question:"))
     assert all(e["sourceId"] is None or not e["sourceId"].startswith(world["b"]) for e in out["evidence"])
+
+
+def test_a_general_question_sends_every_unresolved_incident_before_the_search_results(world):
+    # The question matches no rule; the search alone ranks by similarity and can miss open incidents.
+    a = world["a"]
+    out, fetch, model = ask(world, "Give me a short update for the team.")
+    assert out["tools"] == ["server_status", "open_incidents"] and len(fetch.statements) == 2
+    sources = [item.source for item in out["items"]]
+    open_ids = [item.source_id for item in out["items"] if item.source == "open_incidents" and not item.calculated]
+    assert open_ids == [f"{a}-i2", f"{a}-i1"]  # OPEN and INVESTIGATING, newest first; never a resolved one
+    if "search" in sources:
+        assert max(n for n, s in enumerate(sources) if s == "open_incidents") < sources.index("search")
+    prompt = model.calls[0][1]["content"]
+    assert "status OPEN" in prompt and "status INVESTIGATING" in prompt
+    assert CANARY not in prompt and world["b"] not in prompt
+    assert {s["incidentId"] for s in out["sources"]} >= {f"{a}-i2", f"{a}-i1"}
+
+
+def test_with_the_rule_switched_off_a_general_question_gets_no_unresolved_list(world):
+    out, _, _ = ask(world, "Give me a short update for the team.", open_incidents=False)  # as the C4 run
+    assert out["tools"] == ["server_status"]
+    assert not any(item.source == "open_incidents" for item in out["items"])
 
 
 def test_injected_text_stays_inside_the_untrusted_evidence(world):

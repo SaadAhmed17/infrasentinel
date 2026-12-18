@@ -16,7 +16,7 @@ Numbers come from SQL: counts, averages, maxima, gaps and durations are computed
 model is told to copy them, not to calculate (assistant/prompt.py).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 import psycopg2
@@ -201,18 +201,23 @@ _INCIDENT_ROW = """json_build_object('id', i.id, 'title', i.title, 'severity', i
             WHERE a."incidentId" = i.id))"""
 
 
+def _list_fields(sel: str) -> list[str]:
+    """The exact count, the count per status and the newest ROW_LIMIT rows of an incident selection."""
+    return [
+        f"'total', (SELECT count(*) FROM {sel})",
+        ("'byStatus', (SELECT coalesce(json_object_agg(status, n), '{}') FROM "
+         f"(SELECT status::text, count(*) n FROM {sel} GROUP BY 1) x)"),
+        (f"'rows', (SELECT coalesce(json_agg({_INCIDENT_ROW} ORDER BY i.\"createdAt\" DESC), '[]') FROM "
+         f"(SELECT * FROM {sel} ORDER BY \"createdAt\" DESC LIMIT {ROW_LIMIT}) i)"),
+    ]
+
+
 def _incidents_part(route: Route, as_of: datetime, with_events: bool) -> _Part:
     where, params, scope = _incident_filters(route, as_of, "in_")
     stats = "incident_stats" in route.intents
     detail = "incident_detail" in route.intents
     ctes = [f"in_sel AS (SELECT i.* FROM \"Incident\" i WHERE {where})"]
-    fields = [
-        "'total', (SELECT count(*) FROM in_sel)",
-        ("'byStatus', (SELECT coalesce(json_object_agg(status, n), '{}') FROM "
-         "(SELECT status::text, count(*) n FROM in_sel GROUP BY 1) x)"),
-        (f"'rows', (SELECT coalesce(json_agg({_INCIDENT_ROW} ORDER BY i.\"createdAt\" DESC), '[]') FROM "
-         f"(SELECT * FROM in_sel ORDER BY \"createdAt\" DESC LIMIT {ROW_LIMIT}) i)"),
-    ]
+    fields = _list_fields("in_sel")
     if stats:
         params["in_tz"] = route.time.tz if route.time is not None else "Asia/Karachi"
         for name, key, join in (
@@ -250,6 +255,21 @@ def _incidents_part(route: Route, as_of: datetime, with_events: bool) -> _Part:
             + events + ") ORDER BY i.\"createdAt\" DESC), '[]') FROM "
             f"(SELECT * FROM in_sel ORDER BY \"createdAt\" DESC LIMIT {DETAIL_INCIDENTS}) i)")
     return _Part("incidents", "json_build_object(" + ", ".join(fields) + ")", params, ctes, uses_events=detail,
+                 scope=scope)
+
+
+UNRESOLVED = ("OPEN", "INVESTIGATING")
+
+
+def _open_incidents_part(route: Route, as_of: datetime) -> _Part:
+    """Every unresolved incident at the question time, of any age (D45): a general question (no
+    specific rule matched) would otherwise see the open incidents only if the search ranked them
+    high. The same filters, organization check and statement as the incidents tool, with the status
+    fixed to OPEN or INVESTIGATING; a server named in the question still narrows it."""
+    where, params, scope = _incident_filters(replace(route, statuses=list(UNRESOLVED)), as_of, "oi_")
+    scope["asked"] = "unresolved incidents at the question time (any period)"
+    ctes = [f"oi_sel AS (SELECT i.* FROM \"Incident\" i WHERE {where})"]
+    return _Part("open_incidents", "json_build_object(" + ", ".join(_list_fields("oi_sel")) + ")", params, ctes,
                  scope=scope)
 
 
@@ -389,14 +409,17 @@ def _rules_part(route: Route) -> _Part:
 
 # --- planning and running -----------------------------------------------------------------------------
 
-def plan(route: Route) -> list[str]:
-    """The tools a route needs, in evidence order."""
+def plan(route: Route, open_incidents: bool = True) -> list[str]:
+    """The tools a route needs, in evidence order. open_incidents: a general route also lists every
+    unresolved incident (D45); off only to reproduce the C4 run, which predates it."""
     if route.decline or route.ambiguous or (route.unknown_servers and not route.servers):
         return []
     tools = []
     intents = set(route.intents)
     if "server_status" in intents or intents == {"general"}:
         tools.append("server_status")
+    if open_incidents and intents == {"general"}:
+        tools.append("open_incidents")
     if intents & {"incident_list", "incident_stats", "incident_detail"}:
         tools.append("incidents")
     if "security_events" in intents:
@@ -415,6 +438,8 @@ def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_eve
     for name in tools:
         if name == "incidents":
             parts.append(_incidents_part(route, as_of, with_events))
+        elif name == "open_incidents":
+            parts.append(_open_incidents_part(route, as_of))
         elif name == "events" and with_events:
             parts.append(_events_part(route, as_of))
         elif name == "metrics":
@@ -465,7 +490,7 @@ def run(route: Route, org_id: str, as_of: datetime, fetch, tools: list[str] | No
 
 
 def _result(name: str, scope: dict, data) -> ToolResult:
-    if name in ("incidents", "events"):
+    if name in ("incidents", "open_incidents", "events"):
         status = OK if data["total"] else NONE_FOUND
     elif name == "metrics":
         status = OK if any(s["readings"] for s in data) else (NO_READINGS if data else NONE_FOUND)

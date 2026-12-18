@@ -186,7 +186,8 @@ class Runner:
 
         out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
                               live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
-                              catalog=self._catalogs[org_id], search=search, history=history, previous=previous)
+                              catalog=self._catalogs[org_id], search=search, history=history, previous=previous,
+                              open_incidents=False)  # C4 predates the unresolved-incidents rule (D45)
         if calls["error"] is not None:
             raise calls["error"]
         timings = dict(out["timings"])
