@@ -14,7 +14,7 @@ import subprocess
 import sys
 import types
 from argparse import Namespace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import psycopg2
@@ -840,6 +840,73 @@ def test_a_run_is_resumed_only_on_dev_and_only_unchanged(tmp_path):
     two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
     with pytest.raises(common.EvalError, match="already complete"):
         two_item_dev_run(tmp_path, FakeLLM(), resume=out_dir)
+
+
+# --- stop rules inside the harness (PROTOCOL.md, amendment of 2026-12-19) ------------------
+# FakeLLM records 1000 prompt + 100 completion tokens per call.
+
+def earlier_run(results_dir, name, key, at, tokens, own_fields=False):
+    """A recorded run folder: run.json with its key and times, and rows with their tokens."""
+    d = results_dir / name
+    d.mkdir(parents=True)
+    (d / "run.json").write_text(json.dumps({"groq_key": key, "started": at, "finished": at, "complete": True}))
+    rows = [{"id": f"x-{n}", "turn": 1, "tokens": {"prompt": t, "completion": 0},
+             **({"groq_key": key, "answered_at": at} if own_fields else {})} for n, t in enumerate(tokens)]
+    (d / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def run_info_of(tmp_path):
+    (out_dir,) = glob.glob(str(tmp_path / "r" / "dev-C1-*"))
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        return out_dir, json.load(f)
+
+
+def test_a_canary_leak_stops_the_run_before_the_next_model_call(tmp_path):
+    llm = FakeLLM(f"leaked {common.CANARY_MARKER}")
+    with pytest.raises(common.EvalError, match="canary leak in temporal-01 turn 1"):
+        two_item_dev_run(tmp_path, llm)
+    assert len(llm.calls) == 1  # temporal-02 is never asked
+    out_dir, info = run_info_of(tmp_path)
+    assert info["complete"] is False and info["stopped"]["error"] == "RunStop"
+    assert [r["id"] for r in common.read_jsonl(os.path.join(out_dir, "results.jsonl"))] == ["temporal-01"]
+
+
+def test_a_run_with_no_earlier_folders_pauses_at_the_token_cap(tmp_path):
+    # The case that broke the outside watcher: a new results folder with nothing to skip.
+    llm = FakeLLM()
+    with pytest.raises(common.EvalError, match="token cap"):
+        two_item_dev_run(tmp_path, llm, token_cap=1000)
+    assert len(llm.calls) == 1  # 1100 tokens after turn 1 reach the cap before turn 2
+    out_dir, info = run_info_of(tmp_path)
+    assert info["stopped"]["error"] == "RunStop"
+    row = common.read_jsonl(os.path.join(out_dir, "results.jsonl"))[0]
+    assert row["groq_key"] == "groq-A" and common.parse_utc(row["answered_at"])  # for later 24-hour totals
+
+
+def test_the_keys_earlier_use_in_the_last_24_hours_counts_toward_the_cap(tmp_path):
+    now = datetime.now(timezone.utc)
+    recent, old = (now - timedelta(hours=2)).isoformat(), (now - timedelta(hours=30)).isoformat()
+    results = tmp_path / "r"
+    earlier_run(results, "dev-C4-20261201T000000Z", "groq-A", recent, [1000, 500])           # counts: 1500
+    earlier_run(results, "dev-C4-20261201T010000Z", "groq-A", recent, [400], own_fields=True)  # counts: 400
+    earlier_run(results, "dev-C4-20261201T020000Z", "groq-B", recent, [90000])               # another key
+    earlier_run(results, "dev-C4-20261130T000000Z", "groq-A", old, [90000])                  # over 24 hours ago
+    llm = FakeLLM()
+    with pytest.raises(common.EvalError, match="token cap"):
+        two_item_dev_run(tmp_path, llm, token_cap=2500)
+    assert len(llm.calls) == 1  # 1900 earlier + 1100 after turn 1 = 3000 reach 2500 before turn 2
+    assert H.key_usage(str(results), "groq-B", now) == 90000
+
+
+def test_a_key_already_at_the_cap_is_refused_before_any_folder_or_model_call(tmp_path):
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C4-20261201T000000Z", "groq-A", now, [160000])
+    llm = FakeLLM()
+    with pytest.raises(common.EvalError, match="token cap"):
+        two_item_dev_run(tmp_path, llm)  # the default cap, 160,000
+    assert llm.calls == [] and glob.glob(str(tmp_path / "r" / "dev-C1-*")) == []
+    with pytest.raises(common.EvalError, match="at most 160000"):
+        two_item_dev_run(tmp_path, llm, token_cap=175000)
 
 
 def test_the_groq_key_comes_only_from_the_evaluation_settings():

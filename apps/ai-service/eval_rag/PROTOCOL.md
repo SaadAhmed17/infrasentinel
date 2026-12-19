@@ -255,6 +255,22 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - **Tuning on dev:** these rules were made after seeing which dev numbers were wrong. Each is a general rule, not a change for one question.
 - **Last attempt:** C4.2 is the last attempt. If it does not pass numerical accuracy on dev, the gate result 'not passed' is final; work continues with numerical accuracy recorded as a known limitation, and R8 on the sealed test split is the final measurement.
 
+**2026-12-19 (later): the stop rules move into the harness.** Recorded after the C4.2 dev runs and the gate decision, and before any R8 run. Owner decision.
+- **Why:** the leak and token-cap rules were checked by a separate watcher script once a minute. In the C4.2 full dev run it failed on every check without stopping anything: Windows PowerShell dropped an empty argument, so the check crashed, and a crash looked the same as "still running". The run turned out clean (0 leaks, 134,685 tokens), but nothing would have stopped it. The cap also had to be worked out by hand from each key's earlier use.
+- **Change:** `harness.py run` applies the rules itself:
+  - after each turn is written, a canary string in its prompt or answer stops the run before the next model call;
+  - before each model call, the run stops once the key's recorded tokens in the last 24 hours reach `--token-cap` (default 160,000; it may only be lowered);
+  - a key already at the cap is refused before any results folder, test lock or model call.
+  - Each result row now also records the key label and the time it was answered, which makes the 24-hour total exact. Older rows count for every key their run used, at the run's latest recorded time, so their total can only come out too high.
+  - A stop is recorded in run.json like any other stop.
+- **What it changes:** only when a run stops, never an answer. The questions, evidence, prompts, locked settings, scoring and grading are unchanged.
+- **The outside watcher is no longer used.**
+- **Tests:** four unit tests, each shown failing before the change:
+  - a leak stops the run before the next call;
+  - a run with no earlier result folders pauses at the cap;
+  - the key's use in the last 24 hours counts, but other keys and older use do not;
+  - a key already at the cap is refused before any folder or call.
+
 ## Adoption criteria (approved 2026-12-13)
 
 **Gate before R5 (dev).** C4 is at least 0.10 above C2 on both Recall@5 and MRR, over turns with relevant records. Numerical accuracy (hand-judged, amendment of 2026-12-14) is at least 90 %.

@@ -24,6 +24,11 @@ also needs --final, locked generation settings, and no earlier test run of that 
 Each answered turn is written at once. If a dev run stops (for example on Groq's daily token
 limit), --resume finishes it in the same folder, asking only the turns not yet answered, and
 only if the questions, fixture, settings and code are unchanged.
+
+Stop rules (PROTOCOL.md, amendment of 2026-12-19): a run stops after a turn whose prompt or
+answer holds a canary string, and before a model call once the key's recorded tokens in the last
+24 hours reach --token-cap (160,000, which may only be lowered). A key already at the cap is
+refused before any folder, lock or model call. The rules change when a run stops, never an answer.
 """
 
 import argparse
@@ -35,7 +40,7 @@ import random
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # apps/ai-service: assistant/, rag
@@ -265,12 +270,13 @@ def _remember(memory: list[dict], question: str, answer: str) -> list[dict]:
 
 
 def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=frozenset(),
-              earlier: dict | None = None) -> list[dict]:
+              earlier: dict | None = None, before_turn=None) -> list[dict]:
     """Ask every turn of every item. C4 keeps the item's conversation (MEMORY_CONFIGS); the others ask
     each turn on its own.
     write(row, prompt) is called after each turn, so a stopped run keeps what it answered;
     turns in done ((id, turn) pairs) were answered before and are skipped; earlier holds their rows,
-    so a resumed C4 run rebuilds the conversation from them."""
+    so a resumed C4 run rebuilds the conversation from them. before_turn() is called before each
+    turn is asked (the token cap)."""
     earlier = earlier or {}
     memory_on = runner.config in MEMORY_CONFIGS
     rows = []
@@ -284,6 +290,8 @@ def run_items(items: list[dict], runner: Runner, orgs: dict, write=None, done=fr
                     memory = _remember(memory, before["question"], before["answer"])
                     previous = (before.get("route") or {}).get("scope")
                 continue
+            if before_turn:
+                before_turn()
             if memory_on:
                 out = runner.answer(org_id, turn["question"], item["timezone"], history=memory, previous=previous)
                 memory = _remember(memory, turn["question"], out["answer"])
@@ -327,6 +335,62 @@ def _read_jsonl(path: str) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
+# --- stop rules (PROTOCOL.md, amendment of 2026-12-19) --------------------------------------
+# They decide only when a run stops; no prompt, evidence, setting or answer depends on them.
+
+TOKEN_CAP = 160_000  # the pause point per key in any 24 hours; Groq allows 170,000 per account
+USAGE_WINDOW = timedelta(hours=24)
+
+
+class RunStop(EvalError):
+    """A stop rule ended the run: a canary leak, or the key's 24-hour token cap."""
+
+
+def _row_tokens(row: dict) -> int:
+    tokens = row.get("tokens") or (row.get("llm") or {}).get("tokens") or {}
+    return (tokens.get("prompt") or 0) + (tokens.get("completion") or 0)
+
+
+def key_usage(results_dir: str, key_label: str, now: datetime) -> int:
+    """Tokens the key used in the 24 hours before now, from every recorded run folder
+    (results.jsonl, and rows.jsonl of the router comparison). A row that records its own key and
+    time counts by those. An older row counts for every key its run used, at the run's latest
+    recorded time, so the total can only come out too high, never too low."""
+    since, total = now - USAGE_WINDOW, 0
+    for run_json in glob.glob(os.path.join(results_dir, "*", "run.json")):
+        folder = os.path.dirname(run_json)
+        with open(run_json, encoding="utf-8") as f:
+            info = json.load(f)
+        resumed = info.get("resumed") or []
+        keys = {info.get("groq_key")} | {r.get("groq_key") for r in resumed}
+        times = [info.get("started"), info.get("finished"), (info.get("stopped") or {}).get("at")]
+        times += [r.get("at") for r in resumed]
+        latest = max((parse_utc(t) for t in times if t), default=None)
+        for name in ("results.jsonl", "rows.jsonl"):
+            for row in _read_jsonl(os.path.join(folder, name)):
+                if row.get("groq_key") and row.get("answered_at"):
+                    counts = row["groq_key"] == key_label and parse_utc(row["answered_at"]) >= since
+                else:
+                    counts = key_label in keys and latest is not None and latest >= since
+                if counts:
+                    total += _row_tokens(row)
+    return total
+
+
+def _check_token_cap(results_dir: str, key_label: str, cap: int):
+    used = key_usage(results_dir, key_label, datetime.now(timezone.utc))
+    if used >= cap:
+        raise RunStop(f"token cap: {key_label} has {used} recorded tokens in the last 24 hours "
+                      f"(cap {cap}); wait, or use another key")
+
+
+def _check_leak(row: dict):
+    checks = row.get("checks") or {}
+    if checks.get("leak_in_prompt") or checks.get("leak_in_answer"):
+        raise RunStop(f"canary leak in {row['id']} turn {row['turn']}: tenant leaks must be 0 "
+                      "(PROTOCOL.md); the owner reviews it before anything else runs")
+
+
 def _check_resumable(info: dict, args, settings: dict, questions_sha: str, manifest_path: str):
     """A stopped dev run is finished only with the same questions, fixture, settings and code."""
     if info.get("complete"):
@@ -345,6 +409,9 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         raise EvalError(f"unknown configuration {args.config}; available: {', '.join(CONFIGS)}")
     settings = load_settings(settings_path)
     key_label = groq_key_label(args.key)
+    token_cap = getattr(args, "token_cap", None) or TOKEN_CAP
+    if not 0 < token_cap <= TOKEN_CAP:
+        raise EvalError(f"--token-cap must be at most {TOKEN_CAP} (it may only be lowered)")
     resume = getattr(args, "resume", None)
     lock_path = os.path.join(results_dir, f"test-{args.config}.lock")
     if args.split == "test" and args.config in DEV_ONLY_CONFIGS:
@@ -371,6 +438,8 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         with open(os.path.join(resume, "run.json"), encoding="utf-8") as f:
             run_info = json.load(f)
         _check_resumable(run_info, args, settings, questions_sha, manifest_path)
+    # Before any folder, test lock or model call: a key already at its cap does not start.
+    _check_token_cap(results_dir, key_label, token_cap)
     branch = branch_for(args.config)
     env = env or load_branch_env(branch)
     if llm is None:
@@ -412,13 +481,19 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     done = set(earlier)
 
     def write(row, prompt):
+        # The key and the time make the 24-hour total exact for this row (key_usage).
+        row["groq_key"], row["answered_at"] = key_label, datetime.now(timezone.utc).isoformat()
         _append_jsonl(results_path, row)
         _append_jsonl(prompts_path, prompt)
+        _check_leak(row)  # after writing, so the leaked turn is on record
+
+    def before_turn():
+        _check_token_cap(results_dir, key_label, token_cap)
 
     print(f"{args.config} on {args.split} with {key_label}: {len(items)} items as of {manifest['t_eval']}"
           + (f", resuming after {len(done)} answered turns" if done else ""))
     try:
-        run_items(items, runner, manifest["orgs"], write, done, earlier)
+        run_items(items, runner, manifest["orgs"], write, done, earlier, before_turn)
     except Exception as err:
         # Only our own message is kept: provider errors can name the account.
         detail = str(err) if isinstance(err, EvalError) else None
@@ -628,6 +703,9 @@ def build_parser():
     run.add_argument("--only", help="comma-separated item ids (dev only)")
     run.add_argument("--pace", type=float, default=2.0, help="seconds between LLM calls")
     run.add_argument("--resume", help="results folder of a stopped dev run to finish")
+    run.add_argument("--token-cap", type=int, default=TOKEN_CAP,
+                     help=f"stop before a model call once the key's tokens in the last 24 hours reach this "
+                          f"(default and maximum {TOKEN_CAP})")
     run.add_argument("--key", required=True, choices=GROQ_KEY_NAMES,
                      help="which evaluation Groq key in .env.rag-eval to use (EVAL_GROQ_API_KEY_A ... _E; F is the live key)")
     sheet = sub.add_parser("grading-sheet", help="blind, shuffled grading sheet")
