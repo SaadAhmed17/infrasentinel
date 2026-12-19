@@ -588,6 +588,12 @@ Owner decision: RLS live on the real database before the presentation. Design an
 
 The Ledger redesign (branch `claude/ui-redesign-4c49be`, D40) was merged into `team-dev` in `6e3208a` (git: 2026-12-15) without the owner's approval. The merge was reverted on 2026-12-18. The work is kept unchanged on branch `ui-ledger-redesign` (`198924f`, pushed to origin) for a separate review; its full record (what was done, verified and left open) stays in that branch's PROGRESS.md.
 
+## Merging team-dev into develop (owner's decision, 2026-12-20)
+
+- `team-dev` is merged into `develop` once, after all the assistant (RAG) work is finished: R5 (conversation tables), R6 (reviewed and completed) and R8 (the sealed test run). It is one merge, reviewed before it is made, and the owner confirms it.
+- Until then, `team-dev` is pushed after each phase, with CI green on the pushed commit.
+- Right after R5, the owner gets an R6 inventory: what Hashim's R6 work on `team-dev` includes, what the handover plan said it should include, and its test status.
+
 ## Next steps
 
 See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Recommended order: Stage 1 security/correctness fixes (K1–K5), then Stage 2 ML evaluation, then new attack types.
