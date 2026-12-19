@@ -188,7 +188,8 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
            clock=time.perf_counter, search: str = "hybrid",
-           history: list[dict] | None = None, previous: dict | None = None, open_incidents: bool = True) -> dict:
+           history: list[dict] | None = None, previous: dict | None = None, open_incidents: bool = True,
+           derived: bool = True) -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
@@ -204,7 +205,12 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     open_incidents (D45, only with the hybrid search): a general question also gets every unresolved
     incident as a tool result, so the open ones are never left to the search's ranking. R3's search
     covers general questions itself (search_part), so the C4-R3 snapshot never uses it; False
-    reproduces the C4 run."""
+    reproduces the C4 run.
+
+    derived (D46, only with the hybrid search): the calculated items for numbers the model must not
+    work out itself (tools.py): gaps between event types, an alert's value against its threshold, the
+    time beyond a threshold from the readings and the gap in metrics around a heartbeat alert, and
+    the alerts of incidents found by an IP. False reproduces the C4 and C4.1 runs."""
     if search not in SEARCHES:
         raise ValueError(f"unknown search {search!r}")
     hybrid = search == "hybrid"
@@ -239,7 +245,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     stats: dict = {}
     if hybrid:
         results = tools.run(r, organization_id, as_of, fetch, planned,
-                            extra=(retrieval.part(r, vector_text, as_of),))
+                            extra=(retrieval.part(r, vector_text, as_of),), derived=derived)
         found = next((x.data for x in results if x.tool == "knowledge"), None) or {"docs": [], "counts": {}}
         results = [x for x in results if x.tool != "knowledge"]
         timings["retrieval_ms"] = _ms(clock() - t)
@@ -256,7 +262,8 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
             return result
     else:
         general = set(r.intents) == {"general"}
-        results = tools.run(r, organization_id, as_of, fetch, planned, extra=(search_part(vector_text, as_of, general),))
+        results = tools.run(r, organization_id, as_of, fetch, planned, extra=(search_part(vector_text, as_of, general),),
+                            derived=False)  # the R3 snapshot (C4-R3) stays as it was run
         search_rows = _search_rows(next((x.data for x in results if x.tool == "search"), []))
         results = [x for x in results if x.tool != "search"]
         timings["retrieval_ms"] = _ms(clock() - t)

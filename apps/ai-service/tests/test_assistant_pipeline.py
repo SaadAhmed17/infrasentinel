@@ -123,6 +123,12 @@ def test_the_r3_snapshot_keeps_its_own_general_route_without_the_unresolved_list
     assert out["tools"] == ["server_status"]
 
 
+def test_the_r3_snapshot_gets_no_calculated_items_of_c42(world):
+    out, _, _ = ask(world, "How many minutes passed between the last failed SSH attempt and the successful login "
+                           "today?")
+    assert out["tools"] == ["events"] and not any(i.label == "Gap between event types" for i in out["items"])
+
+
 def test_an_incident_question_answers_from_tool_rows_then_the_search_in_one_statement(world):
     out, fetch, model = ask(world, "Which incidents are still open?")
     a = world["a"]

@@ -107,10 +107,96 @@ def _seed(url):
     return a, b, readings
 
 
+def _seed_calc(url, b):
+    """Organization C, for the calculated items of D46: metric-threshold incidents (above and below a
+    threshold), heartbeat incidents with a gap in metrics (closed and still open), LSTM alerts (one with
+    a value that is not a number), SSH events on two servers, and two alerts that point at organization
+    B's server (bad data that must never make C read B's metrics)."""
+    c = f"orgC-{uuid.uuid4().hex[:6]}"
+    conn = psycopg2.connect(url)
+    with conn, conn.cursor() as cur:
+        cur.execute('INSERT INTO "Organization" (id, name) VALUES (%s, %s)', (c, c))
+        for sid, name in ((f"{c}-web", "WebServer01"), (f"{c}-db", "DbServer01")):
+            cur.execute('INSERT INTO "Server" (id, name, "apiKey", "organizationId", status, "lastHeartbeat") '
+                        "VALUES (%s, %s, %s, %s, 'ONLINE', %s)", (sid, name, f"isk_{uuid.uuid4().hex}", c, T))
+
+        def rule(rid, name, kind, **extra):
+            cols = ", ".join(f'"{k}"' for k in extra)
+            cur.execute(f'INSERT INTO "Rule" (id, name, "ruleType", severity, "isActive", "organizationId"'
+                        f'{", " + cols if cols else ""}) VALUES (%s, %s, %s, %s, true, %s'
+                        f'{", %s" * len(extra)})', (rid, name, kind, "HIGH", c, *extra.values()))
+
+        rule(f"{c}-r-cpu", "High CPU alert", "METRIC_THRESHOLD", metricField="CPU_USAGE", operator="GREATER_THAN",
+             threshold=81.0, durationSeconds=100)
+        rule(f"{c}-r-mem", "Low Memory Alert", "METRIC_THRESHOLD", metricField="MEM_USAGE", operator="LESS_THAN",
+             threshold=20.0, durationSeconds=60)
+        rule(f"{c}-r-hb", "Critical Service Crash", "HEARTBEAT_MISSING", durationSeconds=120)
+        rule(f"{c}-r-lstm", "LSTM Anomaly Detection", "ANOMALY_DETECTION")
+
+        def incident(iid, title, status, created, rule_id, server_id, details, resolved=None):
+            cur.execute('INSERT INTO "Incident" (id, title, severity, status, "organizationId", "createdAt", '
+                        '"resolvedAt") VALUES (%s, %s, %s, %s, %s, %s, %s)',
+                        (iid, title, "HIGH", status, c, created, resolved))
+            cur.execute('INSERT INTO "Alert" (id, "ruleId", "serverId", "incidentId", details, "createdAt") '
+                        "VALUES (%s, %s, %s, %s, %s, %s)", (f"{iid}-a", rule_id, server_id, iid, Json(details), created))
+
+        m = timedelta(minutes=1)
+        incident(f"{c}-i1", "High CPU alert", "RESOLVED", T - 48 * m - timedelta(seconds=20), f"{c}-r-cpu", f"{c}-web",
+                 {"metricField": "CPU_USAGE", "value": 92.5, "threshold": 81}, resolved=T - 36 * m)
+        incident(f"{c}-i2", "Low Memory Alert", "RESOLVED", T - 39 * m, f"{c}-r-mem", f"{c}-web",
+                 {"metricField": "MEM_USAGE", "value": 15, "threshold": 20}, resolved=T - 30 * m)
+        incident(f"{c}-i3", "Critical Service Crash", "RESOLVED", T - 18 * m, f"{c}-r-hb", f"{c}-web",
+                 {"secondsSinceLastHeartbeat": 120}, resolved=T - 14 * m)
+        incident(f"{c}-i4", "Critical Service Crash", "OPEN", T - 118 * m, f"{c}-r-hb", f"{c}-db",
+                 {"secondsSinceLastHeartbeat": 120})
+        incident(f"{c}-i5", "LSTM Anomaly Detection", "RESOLVED", T - 300 * m, f"{c}-r-lstm", f"{c}-web",
+                 {"reconstructionError": 0.022228, "threshold": 0.009242, "detectionMethod": "LSTM-Autoencoder"},
+                 resolved=T - 290 * m)
+        incident(f"{c}-i6", "LSTM Anomaly Detection", "RESOLVED", T - 360 * m, f"{c}-r-lstm", f"{c}-web",
+                 {"reconstructionError": "high", "threshold": 0.01}, resolved=T - 350 * m)
+        # Bad data: C's alerts on B's server (B has a reading of 77.77 a minute before T).
+        incident(f"{c}-i7", "High CPU alert", "RESOLVED", T - 30 * m, f"{c}-r-cpu", f"{b}-s2",
+                 {"metricField": "CPU_USAGE", "value": 77.77, "threshold": 50}, resolved=T - 20 * m)
+        incident(f"{c}-i8", "Critical Service Crash", "RESOLVED", T - 31 * m, f"{c}-r-hb", f"{b}-s2",
+                 {"secondsSinceLastHeartbeat": 120}, resolved=T - 21 * m)
+
+        def event(kind, created, server, user, ip):
+            cur.execute('INSERT INTO "Event" (id, "eventType", source, severity, message, metadata, "organizationId", '
+                        '"createdAt") VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                        (str(uuid.uuid4()), kind, "ssh-log-agent", "INFO", kind,
+                         Json({"username": user, "ipAddress": ip, "serverId": server}), c, created))
+
+        h, s = timedelta(hours=1), timedelta(seconds=1)
+        # WebServer01: two failures, then a success 7 minutes after the last one. DbServer01, in between:
+        # failure, success, failure, success a minute apart. Taken together in time order, the web
+        # success would follow a db success; per server, it follows the web failure.
+        event("SSH_LOGIN_FAILURE", T - 3 * h, f"{c}-web", "ann", "203.0.113.50")
+        event("SSH_LOGIN_FAILURE", T - 3 * h + 10 * s, f"{c}-web", "ann", "203.0.113.50")
+        event("SSH_LOGIN_SUCCESS", T - 3 * h + 10 * s + 7 * m, f"{c}-web", "ann", "203.0.113.50")
+        for n, kind in enumerate(("SSH_LOGIN_FAILURE", "SSH_LOGIN_SUCCESS", "SSH_LOGIN_FAILURE", "SSH_LOGIN_SUCCESS")):
+            event(kind, T - 3 * h + (n + 1) * m, f"{c}-db", "bob", "203.0.113.51")
+
+        # WebServer01: a reading every 10 s for the last hour, none between -20 and -14 minutes.
+        # CPU 92.5 from -50:00 to -46:20 (23 readings), otherwise 50; memory 15 from -40 to -38 minutes
+        # (13 readings), otherwise 60. DbServer01: readings from -3 h to -2 h, none since.
+        for step in range(361):
+            ts = T - h + timedelta(seconds=10 * step)
+            if T - 20 * m < ts < T - 14 * m:
+                continue
+            cpu = 92.5 if T - 50 * m <= ts <= T - 46 * m - 20 * s else 50.0
+            mem = 15.0 if T - 40 * m <= ts <= T - 38 * m else 60.0
+            cur.execute('INSERT INTO "Metric" (id, "serverId", "cpuUsage", "memUsage", "diskUsage", "timestamp") '
+                        "VALUES (%s, %s, %s, %s, 70.0, %s)", (str(uuid.uuid4()), f"{c}-web", cpu, mem, ts))
+            cur.execute('INSERT INTO "Metric" (id, "serverId", "cpuUsage", "memUsage", "diskUsage", "timestamp") '
+                        "VALUES (%s, %s, 30.0, 50.0, 70.0, %s)", (str(uuid.uuid4()), f"{c}-db", ts - 2 * h))
+    conn.close()
+    return c
+
+
 @pytest.fixture(scope="module")
 def world(pg_url):
     a, b, readings = _seed(pg_url)
-    return {"url": pg_url, "a": a, "b": b, "readings": readings}
+    return {"url": pg_url, "a": a, "b": b, "readings": readings, "c": _seed_calc(pg_url, b)}
 
 
 def fetcher(url, org):
@@ -131,12 +217,12 @@ def fetcher(url, org):
     return fetch
 
 
-def ask(world, question, org=None, setting=None):
+def ask(world, question, org=None, setting=None, **options):
     org = org or world["a"]
     fetch = fetcher(world["url"], org if setting is None else setting)
     catalog = tools.load_catalog(fetch, org)
     r = route(question, catalog, AS_OF, "Asia/Karachi")
-    return r, {res.tool: res for res in tools.run(r, org, AS_OF, fetch)}
+    return r, {res.tool: res for res in tools.run(r, org, AS_OF, fetch, **options)}
 
 
 def test_the_catalog_holds_only_the_organizations_servers_and_live_rules(world):
@@ -335,6 +421,145 @@ def test_long_windows_are_clipped_and_say_so(world):
     assert res["metrics"].scope["clipped"] and res["metrics"].scope["limit"] == "31 days"
     _, res = ask(world, "Failed SSH logins in the last 30 minutes")
     assert not res["events"].scope["clipped"] and res["events"].status == "none_found"
+
+
+# --- calculated items (D46, configuration C4.2) -------------------------------------------------------
+
+GAP_QUESTION = "How many minutes passed between the last failed SSH attempt and the successful login today?"
+
+
+def _alerts(res, incident_id):
+    detail = next(d for d in res["incidents"].data["detail"] if d["incident"]["id"] == incident_id)
+    return detail["alerts"]
+
+
+def test_the_gap_between_two_event_types_is_calculated_for_the_nearest_pair(world):
+    _, res = ask(world, GAP_QUESTION)
+    (change,) = res["events"].data["changes"]
+    # 6 failures from -3:01:00, 5 s apart (the last at -3:00:35), then the success at -2:50:00
+    assert (change["fromType"], change["toType"], change["server"]) == ("SSH_LOGIN_FAILURE", "SSH_LOGIN_SUCCESS",
+                                                                      "InfraServer02")
+    assert change["seconds"] == 635 and float(change["minutes"]) == 10.6
+    assert change["fromTime"].startswith("2026-12-13T08:59:25") and change["toTime"].startswith("2026-12-13T09:10:00")
+    assert (change["fromUser"], change["toUser"], change["toIp"]) == ("oracle", "oracle", "203.0.113.5")
+
+
+def test_event_type_gaps_stay_within_one_server_and_are_at_most_three(world):
+    _, res = ask(world, GAP_QUESTION, org=world["c"])
+    changes = res["events"].data["changes"]
+    assert len(changes) == tools.CHANGE_LIMIT == 3  # DbServer01 alone has 3 changes, WebServer01 1
+    assert [(x["server"], x["toType"], float(x["minutes"])) for x in changes] == [
+        ("WebServer01", "SSH_LOGIN_SUCCESS", 7.0),  # after the web failure, not after the db success
+        ("DbServer01", "SSH_LOGIN_SUCCESS", 1.0), ("DbServer01", "SSH_LOGIN_FAILURE", 1.0)]  # newest first
+
+
+def test_no_gap_is_calculated_when_the_events_hold_one_type(world):
+    _, res = ask(world, "How many failed SSH logins were there on WebServer01 today?", org=world["c"])
+    assert res["events"].data["total"] == 2 and res["events"].data["changes"] == []
+
+
+def test_an_alert_value_is_compared_with_its_threshold(world):
+    c = world["c"]
+    _, res = ask(world, "How far above the threshold was the reconstruction error of today's LSTM anomaly on "
+                        "WebServer01?", org=c)
+    (lstm,) = _alerts(res, f"{c}-i5")
+    margin = lstm["margin"]
+    assert (margin["field"], margin["value"], margin["threshold"]) == ("reconstructionError", 0.022228, 0.009242)
+    assert round(margin["difference"], 6) == 0.012986 and float(margin["ratio"]) == 2.41
+    (text_value,) = _alerts(res, f"{c}-i6")  # a value that is not a number: no comparison, and no error
+    assert text_value["margin"] is None
+    _, res = ask(world, "Why did the Low Memory Alert incident on WebServer01 fire today?", org=c)
+    (low,) = _alerts(res, f"{c}-i2")
+    assert (low["margin"]["operator"], low["margin"]["difference"], float(low["margin"]["ratio"])) == ("LESS_THAN", -5,
+                                                                                                       0.75)
+
+
+def test_time_beyond_a_threshold_comes_from_the_readings_not_from_how_long_the_incident_was_open(world):
+    a, c = world["a"], world["c"]
+    _, res = ask(world, "For today's high CPU incident on WebServer01, what was the peak CPU and for how long was "
+                        "it above the 81% threshold?", org=c)
+    (alert,) = _alerts(res, f"{c}-i1")
+    beyond = alert["beyond"]
+    assert (beyond["metric"], beyond["operator"], beyond["threshold"]) == ("CPU_USAGE", "GREATER_THAN", 81)
+    assert float(beyond["peak"]) == 92.5 and float(beyond["minutes"]) == 3.8  # 23 readings, 10 s each
+    assert beyond["firstBeyond"].startswith("2026-12-13T11:10:00") and beyond["lastBeyond"].startswith(
+        "2026-12-13T11:13:40")
+    # the incident was open 11.7 minutes; the window runs from the rule's duration + 10 minutes before the
+    # alert to the resolution
+    assert beyond["from"].startswith("2026-12-13T11:00:00") and beyond["to"].startswith("2026-12-13T11:24:00")
+    _, res = ask(world, "For today's high CPU incident on InfraServer01, what was the peak CPU and for how long "
+                        "was it above 80%?")  # organization A: 13 readings of 92 from -27 to -25 minutes
+    (alert,) = _alerts(res, f"{a}-i3")
+    assert float(alert["beyond"]["peak"]) == 92.0 and float(alert["beyond"]["minutes"]) == 2.2
+
+
+def test_time_below_a_less_than_threshold_is_measured_the_same_way(world):
+    c = world["c"]
+    _, res = ask(world, "Why did the Low Memory Alert incident on WebServer01 fire today?", org=c)
+    (alert,) = _alerts(res, f"{c}-i2")
+    assert alert["beyond"]["operator"] == "LESS_THAN"
+    assert float(alert["beyond"]["peak"]) == 15.0 and float(alert["beyond"]["minutes"]) == 2.2  # 13 readings
+
+
+def test_down_time_around_a_heartbeat_alert_is_the_gap_in_metrics(world):
+    a, c = world["a"], world["c"]
+    _, res = ask(world, "Why did the Critical Service Crash incident on WebServer01 happen today?", org=c)
+    (alert,) = _alerts(res, f"{c}-i3")
+    gap = alert["metricGap"]
+    assert gap["lastBefore"].startswith("2026-12-13T11:40:00") and gap["firstAfter"].startswith("2026-12-13T11:46:00")
+    assert float(gap["minutes"]) == 6.0 and gap["ongoing"] is False
+    _, res = ask(world, "Why did the Critical Service Crash incident on DbServer01 happen?", org=c)
+    (alert,) = _alerts(res, f"{c}-i4")  # no reading since: the gap runs to the question time
+    assert alert["metricGap"]["firstAfter"] is None and alert["metricGap"]["ongoing"] is True
+    assert float(alert["metricGap"]["minutes"]) == 120.0
+    _, res = ask(world, "Why did the Critical Service Crash incident on InfraServer02 happen today?")
+    (alert,) = _alerts(res, f"{a}-i2")  # organization A's InfraServer02 never sent a reading
+    assert alert["metricGap"]["lastBefore"] is None and alert["metricGap"]["minutes"] is None
+
+
+def test_an_incident_matched_by_an_ip_gets_its_alert_details(world):
+    _, res = ask(world, "Was there an incident involving 203.0.113.9?")
+    (detail,) = res["incidents"].data["detail"]
+    assert detail["incident"]["id"] == f"{world['a']}-i4"
+    assert detail["alerts"][0]["details"]["count"] == 9 and "events" not in detail  # alerts only
+
+
+def test_with_the_calculated_items_switched_off_the_tools_return_what_c41_got(world):
+    _, res = ask(world, GAP_QUESTION, derived=False)
+    assert "changes" not in res["events"].data
+    _, res = ask(world, "Was there an incident involving 203.0.113.9?", derived=False)
+    assert "detail" not in res["incidents"].data
+    _, res = ask(world, "Why did the Critical Service Crash incident on WebServer01 happen today?", org=world["c"],
+                 derived=False)
+    (alert,) = _alerts(res, f"{world['c']}-i3")
+    assert not {"margin", "beyond", "metricGap"} & set(alert)
+
+
+def test_the_calculated_items_never_use_another_organizations_data(world):
+    a, b, c = world["a"], world["b"], world["c"]
+    questions = (GAP_QUESTION, "Why did the High CPU alert incidents fire today?",
+                 "Why did the Critical Service Crash incidents happen today?")
+    # C's two alerts on B's server: the database must not read B's metrics for them
+    _, res = ask(world, questions[1], org=c)
+    (alert,) = _alerts(res, f"{c}-i7")
+    assert alert["beyond"] is None and alert["margin"]["value"] == 77.77  # the alert's own details only
+    _, res = ask(world, questions[2], org=c)
+    (alert,) = _alerts(res, f"{c}-i8")
+    assert alert["metricGap"] is None
+    for question in questions:
+        _, res = ask(world, question, org=c)
+        text = json.dumps({k: v.data for k, v in res.items()}, default=str)
+        assert CANARY not in text and b not in text and a not in text
+        _, res = ask(world, question)  # organization A never sees C's servers, users or IPs
+        text = json.dumps({k: v.data for k, v in res.items()}, default=str)
+        assert "WebServer01" not in text and "DbServer01" not in text and "203.0.113.50" not in text
+        assert c not in text
+        _, res = ask(world, question, org=c, setting=b)  # C's question with the organization set to B
+        for result in res.values():
+            assert result.status == "none_found", (question, result.tool)
+    # positive control: C sees its own calculated items
+    _, res = ask(world, GAP_QUESTION, org=c)
+    assert len(res["events"].data["changes"]) == 3
 
 
 def test_declined_ambiguous_and_unknown_server_questions_run_no_tool(world):

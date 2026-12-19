@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from assistant.documents import details_text, rule_document
 from assistant.redact import redact
-from assistant.tools import NONE_FOUND, NOT_VISIBLE, ToolResult
+from assistant.tools import GAP_SECONDS, NONE_FOUND, NOT_VISIBLE, ToolResult
 
 INCIDENT, EVENT, SERVER, RULE, CALCULATED = "INCIDENT", "EVENT", "SERVER", "RULE", "CALCULATED"
 RUNBOOK = "RUNBOOK"  # a part of a shared runbook, found by the hybrid search (assistant/context.py)
@@ -125,6 +125,75 @@ def build(results: list[ToolResult], tz: str) -> list[Evidence]:
     return items
 
 
+def _unit(field: str) -> str:
+    return "" if field in ("PROCESS_COUNT", "LOAD_AVERAGE", "NETWORK_IN", "NETWORK_OUT", "DISK_READ_RATE",
+                           "DISK_WRITE_RATE") else " %"
+
+
+def _num(value) -> str:
+    """A number as stored, without float noise and never in scientific notation:
+    0.012986000000000001 -> 0.012986, 81.0 -> 81, 9.2e-05 -> 0.000092."""
+    text = format(float(value), ".10g")
+    if "e" in text:
+        text = f"{float(value):.12f}".rstrip("0").rstrip(".")
+    return text
+
+
+def _alert_items(alert: dict, incident_id: str, tz: str, add) -> None:
+    """D46: the calculated items of one alert (tools.py, derived=True), each naming what it is."""
+    server = alert.get("server")
+    at = f"the alert at {when(alert['time'], tz)} (rule {alert['rule']}{f' on {server}' if server else ''})"
+    margin = alert.get("margin")
+    if margin:
+        difference = float(margin["difference"])
+        side = "above" if difference > 0 else "below" if difference < 0 else "equal to"
+        text = (f"Calculated by the database from {at}: {margin['field']} {_num(margin['value'])} against the "
+                f"threshold {_num(margin['threshold'])}: "
+                + (f"{_num(abs(difference))} {side} the threshold" if difference else "equal to the threshold"))
+        if margin.get("ratio") is not None:
+            text += f", {_num(margin['ratio'])} times the threshold"
+        add(CALCULATED, None, "incidents", "Alert value against threshold", text + ".", [incident_id])
+    beyond = alert.get("beyond")
+    if beyond:
+        metric, unit = beyond["metric"], _unit(beyond["metric"])
+        side = "below" if beyond["operator"] == "LESS_THAN" else "above"
+        limit = f"the threshold {_num(beyond['threshold'])}{unit}"
+        text = (f"Calculated by the database from the {metric} readings on {server} from {when(beyond['from'], tz)} "
+                f"to {when(beyond['to'], tz)}: ")
+        if not beyond["readings"]:
+            text += "no readings were received in this period."
+        else:
+            text += f"{'lowest' if side == 'below' else 'peak'} {beyond['peak']}{unit}; "
+            if beyond.get("firstBeyond"):
+                text += (f"{side} {limit} for {beyond['minutes']} minutes in total, first reading {side} at "
+                         f"{when(beyond['firstBeyond'], tz)}, last at {when(beyond['lastBeyond'], tz)}.")
+            else:
+                text += f"no reading was {side} {limit}."
+            text += (f" This is the time the readings were {side} the threshold, not how long the incident was "
+                     f"open. Each reading counts until the next (at most {GAP_SECONDS} s later), so it is accurate to "
+                     "about one reading interval.")
+        add(CALCULATED, None, "incidents", f"Time beyond threshold {server}", text, [incident_id])
+    gap = alert.get("metricGap")
+    if gap:
+        text = "Estimated from missing metrics, not a measured outage: "
+        if gap.get("lastBefore") is None:
+            text += f"{server} sent no metrics before this alert, so the down time cannot be estimated."
+        else:
+            minutes = float(gap["minutes"])
+            longer = (f" (about {minutes / 1440:.1f} days)" if minutes >= 1440
+                      else f" (about {minutes / 60:.1f} hours)" if minutes >= 60 else "")
+            if gap.get("ongoing"):
+                text += (f"{server} sent no metrics from {when(gap['lastBefore'], tz)} up to the question time: "
+                         f"{gap['minutes']} minutes so far{longer}")
+            else:
+                text += (f"{server} sent no metrics from {when(gap['lastBefore'], tz)} to "
+                         f"{when(gap['firstAfter'], tz)}: {gap['minutes']} minutes{longer}")
+            text += (f", around the heartbeat alert at {when(alert['time'], tz)}. InfraSentinel keeps no heartbeat "
+                     "history, so this gap in metrics is the closest record of how long the server was down.")
+        add(CALCULATED, None, "incidents", f"Down time estimate {server}", text, [incident_id])
+
+
+
 def _incidents(res: ToolResult, scope: str, tz: str, add, title: str = "Incident counts") -> None:
     """The incidents tool, or the unresolved incidents of a general question (source open_incidents)."""
     d = res.data
@@ -150,6 +219,8 @@ def _incidents(res: ToolResult, scope: str, tz: str, add, title: str = "Incident
                 text += (f" Alert {when(alert['time'], tz)}: rule {alert['rule']} ({alert['ruleType']}){server}: "
                          f"{details_text(alert.get('details'))}.")
         add(INCIDENT, row["id"], res.tool, f"Incident {row['title']}", text)
+        for alert in (extra or {}).get("alerts", []):
+            _alert_items(alert, row["id"], tz, add)
         for event in (extra or {}).get("events", []):
             if event["id"] not in seen_events:
                 seen_events.add(event["id"])
@@ -200,13 +271,24 @@ def _events(res: ToolResult, scope: str, tz: str, add) -> None:
         summary += (" Sign-in attempts for accounts that do not exist are not linked to any organization, "
                     "so they cannot be seen here.")
     add(CALCULATED, None, "events", "Security event counts", summary, [r["id"] for r in d.get("rows", [])])
+    for change in d.get("changes", []):  # D46
+        add(CALCULATED, None, "events", "Gap between event types",
+            f"Calculated by the database: on {change.get('server') or 'events with no server'}, {change['toType']} at "
+            f"{when(change['toTime'], tz)}{_who(change.get('toUser'), change.get('toIp'))} came {change['minutes']} "
+            f"minutes ({change['seconds']} seconds) after the last {change['fromType']} before it, at "
+            f"{when(change['fromTime'], tz)}{_who(change.get('fromUser'), change.get('fromIp'))}.",
+            [change["fromId"], change["toId"]])
     for row in d.get("rows", []):
         add(EVENT, row["id"], "events", f"Event {row['type']}", _event_text(row, tz))
 
 
+def _who(user, ip) -> str:
+    parts = [f"user {user}" if user else "", f"from {ip}" if ip else ""]
+    return f" ({', '.join(p for p in parts if p)})" if any(parts) else ""
+
+
 def _metrics(res: ToolResult, scope: str, tz: str, add) -> None:
-    unit = lambda field: "" if field in ("PROCESS_COUNT", "LOAD_AVERAGE", "NETWORK_IN", "NETWORK_OUT",
-                                          "DISK_READ_RATE", "DISK_WRITE_RATE") else " %"
+    unit = _unit
     for server in res.data:
         if not server["readings"]:
             text = f"No readings: no metrics were received from {server['server']} in this period. {scope}."

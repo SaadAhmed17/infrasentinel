@@ -135,6 +135,102 @@ def test_rules_are_described_in_words():
     assert (item.type, item.source_id) == ("RULE", "r1") and "more than 5 SSH_LOGIN_FAILURE events" in item.text
 
 
+# --- calculated items (D46, configuration C4.2) -------------------------------------------------------
+
+def _with_alert(**calculated):
+    result = incidents(detail=True)
+    alert = result.data["detail"][0]["alerts"][0]
+    alert.update(time="2026-12-13T11:50:00", rule="LSTM Anomaly Detection", ruleType="ANOMALY_DETECTION",
+                 server="InfraServer01", details={"reconstructionError": 0.022228, "threshold": 0.009242},
+                 **calculated)
+    return result
+
+
+def test_a_gap_between_two_event_types_is_a_calculated_item_after_the_counts():
+    result = events()
+    result.data["changes"] = [{
+        "fromId": "ev-a", "fromType": "SSH_LOGIN_FAILURE", "fromTime": "2026-12-13T11:35:57.357", "fromUser": "oracle",
+        "fromIp": "192.168.247.130", "toId": "ev-b", "toType": "SSH_LOGIN_SUCCESS", "toTime": "2026-12-13T11:43:06.970",
+        "toUser": "saad", "toIp": "192.168.247.130", "server": "InfraServer02", "seconds": 429, "minutes": 7.2}]
+    items = E.build([result], PK)
+    gap = items[1]
+    assert (gap.type, gap.label, gap.covers) == ("CALCULATED", "Gap between event types", ["ev-a", "ev-b"])
+    for fact in ("on InfraServer02", "SSH_LOGIN_SUCCESS at 2026-12-13 16:43 PKT (11:43 UTC)", "7.2 minutes (429 seconds)",
+                 "after the last SSH_LOGIN_FAILURE before it, at 2026-12-13 16:35 PKT (11:35 UTC)", "user oracle"):
+        assert fact in gap.text, fact
+    assert [i.label for i in E.build([events()], PK)].count("Gap between event types") == 0  # none without changes
+
+
+def test_an_alert_value_against_its_threshold_is_a_calculated_item_with_the_exact_values():
+    margin = {"field": "reconstructionError", "value": 0.022228, "threshold": 0.009242,
+              "difference": 0.012986000000000001, "ratio": 2.41, "operator": None}
+    items = E.build([_with_alert(margin=margin)], PK)
+    incident = next(n for n, i in enumerate(items) if i.source_id == "inc-1")
+    item = items[incident + 1]  # right after its incident
+    assert (item.type, item.label, item.covers) == ("CALCULATED", "Alert value against threshold", ["inc-1"])
+    for fact in ("alert at 2026-12-13 16:50 PKT (11:50 UTC)", "rule LSTM Anomaly Detection on InfraServer01",
+                 "reconstructionError 0.022228 against the threshold 0.009242",
+                 "0.012986 above the threshold, 2.41 times the threshold"):
+        assert fact in item.text, fact
+    below = {"field": "value", "value": 15, "threshold": 20, "difference": -5.0, "ratio": 0.75, "operator": "LESS_THAN"}
+    text = " ".join(i.text for i in E.build([_with_alert(margin=below)], PK))
+    assert "value 15 against the threshold 20: 5 below the threshold, 0.75 times the threshold" in text
+    tiny = {**margin, "value": 0.012757, "threshold": 0.012665, "difference": 9.199999999999986e-05, "ratio": 1.01}
+    text = " ".join(i.text for i in E.build([_with_alert(margin=tiny)], PK))
+    assert "0.000092 above the threshold" in text and "e-05" not in text  # never scientific notation
+
+
+def test_time_beyond_a_threshold_says_it_is_not_how_long_the_incident_was_open():
+    beyond = {"metric": "CPU_USAGE", "operator": "GREATER_THAN", "threshold": 81, "from": "2026-12-13T11:10:17",
+              "to": "2026-12-13T11:36:00", "readings": 150, "peak": 92.5, "minutes": 3.9,
+              "firstBeyond": "2026-12-13T11:22:09", "lastBeyond": "2026-12-13T11:25:54"}
+    items = E.build([_with_alert(beyond=beyond)], PK)
+    item = next(i for i in items if i.label == "Time beyond threshold InfraServer01")
+    assert item.type == "CALCULATED" and item.covers == ["inc-1"]
+    for fact in ("CPU_USAGE readings on InfraServer01 from 2026-12-13 16:10 PKT (11:10 UTC) to 2026-12-13 16:36 PKT",
+                 "peak 92.5 %", "above the threshold 81 % for 3.9 minutes in total",
+                 "first reading above at 2026-12-13 16:22 PKT (11:22 UTC)", "last at 2026-12-13 16:25 PKT (11:25 UTC)",
+                 "not how long the incident was open"):
+        assert fact in item.text, fact
+    assert "[truncated]" not in item.text  # the whole item fits in evidence.ITEM_CHARS
+    never = {**beyond, "minutes": 0, "firstBeyond": None, "lastBeyond": None, "peak": 70.0}
+    text = next(i for i in E.build([_with_alert(beyond=never)], PK) if i.label.startswith("Time beyond")).text
+    assert "no reading was above the threshold 81 %" in text
+    low = {**beyond, "metric": "MEM_USAGE", "operator": "LESS_THAN", "threshold": 20, "peak": 15.0, "minutes": 2.2}
+    text = next(i for i in E.build([_with_alert(beyond=low)], PK) if i.label.startswith("Time beyond")).text
+    assert "lowest 15.0 %" in text and "below the threshold 20 % for 2.2 minutes in total" in text
+
+
+def test_down_time_from_missing_metrics_is_labelled_an_estimate():
+    gap = {"lastBefore": "2026-12-13T12:15:13", "firstAfter": "2026-12-13T12:20:38", "minutes": 5.4, "ongoing": False}
+    item = next(i for i in E.build([_with_alert(metricGap=gap)], PK) if i.label.startswith("Down time"))
+    assert item.type == "CALCULATED" and item.label == "Down time estimate InfraServer01" and item.covers == ["inc-1"]
+    assert item.text.startswith("Estimated from missing metrics, not a measured outage:")
+    for fact in (("InfraServer01 sent no metrics from 2026-12-13 17:15 PKT (12:15 UTC) to 2026-12-13 17:20 PKT "
+                  "(12:20 UTC): 5.4 minutes"), "alert at 2026-12-13 16:50 PKT"):
+        assert fact in item.text, fact
+    still = {"lastBefore": "2026-12-13T10:00:00", "firstAfter": None, "minutes": 2880.0, "ongoing": True}
+    text = next(i for i in E.build([_with_alert(metricGap=still)], PK) if i.label.startswith("Down time")).text
+    assert text.startswith("Estimated from missing metrics, not a measured outage:")
+    assert "up to the question time: 2880.0 minutes so far (about 2.0 days)" in text
+    assert "[truncated]" not in text and "[truncated]" not in item.text
+    never = {"lastBefore": None, "firstAfter": None, "minutes": None, "ongoing": True}
+    text = next(i for i in E.build([_with_alert(metricGap=never)], PK) if i.label.startswith("Down time")).text
+    assert "sent no metrics before this alert, so the down time cannot be estimated" in text
+
+
+def test_without_calculated_fields_the_items_are_as_before():
+    plain = [(i.type, i.label, i.text) for i in E.build([incidents(detail=True), events()], PK)]
+    empty = _with_alert(margin=None, beyond=None, metricGap=None)
+    empty.data["detail"][0]["alerts"][0].update(time="2026-12-13T09:00:00", rule="SSH Brute-Force Detection",
+                                                ruleType="EVENT_FREQUENCY", server="InfraServer02",
+                                                details={"groupValue": "203.0.113.5", "count": 6,
+                                                         "email": "saad@example.com"})
+    result = events()
+    result.data["changes"] = []
+    assert [(i.type, i.label, i.text) for i in E.build([empty, result], PK)] == plain
+
+
 def test_search_items_follow_the_tools_and_show_the_live_status():
     rows = [("inc-7", "Incident: X\nStatus: OPEN", "X", "HIGH", "RESOLVED", 0.2)]
     (item,) = E.search_items(rows, 4, lambda content, status: content.replace("OPEN", status))

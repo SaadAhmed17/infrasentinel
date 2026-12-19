@@ -125,6 +125,22 @@ def test_with_the_rule_switched_off_a_general_question_gets_no_unresolved_list(w
     assert not any(item.source == "open_incidents" for item in out["items"])
 
 
+GAP_QUESTION = "How many minutes passed between the last failed SSH attempt and the successful login today?"
+
+
+def test_the_calculated_gap_between_event_types_reaches_the_prompt_in_the_same_statement(world):
+    out, fetch, model = ask(world, GAP_QUESTION)
+    gaps = [i for i in out["items"] if i.label == "Gap between event types"]
+    assert len(gaps) == 1 and gaps[0].calculated and "10.6 minutes (635 seconds)" in gaps[0].text
+    assert len(fetch.statements) == 2  # the catalog, then one statement for the tools and the search
+    assert "10.6 minutes" in model.calls[0][1]["content"]
+
+
+def test_with_the_calculated_items_switched_off_the_evidence_is_c41s(world):
+    out, _, _ = ask(world, GAP_QUESTION, derived=False)  # as the C4.1 run
+    assert not any(i.label == "Gap between event types" for i in out["items"])
+
+
 def test_injected_text_stays_inside_the_untrusted_evidence(world):
     _, _, model = ask(world, "which sudo commands were run on InfraServer02 today?")
     user = model.calls[0][1]["content"]
