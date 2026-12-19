@@ -127,6 +127,7 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 | C3 | New documents, vector search only | built in R2–R4 |
 | C4 | New hybrid pipeline: vector + full text + exact identifiers + RRF + router + structured tools | built in R2–R4 |
 | C4.1 | C4 + every unresolved incident for a general question + wider citation brackets (amendment of 2026-12-18) | as C4 |
+| C4.2 | C4.1 + calculated items: gaps between event types, alert values against their thresholds, time beyond a threshold from the readings, down time estimated from missing metrics, and alert details for incidents found by an IP (amendment of 2026-12-19) | as C4 |
 | C5 | C4 + cross-encoder reranker | built in R7, if run |
 
 - **C1 and C2 have no memory.** Each turn of a follow-up is asked on its own, as the live assistant does today.
@@ -237,6 +238,22 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - **Attribution in the gate report:** the citation fix's effect is shown by checking C4's recorded answers again with the new checker (no model call). The unresolved-incidents rule's effect is shown by C4.1 against C4. The report names each change's effect separately.
 - **Runs:** one full dev run and 2 runs of the repeat subset, as for C4-R3, on evaluation keys with room in their 24-hour window, graded on dev by Claude. C4's own repeat-subset runs are not run (owner decision).
 - **Tuning on dev:** both changes were made after seeing a dev result. Each is a general rule with unit tests, not a change for one question, and only 1 of the 46 dev turns takes the general route. The gate report shows C4 and C4.1 against the criteria; which configuration goes on is the owner's decision, recorded there.
+
+**2026-12-19: C4.2, C4.1 with calculated items for the numbers it got wrong on dev; the last attempt.** Recorded after the dev grading (`results/grading-dev-20261219/`) and the dev gate report (`results/GATE_DEV.md`: not passed, numerical accuracy 19/25 = 0.760 for C4 and C4.1), and before any C4.2 result. No test answer has been seen; the test split stays sealed. It sets no new adoption criterion. Owner decision.
+- **Why:** 6 of the 25 dev turns with expected numbers are wrong in both C4 and C4.1. Four need a number that no evidence item held and that the prompt forbids the model to work out: the gap between two events (follow-04/3), a value against its threshold (follow-03/2), the time a metric was above a threshold (multi-04) and the down time around a heartbeat alert (follow-02/2). One (keyword-06) needs the alert's request count, which an incident found by its IP did not show.
+- **Change (C4.2):** general rules, each with unit tests on synthetic data (D46). All run in the same read-only statement as the other tools, on the restricted role with the organization set.
+  - **Gap between event types:** at each change of event type on one server, the last event of one type and the next event of another, with the time between them. Only the newest 3 such pairs are sent.
+  - **Alert value against its threshold:** the difference and the ratio, from the alert's own stored numbers, written in full.
+  - **Time beyond a threshold:** for a metric-threshold alert, the peak and the time the server's readings were beyond the threshold. The window runs from the rule's duration plus 10 minutes before the alert to the incident's resolution, at most 6 hours after the alert. The item says this is not how long the incident was open.
+  - **Down time around a heartbeat alert:** the gap in the server's metrics around the alert, labelled "estimated from missing metrics, not a measured outage". InfraSentinel keeps no heartbeat history.
+  - **Incidents found by an IP:** they get their alert details.
+  - Metrics are read only for a server of the organization. Every calculated item that is an estimate says so.
+  - Everything else is C4.1's: the same branch, search, prompt, memory, locked settings and scoring.
+- **Not targeted:** semantic-05 is left as it is. That answer gave the servers' maximum CPU readings instead of the 3 incidents it was sent.
+- **C4.1 stays on record.** The harness runs C4 and C4.1 without the calculated items, and C4-R3 never gets them.
+- **Runs:** one full dev run and 2 runs of the repeat subset, as for C4.1. They use evaluation keys with room in their 24-hour window and are not changed in between. They are graded on dev by Claude, blind, with C4.2's answers mixed with C4.1's.
+- **Tuning on dev:** these rules were made after seeing which dev numbers were wrong. Each is a general rule, not a change for one question.
+- **Last attempt:** C4.2 is the last attempt. If it does not pass numerical accuracy on dev, the gate result 'not passed' is final; work continues with numerical accuracy recorded as a known limitation, and R8 on the sealed test split is the final measurement.
 
 ## Adoption criteria (approved 2026-12-13)
 

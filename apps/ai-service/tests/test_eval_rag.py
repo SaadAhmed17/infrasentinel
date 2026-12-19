@@ -614,13 +614,29 @@ def test_c41_is_c4_with_the_unresolved_incidents_for_a_general_question(monkeypa
     knowledge = tools.ToolResult("knowledge", tools.OK, {}, {"docs": [], "counts": {}})
     planned = {}
     for config in ("C4", "C4.1"):
-        monkeypatch.setattr(tools, "run", lambda r, org, as_of, fetch, names, extra=(), c=config:
+        monkeypatch.setattr(tools, "run", lambda r, org, as_of, fetch, names, extra=(), derived=True, c=config:
                             planned.__setitem__(c, list(names)) or [knowledge])
         H.Runner(config, {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, FakeLLM(), AS_OF,
                  embed=lambda _t: [0.0] * 384).answer("org-1", "Give me a short update for the team.", "Asia/Karachi")
     assert planned == {"C4": ["server_status"], "C4.1": ["server_status", "open_incidents"]}  # C4 as it was run
     assert "C4.1" in H.CONFIGS and H.branch_for("C4.1") == "child"
     assert "C4.1" in H.MEMORY_CONFIGS and "C4.1" not in H.DEV_ONLY_CONFIGS
+
+
+def test_c42_is_c41_with_the_calculated_items(monkeypatch):
+    from assistant import router, tools
+    monkeypatch.setattr(tools, "load_catalog", lambda fetch, org: router.Catalog())
+    knowledge = tools.ToolResult("knowledge", tools.OK, {}, {"docs": [], "counts": {}})
+    seen = {}
+    for config in ("C4", "C4.1", "C4.2"):
+        monkeypatch.setattr(tools, "run", lambda r, org, as_of, fetch, names, extra=(), derived=True, c=config:
+                            seen.__setitem__(c, (list(names), derived)) or [knowledge])
+        H.Runner(config, {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, FakeLLM(), AS_OF,
+                 embed=lambda _t: [0.0] * 384).answer("org-1", "Give me a short update for the team.", "Asia/Karachi")
+    assert seen == {"C4": (["server_status"], False), "C4.1": (["server_status", "open_incidents"], False),
+                    "C4.2": (["server_status", "open_incidents"], True)}  # C4 and C4.1 as they were run
+    assert "C4.2" in H.CONFIGS and H.branch_for("C4.2") == "child"
+    assert "C4.2" in H.MEMORY_CONFIGS and "C4.2" not in H.DEV_ONLY_CONFIGS
 
 
 def test_c4r3_keeps_the_r3_search_and_prompt(monkeypatch):

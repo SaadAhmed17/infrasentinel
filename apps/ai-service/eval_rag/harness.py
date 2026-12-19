@@ -62,14 +62,16 @@ from common import (
 )
 from llm import GroqChat, load_settings
 
-CONFIGS = ("C1", "C2", "C4-R3", "C4", "C4.1")  # C5 is registered in R7, if run
+CONFIGS = ("C1", "C2", "C4-R3", "C4", "C4.1", "C4.2")  # C5 is registered in R7, if run
 # C4.1 is C4 with the unresolved-incidents rule for general questions (D45) and the wider citation
 # brackets (PROTOCOL.md, amendment of 2026-12-18). C4 stays as it was run.
+# C4.2 is C4.1 with the calculated items of D46 (PROTOCOL.md, amendment of 2026-12-19). C4.1 stays as
+# it was run.
 # C4-R3, the new pipeline as it stands at the end of R3, guides development only (PROTOCOL.md,
 # amendment of 2026-12-14): it is never run on the test split.
 DEV_ONLY_CONFIGS = ("C4-R3",)
 # The evaluation branch each configuration reads (PROTOCOL.md); any other reads the frozen one.
-CONFIG_BRANCH = {"C4-R3": "child", "C4": "child", "C4.1": "child"}  # they need the knowledge store
+CONFIG_BRANCH = {"C4-R3": "child", "C4": "child", "C4.1": "child", "C4.2": "child"}  # they need the knowledge store
 
 
 def branch_for(config: str) -> str:
@@ -116,7 +118,7 @@ class Runner:
 
     def warm_up(self):
         """Load the embedding model before the first timed turn, so its load time is not latency."""
-        if self.config in ("C2", "C4-R3", "C4", "C4.1"):
+        if self.config in ("C2", "C4-R3", "C4", "C4.1", "C4.2"):
             self.embed("warm-up")
 
     def answer(self, org_id: str, question: str, tz_name: str, history: list[dict] | None = None,
@@ -145,14 +147,14 @@ class Runner:
             return out
         if self.config == "C4-R3":
             return self._answer_v2(org_id, question, tz_name, search="incidents")
-        if self.config in ("C4", "C4.1"):
+        if self.config in ("C4", "C4.1", "C4.2"):
             return self._answer_v2(org_id, question, tz_name, search="hybrid", history=history, previous=previous,
-                                   open_incidents=self.config == "C4.1")
+                                   open_incidents=self.config in ("C4.1", "C4.2"), derived=self.config == "C4.2")
         raise EvalError(f"configuration {self.config} is not available yet")
 
     def _answer_v2(self, org_id: str, question: str, tz_name: str, search: str,
                    history: list[dict] | None = None, previous: dict | None = None,
-                   open_incidents: bool = False) -> dict:
+                   open_incidents: bool = False, derived: bool = False) -> dict:
         """C4-R3 (search="incidents", R3's search and prompt) and C4 (search="hybrid", R4's
         knowledge-store search, evidence budget and citations): the new pipeline
         (assistant/pipeline.py) on the child branch, as the restricted role, at T_eval. Only the model call differs from the live service: the evaluation's
@@ -191,7 +193,8 @@ class Runner:
         out = pipeline.answer(org_id, question, fetch=fetch, embed=self.embed, complete=complete,
                               live_status=V1.with_live_status, as_of=self.as_of, tz_name=tz_name,
                               catalog=self._catalogs[org_id], search=search, history=history, previous=previous,
-                              open_incidents=open_incidents)  # C4.1 only: C4 predates the rule (D45)
+                              open_incidents=open_incidents,  # C4.1 on: C4 predates the rule (D45)
+                              derived=derived)  # C4.2 only: C4 and C4.1 predate the calculated items (D46)
         if calls["error"] is not None:
             raise calls["error"]
         timings = dict(out["timings"])
@@ -252,7 +255,7 @@ def prompt_text(messages: list[dict]) -> str:
 # C4 keeps a conversation across an item's turns as the app does (R5): the API sends the last 6
 # turns, each earlier answer cut to 500 characters (apps/api/src/rag/conversations.service.ts),
 # and the previous answer's scope. The other configurations ask every turn on its own.
-MEMORY_CONFIGS = ("C4", "C4.1")
+MEMORY_CONFIGS = ("C4", "C4.1", "C4.2")
 HISTORY_TURNS, HISTORY_ANSWER_CHARS = 6, 500
 
 
