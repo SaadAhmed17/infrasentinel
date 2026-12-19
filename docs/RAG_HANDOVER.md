@@ -275,6 +275,7 @@ Before **every** step: Claude Code prints the hosts (never the URLs) of every da
    - On `rls-test`, as the restricted role, check what `test/conversation-rls.int-spec.ts` checks on PGlite: each organization sees only its own conversations, and a message can't point at another organization's conversation.
    - Main gets it only after that, with Hashim's approval, the way R2's migration went. The launcher refuses main on purpose. Until then the API answers questions but can't save conversations.
    - C4's evaluation does **not** need these tables: the harness passes the conversation itself.
+   - **Done on `rls-test` (2026-12-20):** applied, the cross-tenant suite (with the conversation cases) 38/38, the rollback tested and the migration re-applied (PROGRESS.md, R5). Main is next, by the owner only.
 7. **L5, regression on main** (read-only, restricted role, the live key F from `apps\ai-service\.env`; start the VMs and agents first so server statuses are live; the service's `.env` must set `RAG_DATABASE_URL` to `infrasentinel_app`):
    - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v1 --org-id <demo org id> --rounds 3 --pace 30`
    - `venv\Scripts\python.exe -X utf8 eval_rag\regression.py --pipeline v2 --org-id <demo org id> --rounds 3 --pace 30`
