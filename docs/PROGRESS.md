@@ -545,17 +545,20 @@ Owner decision: RLS live on the real database before the presentation. Design an
 
 ### Conversation memory, R5 (2026-12-16, `team-dev`)
 - **Date note (2026-12-17):** this section and the R6 and R4 sections below are dated 2026-12-16, but git shows they were committed on 2026-12-15, as was the Ledger merge into `team-dev`. The text is kept as written; the git date is the record.
-- **Status:** code complete; the migration is on `rls-test` (2026-12-20, below), not yet on main.
+- **Status:** done. The migration is on `rls-test` (2026-12-20) and on main (2026-12-21), both below.
 - **Commits:** `8c7c85e` the two tables with row-level security and a rollback; `3baea58` saving every question, follow-ups with history and scope, and list/open/delete for the user's own conversations; `3ac9838` follow-up rules in the router, history in the prompt as not evidence, C4 memory in the harness; `b3164c2` the conversation list on the assistant page (D39).
 - **Tests (PGlite only):** row-level security of the new tables 6/6 (organization isolation, no organization set, no cross-organization message, role check, messages not editable, user deletion); HTTP tests 5/5 (follow-up context, another user of the same organization and another organization get 404 before any model call, delete, bad ids, sign-in); API rag unit tests 20/20; router follow-up tests, the follow-up end to end on PGlite (scope reused, foreign server id dropped, history escaped and outside the evidence), the service's request validation and C4's memory and resume in the harness. `tsc`, eslint, ruff and `next build` pass.
-- **Not done:** the migration on main (RAG_HANDOVER.md §10.3). Until main has it, the API still answers questions but can't save or list conversations. C4's dev runs with memory measure follow-ups.
 - **On `rls-test` (2026-12-20):**
   - Migration `20261216120000_add_assistant_conversations` applied by the owner with `scripts/migrate-branch.ts` (direct host `ep-hidden-forest-aiiql0g7`, `neondb_owner`; the status listed only this migration).
   - Conversation cases added to `test/cross-tenant.e2e-spec.ts` (`b676ce0`): each question is saved under the asking organization and user; another organization and another user of the same organization get 404 on open, continue and delete (a refused follow-up never reaches the AI service); a follow-up gets only the user's own history and scope, and history, scope or organization sent in the body are ignored; as the restricted role, each organization sees only its own rows (none with no organization set), can't create, change or delete another's conversation, can't attach a message to another's conversation, and can't edit messages.
   - `npm run test:cross-tenant` on `rls-test`: 38/38 (the first run was 37/38 because the new test expected 201 from accept-invitation, which returns 200; the test was corrected).
   - Rollback tested: the owner ran the rollback SQL with `prisma db execute`; a read-only check found both tables and the migration record gone (16 other migrations untouched, the launcher listing it as pending). The owner re-deployed it; status "up to date"; the suite passed 38/38 again.
 - **R5 dev result (owner's decision, 2026-12-20):** 3 of the 6 follow-up turns fully correct on dev with C4.2 (C4.1: 1 of 6), from `eval_rag/results/grading-dev-c42-20261219/grades.csv`. Known weaknesses: follow-02/2 (leads with 13.0 minutes) and follow-04/2 (the follow-up searched only failed logins, so the successful login was not in the evidence). No further answer-quality changes in R5.
-- **Next:** main, by the owner only (RAG_HANDOVER.md §2.2 step 4), with a Neon backup branch of main made the same day, right before; then the owner's check in the app (save, list, open and delete; another user gets 404).
+- **On main (2026-12-21, by the owner only, RAG_HANDOVER.md §2.2 step 4):**
+  - Backup first: Neon branch `backup-before-conversations-20261221` (parent: production, current data).
+  - Direct owner URL, host `ep-misty-heart-aiczm5vm` (no pooler), database `/neondb`. `prisma migrate status` showed only `20261216120000_add_assistant_conversations` pending; `migrate deploy` applied it; status then said up to date; the URL was removed from the terminal.
+  - The owner's check in the app, all OK: ask, follow-up, reload and open; another user of the same organization and a user of another organization don't see it; delete works.
+  - Claude Code ran nothing on main.
 
 ### Assistant page and local model option, R6 (2026-12-16, `team-dev`)
 - **Status:** code complete; not yet clicked through by the owner, and the local model not installed or measured.
