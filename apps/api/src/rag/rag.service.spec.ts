@@ -49,6 +49,16 @@ describe('RagService', () => {
     });
   });
 
+  it('sends the timezone only when one was given', async () => {
+    await service.query('org-A', 'what happened today?', undefined, 'UTC');
+
+    expect(sentBody()).toEqual({
+      organizationId: 'org-A',
+      question: 'what happened today?',
+      timezone: 'UTC',
+    });
+  });
+
   it("returns the new pipeline's citations and evidence unchanged", async () => {
     const reply = {
       answer: 'One incident is open [E2].',

@@ -191,6 +191,26 @@ describe('Assistant conversations', () => {
     ).toBe(400);
   });
 
+  it("the asker's timezone is forwarded; an unknown one is refused before the AI service is asked", async () => {
+    const asked = await ask(A.tokens.VIEWER, {
+      question: 'What happened today?',
+      timezone: 'Europe/London',
+    });
+    expect(asked.status).toBe(201);
+    expect(forwarded[0]).toEqual({
+      organizationId: A.org.id,
+      question: 'What happened today?',
+      timezone: 'Europe/London',
+    });
+
+    const refused = await ask(A.tokens.VIEWER, {
+      question: 'What happened today?',
+      timezone: 'Mars/Olympus',
+    });
+    expect(refused.status).toBe(400);
+    expect(forwarded).toHaveLength(1);
+  });
+
   it('conversations need a signed-in user', async () => {
     expect((await request(t.app, 'GET', '/rag/conversations')).status).toBe(
       401,

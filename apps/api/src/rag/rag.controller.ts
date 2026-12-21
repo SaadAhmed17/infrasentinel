@@ -27,6 +27,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsTimeZone,
   IsUUID,
   MaxLength,
   MinLength,
@@ -48,6 +49,14 @@ class RagQueryDto {
   @IsOptional()
   @IsUUID()
   conversationId?: string;
+
+  // The browser's timezone (an IANA name such as Asia/Karachi), so "today" means the asker's day
+  // (R6). Without it the AI service uses its own default.
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  @IsTimeZone()
+  timezone?: string;
 }
 
 /**
@@ -114,6 +123,7 @@ export class RagController {
       organizationId,
       dto.question,
       context,
+      dto.timezone,
     );
     // The answer matters more than its history: if saving fails, the user still gets it.
     const conversationId = await this.conversations

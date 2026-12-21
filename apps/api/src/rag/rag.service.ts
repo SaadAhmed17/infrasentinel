@@ -117,10 +117,12 @@ export class RagService {
 
   // context: for a follow-up question, the conversation's recent turns and the scope the previous
   // answer searched (ConversationsService.context). Never evidence: the AI service searches again.
+  // timezone: the asker's browser timezone (R6), already checked by the controller's DTO.
   query(
     organizationId: string,
     question: string,
     context?: Pick<ConversationContext, 'history' | 'previousScope'>,
+    timezone?: string,
   ): Promise<RagQueryResponse> {
     return this.callAiService<RagQueryResponse>(
       '/rag/query',
@@ -131,6 +133,7 @@ export class RagService {
           history: context.history,
           previousScope: context.previousScope,
         }),
+        ...(timezone && { timezone }),
       },
       ASSISTANT_UNAVAILABLE,
       QUERY_TIMEOUT_MS,

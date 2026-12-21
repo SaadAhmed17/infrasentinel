@@ -59,6 +59,57 @@ describe('RagController', () => {
     ]);
   });
 
+  it('accepts an optional IANA timezone and refuses anything else', async () => {
+    const Dto = (
+      Reflect.getMetadata(
+        'design:paramtypes',
+        RagController.prototype,
+        'query',
+      ) as (new () => object)[]
+    )[1];
+    const errorsFor = async (timezone: unknown) =>
+      (
+        await validate(
+          plainToInstance(Dto, { question: 'what happened?', timezone }),
+        )
+      ).map((e) => e.property);
+    for (const zone of [undefined, 'Asia/Karachi', 'Europe/London', 'UTC']) {
+      expect(await errorsFor(zone)).toEqual([]);
+    }
+    for (const bad of ['Mars/Olympus', '../../etc/passwd', 'x'.repeat(65), 5]) {
+      expect(await errorsFor(bad)).toEqual(['timezone']);
+    }
+  });
+
+  it("passes the asker's timezone to the assistant with the question", async () => {
+    const service = {
+      query: jest.fn().mockResolvedValue({ answer: 'a', sources: [] }),
+    };
+    const controller = new RagController(
+      service as unknown as RagService,
+      noConversations(),
+    );
+    await controller.query(user('u5'), {
+      question: 'what happened today?',
+      timezone: 'Europe/London',
+    });
+    await controller.query(user('u5'), { question: 'and now?' });
+    expect(service.query).toHaveBeenNthCalledWith(
+      1,
+      'org-1',
+      'what happened today?',
+      undefined,
+      'Europe/London',
+    );
+    expect(service.query).toHaveBeenNthCalledWith(
+      2,
+      'org-1',
+      'and now?',
+      undefined,
+      undefined,
+    );
+  });
+
   it('answers 429 after 10 questions from one user within a minute', async () => {
     const service = {
       query: jest.fn().mockResolvedValue({ answer: 'a', sources: [] }),
@@ -110,7 +161,12 @@ describe('RagController', () => {
       conversationId,
     });
     expect(contextOf).toHaveBeenCalledWith('org-1', 'u1', conversationId);
-    expect(service.query).toHaveBeenCalledWith('org-1', 'why?', context);
+    expect(service.query).toHaveBeenCalledWith(
+      'org-1',
+      'why?',
+      context,
+      undefined, // no timezone sent
+    );
     expect(record).toHaveBeenCalledWith('org-1', 'u1', conversationId, 'why?', {
       answer: 'a',
       sources: [],
