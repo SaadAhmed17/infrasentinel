@@ -39,6 +39,11 @@ export interface RagQueryResponse {
   // The model that wrote the answer (absent when none did). Groq is the only model, so external
   // is true: the evidence was sent to Groq.
   model?: { provider: string; model: string | null; external: boolean };
+  // Set when the answer is not from the evidence, so the page can show it in its own style (R6):
+  // a refused change, something not recorded, a question about which server, data the assistant
+  // can't see, or nothing found. Passed through unchanged.
+  answerKind?:
+    'declined' | 'not_recorded' | 'clarify' | 'not_visible' | 'insufficient';
 }
 
 export interface RagEvidence {

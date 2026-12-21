@@ -101,6 +101,12 @@ export function CitedText({ text, citations }: { text: string; citations: Citati
   return <p className="whitespace-pre-wrap">{parts}</p>;
 }
 
+// The short label under an answer that is not from the evidence (lib/assistant.ts, answerStyle).
+export function AnswerKindNote({ label }: { label?: string }) {
+  if (!label) return null;
+  return <p className="mt-1.5 text-[11px] font-medium text-slate-500">{label}</p>;
+}
+
 const GROUNDEDNESS_TEXT: Record<Exclude<Groundedness, null>, string> = {
   cited: 'Every fact cites its evidence',
   'partly cited': 'Some lines have no citation: check them against the evidence',

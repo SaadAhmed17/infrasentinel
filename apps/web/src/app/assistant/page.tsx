@@ -8,6 +8,7 @@ import { apiClient } from '@/lib/api-client';
 import { SeverityBadge, StatusBadge } from '@/components/ui/badges';
 import { PageHeader } from '@/components/ui/states';
 import {
+  AnswerKindNote,
   CitedText,
   EvidenceList,
   GroundednessNote,
@@ -20,7 +21,7 @@ import {
   type Groundedness,
 } from '@/components/assistant/cited-answer';
 import { ConversationList, type ConversationSummary } from '@/components/assistant/conversation-list';
-import { browserTimeZone } from '@/lib/assistant';
+import { answerStyle, browserTimeZone } from '@/lib/assistant';
 
 interface Source {
   incidentId: string;
@@ -44,6 +45,9 @@ interface RagResponse {
   scope?: Scope;
   insufficientEvidence?: boolean;
   model?: AnswerModel;
+  // Only from the new pipeline: set when the answer is not from the evidence (declined, not
+  // recorded, needs clarifying, can't be seen, nothing found); lib/assistant.ts gives its style.
+  answerKind?: string;
   // The conversation this question was saved in (R5); absent if saving failed.
   conversationId?: string;
 }
@@ -65,6 +69,7 @@ interface ChatMessage {
   scope?: Scope;
   insufficientEvidence?: boolean;
   model?: AnswerModel;
+  answerKind?: string;
 }
 
 // The API refuses longer questions (rag.controller.ts, MAX_QUESTION_LENGTH).
@@ -78,6 +83,9 @@ const EXAMPLE_QUESTIONS = [
   'Summarize the LSTM anomaly detections from today.',
   'Have there been any SSH brute-force attacks?',
 ];
+
+// The style of an answer that is not from the evidence (lib/assistant.ts); null otherwise.
+const kindOf = (m: ChatMessage) => (m.role === 'assistant' ? answerStyle(m.answerKind, m.insufficientEvidence) : null);
 
 function Avatar({ role }: { role: ChatMessage['role'] }) {
   return role === 'assistant' ? (
@@ -190,6 +198,7 @@ function AssistantContent() {
           scope: result.scope,
           insufficientEvidence: result.insufficientEvidence,
           model: result.model,
+          answerKind: result.answerKind,
         },
       ]);
       if (result.conversationId) {
@@ -269,8 +278,8 @@ function AssistantContent() {
                     className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                       m.role === 'user'
                         ? 'rounded-tr-sm bg-indigo-600 text-white'
-                        : m.insufficientEvidence
-                          ? 'rounded-tl-sm border border-dashed border-slate-300 bg-white text-slate-600'
+                        : kindOf(m)
+                          ? `rounded-tl-sm ${kindOf(m)?.bubble}`
                           : 'rounded-tl-sm bg-slate-100 text-slate-800'
                     }`}
                   >
@@ -280,6 +289,7 @@ function AssistantContent() {
                       <p className="whitespace-pre-wrap">{m.content}</p>
                     )}
                   </div>
+                  <AnswerKindNote label={kindOf(m)?.label} />
                   {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
                   {m.role === 'assistant' && <ScopeLine scope={m.scope} />}
                   {m.role === 'assistant' && <ModelLine model={m.model} />}

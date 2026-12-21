@@ -14,3 +14,43 @@ export function browserTimeZone(
     return undefined;
   }
 }
+
+// Answers the AI service marks as not coming from the evidence (answerKind, assistant/pipeline.py):
+// each gets its own bubble and a short label, so a user can tell "nothing happened" from "this is
+// not recorded", "this can't be seen here", a refused change or a question about which server.
+export type AnswerKind = 'declined' | 'not_recorded' | 'clarify' | 'not_visible' | 'insufficient';
+
+export interface AnswerStyle {
+  label: string;
+  bubble: string; // classes for the answer bubble
+}
+
+const ANSWER_STYLES: Record<AnswerKind, AnswerStyle> = {
+  insufficient: {
+    label: 'Nothing found in the records searched',
+    bubble: 'border border-dashed border-slate-300 bg-white text-slate-600',
+  },
+  not_recorded: {
+    label: 'Not recorded by InfraSentinel',
+    bubble: 'border border-dashed border-amber-300 bg-amber-50/60 text-slate-700',
+  },
+  not_visible: {
+    label: "Some of this data can't be seen here",
+    bubble: 'border border-amber-300 bg-amber-50 text-slate-800',
+  },
+  declined: {
+    label: "Read-only: the assistant can't make changes",
+    bubble: 'border border-slate-300 bg-slate-50 text-slate-700',
+  },
+  clarify: {
+    label: 'Needs a clearer question',
+    bubble: 'border border-dashed border-indigo-300 bg-indigo-50/60 text-slate-700',
+  },
+};
+
+// The style of an answer, or null for an ordinary answer from the evidence. Older answers carry
+// only insufficientEvidence, and saved answers carry neither (they are not stored).
+export function answerStyle(kind?: string | null, insufficientEvidence?: boolean): AnswerStyle | null {
+  if (kind && Object.hasOwn(ANSWER_STYLES, kind)) return ANSWER_STYLES[kind as AnswerKind];
+  return insufficientEvidence ? ANSWER_STYLES.insufficient : null;
+}
