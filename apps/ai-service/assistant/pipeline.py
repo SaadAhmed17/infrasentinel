@@ -63,6 +63,18 @@ def default_timezone() -> str:
     return name
 
 
+def live_timezone(tz_name: str | None) -> str:
+    """The asker's timezone (R6, sent by the browser) if it is a known zone, else the service default.
+    The API already refuses an unknown name; this keeps a bad one from failing a question."""
+    if tz_name:
+        try:
+            timeparse.zone(tz_name)
+            return tz_name
+        except timeparse.TimeError:
+            pass
+    return default_timezone()
+
+
 # --- the organization's catalog, cached ------------------------------------------------------------
 
 _catalogs: dict[tuple, tuple[float, Catalog]] = {}
@@ -343,8 +355,10 @@ PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline",
 
 
 def answer_live(organization_id: str, question: str, history: list[dict] | None = None,
-                previous: dict | None = None) -> dict:
-    """/rag/query with ASSISTANT_PIPELINE=v2: the service's database, model and embedding."""
+                previous: dict | None = None, tz_name: str | None = None) -> dict:
+    """/rag/query with ASSISTANT_PIPELINE=v2: the service's database, model and embedding, in the
+    asker's timezone when it is a known zone (live_timezone). The evaluation calls answer() itself,
+    with each question's own timezone, so this never applies to it."""
     import rag  # loads the embedding model; imported here so this module stays light
     from assistant import db
 
@@ -356,7 +370,8 @@ def answer_live(organization_id: str, question: str, history: list[dict] | None 
     catalog = catalog_for((url, organization_id), organization_id, fetch)
     provider = llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL)
     out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text, complete=provider.complete,
-                 live_status=rag.with_live_status, catalog=catalog, history=history, previous=previous)
+                 live_status=rag.with_live_status, catalog=catalog, history=history, previous=previous,
+                 tz_name=live_timezone(tz_name))
     if out.get("llmCalled") and "notice" not in out:
         out["model"] = llm.describe(provider)  # which model wrote the answer (shown on the assistant page)
     return {k: out[k] for k in PUBLIC_FIELDS if k in out}

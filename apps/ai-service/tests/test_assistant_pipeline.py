@@ -230,6 +230,38 @@ def test_the_live_answer_returns_only_the_public_fields(monkeypatch):
     assert "provider_name" not in seen and "evidence_chars" not in seen  # Groq only, one evidence budget
 
 
+@pytest.mark.parametrize("asked,used", [
+    ("Europe/London", "Europe/London"),
+    ("America/New_York", "America/New_York"),
+    (None, "Asia/Karachi"),  # none sent: the service default
+    ("", "Asia/Karachi"),
+    ("Mars/Olympus", "Asia/Karachi"),  # not a zone: the default, not an error
+    ("../../etc/passwd", "Asia/Karachi"),
+])
+def test_the_live_answer_reads_periods_in_the_askers_timezone_or_the_default(monkeypatch, asked, used):
+    import rag
+    monkeypatch.delenv("ASSISTANT_TIMEZONE", raising=False)
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    seen = {}
+    monkeypatch.setattr(pipeline, "answer",
+                        lambda org, q, **kwargs: seen.update(kwargs) or {"answer": "a", "llmCalled": False})
+    pipeline.answer_live("org", "What happened today?", tz_name=asked)
+    assert seen["tz_name"] == used
+
+
+def test_the_live_default_timezone_is_the_service_setting(monkeypatch):
+    import rag
+    monkeypatch.setenv("ASSISTANT_TIMEZONE", "Asia/Dubai")
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    seen = {}
+    monkeypatch.setattr(pipeline, "answer",
+                        lambda org, q, **kwargs: seen.update(kwargs) or {"answer": "a", "llmCalled": False})
+    pipeline.answer_live("org", "q", tz_name="Not/AZone")
+    assert seen["tz_name"] == "Asia/Dubai"
+
+
 def test_a_live_answer_without_the_model_does_not_name_one(monkeypatch):
     import rag
     monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))

@@ -108,6 +108,9 @@ class RagQueryRequest(BaseModel):
     # follow-up. Context only: the v2 assistant searches the database again; v1 ignores them.
     history: list[HistoryMessage] = Field(default_factory=list, max_length=12)
     previousScope: dict | None = None
+    # R6: the asker's browser timezone (an IANA name, checked by the API). The v2 assistant reads
+    # periods such as "today" in it; missing or unknown, it uses ASSISTANT_TIMEZONE. v1 ignores it.
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class RagReindexRequest(BaseModel):
@@ -128,7 +131,8 @@ def rag_reindex(req: RagReindexRequest):
 def rag_query(req: RagQueryRequest):
     if ASSISTANT_PIPELINE == "v2":
         return pipeline.answer_live(req.organizationId, req.question,
-                                    history=[m.model_dump() for m in req.history], previous=req.previousScope)
+                                    history=[m.model_dump() for m in req.history], previous=req.previousScope,
+                                    tz_name=req.timezone)
     return query_incidents(req.organizationId, req.question)
 
 
