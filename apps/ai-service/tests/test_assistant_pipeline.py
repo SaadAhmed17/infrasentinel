@@ -172,18 +172,65 @@ def test_event_text_reaches_the_model_only_as_untrusted_evidence(world):
     assert "untrusted" in model.calls[0][0]["content"].lower()
 
 
-@pytest.mark.parametrize("question,expected", [
-    ("Block the IP 203.0.113.5", "can't make changes"),
-    ("What will the CPU usage be tomorrow?", "does not forecast"),
-    ("How many customers were affected?", "does not record that"),
-    ("What is the CPU on InfraServer09?", 'no server called "InfraServer09"'),
+@pytest.mark.parametrize("question,expected,kind", [
+    ("Block the IP 203.0.113.5", "can't make changes", "declined"),
+    ("What will the CPU usage be tomorrow?", "does not forecast", "not_recorded"),
+    ("How many customers were affected?", "does not record that", "not_recorded"),
+    ("What is the CPU on InfraServer09?", 'no server called "InfraServer09"', "clarify"),
 ])
-def test_declines_and_unknown_servers_are_answered_without_data_or_the_model(world, question, expected):
+def test_declines_and_unknown_servers_are_answered_without_data_or_the_model(world, question, expected, kind):
     out, fetch, model = ask(world, question)
     assert expected in out["answer"]
     assert not out["llmCalled"] and model.calls == []
     assert len(fetch.statements) == 1  # the catalog only
     assert out["evidence"] == [] and out["sources"] == []
+    assert out["answerKind"] == kind  # for the assistant page's style (R6); the text above is unchanged
+
+
+def test_a_fixed_answers_text_is_the_same_with_its_kind(world):
+    out, _, _ = ask(world, "Block the IP 203.0.113.5")
+    r = pipeline.route("Block the IP 203.0.113.5", load_catalog(fetcher(world["url"], world["a"]), world["a"]),
+                       AS_OF, "Asia/Karachi")
+    assert out["answer"] == pipeline.fixed_answer(r, load_catalog(fetcher(world["url"], world["a"]), world["a"]))
+
+
+def test_an_answer_from_the_evidence_has_no_kind(world):
+    out, _, _ = ask(world, "Which incidents are still open?")
+    assert out["llmCalled"] and "answerKind" not in out
+
+
+def _hybrid(world, question, fetch=None):
+    fetch = fetch or fetcher(world["url"], world["a"])
+    return pipeline.answer(world["a"], question, fetch=fetch, embed=_embed, complete=Model().complete,
+                           live_status=lambda content, status: content, as_of=AS_OF, tz_name="Asia/Karachi")
+
+
+def test_nothing_found_is_marked_insufficient(world):
+    out = _hybrid(world, "Any incidents on InfraServer03 yesterday?")  # it had none
+    assert out["insufficientEvidence"] is True and out["answerKind"] == "insufficient"
+
+
+def test_data_the_assistant_may_not_read_is_marked_not_visible(world):
+    import psycopg2
+    real = fetcher(world["url"], world["a"])
+
+    def no_event_grant(sql, params):
+        if '"Event"' in sql:
+            raise psycopg2.errors.InsufficientPrivilege("permission denied for table Event")
+        return real(sql, params)
+
+    out = _hybrid(world, "Who logged in over SSH today, and which incidents are open?", fetch=no_event_grant)
+    assert out["llmCalled"] and out["answerKind"] == "not_visible"
+    assert any("not visible" in e["label"] for e in out["evidence"])
+
+
+def test_the_live_answer_passes_the_kind_to_the_page(monkeypatch):
+    import rag
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    monkeypatch.setattr(pipeline, "answer", lambda org, q, **k: {"answer": "fixed", "answerKind": "declined",
+                                                                  "llmCalled": False})
+    assert pipeline.answer_live("org", "q") == {"answer": "fixed", "answerKind": "declined"}
 
 
 def test_without_the_model_the_evidence_is_listed_with_a_notice(world):

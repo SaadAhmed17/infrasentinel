@@ -169,6 +169,16 @@ def fixed_answer(r: Route, catalog: Catalog) -> str | None:
     return None
 
 
+def fixed_kind(r: Route) -> str:
+    """Which kind of fixed answer fixed_answer gave, for the assistant page's style (R6). It changes
+    no answer, and the evaluation does not record it."""
+    if r.decline == "action_request":
+        return "declined"
+    if r.decline:  # not recorded, or a forecast
+        return "not_recorded"
+    return "clarify"  # an ambiguous or unknown server
+
+
 def scope_of(r: Route) -> dict:
     """What was searched. The API saves it with the answer, and sends it back with a follow-up
     question as previousScope (router.route): the ids are looked up again in the organization."""
@@ -244,7 +254,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     if fixed is not None:
         timings["total_ms"] = _ms(clock() - started)
         _log(organization_id, r, planned, timings, 0, {"provider": None, "fallback": False})
-        return {**result, "answer": fixed, "timings": timings}
+        return {**result, "answer": fixed, "answerKind": fixed_kind(r), "timings": timings}
 
     t = clock()
     # A follow-up such as "why?" means little on its own: search with the previous question too.
@@ -270,7 +280,7 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
             _log(organization_id, r, planned, timings, len(items), stats)
             result.update(answer=context.insufficient_text(scope_line), items=items, timings=timings,
                           sources=_sources(results, [], items, found["docs"]), evidence=_evidence(items),
-                          citations=[], groundedness=None, insufficientEvidence=True)
+                          citations=[], groundedness=None, insufficientEvidence=True, answerKind="insufficient")
             return result
     else:
         general = set(r.intents) == {"general"}
@@ -324,6 +334,8 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
                   sources=_sources(results, search_rows, items, found["docs"]), evidence=_evidence(items))
     if notice:
         result["notice"] = notice
+    if any(x.status == tools.NOT_VISIBLE for x in results):  # some data asked about can't be read here
+        result["answerKind"] = "not_visible"
     return result
 
 
@@ -351,7 +363,7 @@ def _sources(results: list[tools.ToolResult], search: list[tuple], items: list[e
 
 
 PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline", "citations", "groundedness",
-                 "insufficientEvidence", "model")
+                 "insufficientEvidence", "model", "answerKind")
 
 
 def answer_live(organization_id: str, question: str, history: list[dict] | None = None,

@@ -639,6 +639,32 @@ def test_c42_is_c41_with_the_calculated_items(monkeypatch):
     assert "C4.2" in H.MEMORY_CONFIGS and "C4.2" not in H.DEV_ONLY_CONFIGS
 
 
+def test_the_assistant_pages_answer_kind_never_reaches_a_c42_result(monkeypatch):
+    # R6 added answerKind for the web page. The harness records only its own fields, so a C4.2
+    # result keeps exactly the fields it had when the dev gate was run.
+    from assistant import pipeline, router, tools
+    monkeypatch.setattr(tools, "load_catalog", lambda fetch, org: router.Catalog())
+    knowledge = tools.ToolResult("knowledge", tools.OK, {}, {"docs": [], "counts": {}})
+    monkeypatch.setattr(tools, "run", lambda *a, **k: [knowledge])
+    real, kinds = pipeline.answer, []
+
+    def recording_answer(*a, **k):
+        out = real(*a, **k)
+        kinds.append(out.get("answerKind"))
+        return out
+
+    monkeypatch.setattr(pipeline, "answer", recording_answer)
+    runner = H.Runner("C4.2", {"RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}, FakeLLM("ok"), AS_OF,
+                      embed=lambda _t: [0.0] * 384)
+    for question in ("Please restart InfraServer01", "zebra quokka"):  # a fixed answer; nothing found
+        out = runner.answer("org-1", question, "Asia/Karachi")
+        assert set(out) == {"answer", "evidence", "messages", "llm_called", "timings", "tokens", "finish_reason",
+                            "llm_retries", "route", "answer_checks"}
+        assert set(out["answer_checks"]) == set(H.CHECK_FIELDS)
+        assert "answerKind" not in json.dumps(out)
+    assert kinds == ["declined", "insufficient"]  # the pipeline did set it
+
+
 def test_c4r3_keeps_the_r3_search_and_prompt(monkeypatch):
     llm = FakeLLM("ok")
     out = c4r3_runner(llm, monkeypatch).answer("org-1", "Which incidents are open?", "Asia/Karachi")
