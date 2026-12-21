@@ -16,10 +16,10 @@ InfraSentinel's AI assistant answers admin questions ("which incidents are open?
 | R0 | Evaluation: protocol, questions, frozen split, baselines | ✅ Done |
 | R1 | Hardening the live assistant | ✅ Done, merged |
 | R2 | Knowledge-document table, event access, runbooks | ✅ Done, merged (runbook indexing on main pending) |
-| R3 | Router + exact database tools (pipeline v2) | 🟡 ~60–65% (commits 1–7 of 11) |
-| R4 | Hybrid retrieval, checked citations, **C4 gate** | ⬜ |
+| R3 | Router + exact database tools (pipeline v2) | ✅ Done (router 46/46 on dev; the rules were written using dev questions, test accuracy pending) |
+| R4 | Hybrid retrieval, checked citations, **C4 gate** | ✅ Done: gate passed by C4.2 on dev, 19 Dec ([GATE_DEV.md](../apps/ai-service/eval_rag/results/GATE_DEV.md)) |
 | R5 | Conversations (memory for follow-ups) | ✅ Done: on `rls-test` 2026-12-20, on main 2026-12-21 (§10.3, 6c) |
-| R6 | Frontend: chat UI, citations, timezone | ⬜ |
+| R6 | Frontend: chat UI, citations, timezone | 🟡 Code done on `team-dev` (2026-12-21); the owner's click-through and the v2 check and switch on main are open (PROGRESS.md, R6) |
 | R7 | Reranker experiment | ⛔ Skipped (optional) |
 | R8 | Final sealed test + blind grading + report | ⬜ |
 
