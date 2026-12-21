@@ -240,7 +240,7 @@ function AssistantContent() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <PageHeader
             title="AI Incident Assistant"
-            description="Answers from your own incident history (RAG over pgvector, answered by the Groq LLM)."
+            description="Answers from your organization's own monitoring records. It only reads data and can't change anything."
             actions={
               canReindex ? (
                 <button
