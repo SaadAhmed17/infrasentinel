@@ -20,6 +20,7 @@ import {
   type Groundedness,
 } from '@/components/assistant/cited-answer';
 import { ConversationList, type ConversationSummary } from '@/components/assistant/conversation-list';
+import { browserTimeZone } from '@/lib/assistant';
 
 interface Source {
   incidentId: string;
@@ -170,9 +171,11 @@ function AssistantContent() {
     setError('');
 
     try {
+      const timezone = browserTimeZone(); // so "today" means the asker's day
       const result = await apiClient.post<RagResponse>('/rag/query', {
         question,
         ...(conversationId && { conversationId }),
+        ...(timezone && { timezone }),
       });
       setMessages((prev) => [
         ...prev,
