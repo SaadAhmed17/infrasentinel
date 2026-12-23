@@ -19,7 +19,7 @@ InfraSentinel's AI assistant answers admin questions ("which incidents are open?
 | R3 | Router + exact database tools (pipeline v2) | ✅ Done (router 46/46 on dev; the rules were written using dev questions, test accuracy pending) |
 | R4 | Hybrid retrieval, checked citations, **C4 gate** | ✅ Done: gate passed by C4.2 on dev, 19 Dec ([GATE_DEV.md](../apps/ai-service/eval_rag/results/GATE_DEV.md)) |
 | R5 | Conversations (memory for follow-ups) | ✅ Done: on `rls-test` 2026-12-20, on main 2026-12-21 (§10.3, 6c) |
-| R6 | Frontend: chat UI, citations, timezone | 🟡 Code done on `team-dev` (2026-12-21); the owner's click-through and the v2 check and switch on main are open (PROGRESS.md, R6) |
+| R6 | Frontend: chat UI, citations, timezone | ✅ Done: code on `team-dev` (2026-12-21); the owner's click-through, 11/11 (2026-12-23); v2 regression check on main passed (owner's verdict) and live switched to v2 on 2026-12-24, v1 the rollback; latency on main under investigation (PROGRESS.md, R6) |
 | R7 | Reranker experiment | ⛔ Skipped (optional) |
 | R8 | Final sealed test + blind grading + report | ⬜ |
 
@@ -93,9 +93,9 @@ These come from real incidents in this project. On 14 Dec, a local API integrati
 
 Main also contains a leftover database `prisma_migrate_shadow_db_…` (harmless; clean it up later).
 
-**Key files:** `apps/ai-service/rag.py` (v1 live), `apps/ai-service/assistant/` (db pool, llm, prompt, redact, indexer, timeparse, router, tools, pipeline), `apps/ai-service/eval_rag/` (PROTOCOL.md, harness.py, metrics.py, split.py, settings.json, BASELINE_DEV.md, questions/, results/), `apps/ai-service/knowledge/runbooks/*.md`, `apps/api/src/rag/`, `docs/RAG_AUDIT_AND_DESIGN.md`, `docs/PROGRESS.md`, `docs/DEFECT_LOG.md`, `docs/TECHNICAL_DECISIONS.md`.
+**Key files:** `apps/ai-service/rag.py` (v1; live until 2026-12-24, now the rollback), `apps/ai-service/assistant/` (db pool, llm, prompt, redact, indexer, timeparse, router, tools, pipeline), `apps/ai-service/eval_rag/` (PROTOCOL.md, harness.py, metrics.py, split.py, settings.json, BASELINE_DEV.md, questions/, results/), `apps/ai-service/knowledge/runbooks/*.md`, `apps/api/src/rag/`, `docs/RAG_AUDIT_AND_DESIGN.md`, `docs/PROGRESS.md`, `docs/DEFECT_LOG.md`, `docs/TECHNICAL_DECISIONS.md`.
 
-**Env flags (ai-service):** `ASSISTANT_PIPELINE=v1|v2` (default v1; any other value refuses startup), `ASSISTANT_TIMEZONE` (default Asia/Karachi), `KNOWLEDGE_STORE=1` (on for main).
+**Env flags (ai-service):** `ASSISTANT_PIPELINE=v1|v2` (default v1; any other value refuses startup; live on main runs v2 since 2026-12-24, rollback: set it to v1 and restart), `ASSISTANT_TIMEZONE` (default Asia/Karachi), `KNOWLEDGE_STORE=1` (on for main).
 
 ---
 
