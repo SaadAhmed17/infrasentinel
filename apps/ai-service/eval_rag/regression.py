@@ -81,12 +81,26 @@ def minute_strings(ts: datetime, tz_name: str = "UTC") -> list[str]:
     return [(local + timedelta(minutes=d)).strftime("%Y-%m-%d %H:%M") for d in (0, -1, 1)]
 
 
+# The model sometimes writes non-breaking hyphens (U+2011) in dates and names, and a narrow
+# no-break space (U+202F) between date and time (the v2 check on main, 2026-12-23). NFKC alone
+# turns U+2011 into U+2010, not "-", so the characters are mapped one by one.
+_PLAIN = str.maketrans({**{c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2212\ufe63\uff0d"},
+                        **{c: " " for c in "\u00a0\u2007\u2009\u200a\u202f"}})
+
+
+def plain(text: str) -> str:
+    """Unicode hyphens and dashes as "-", no-break and thin spaces as " "."""
+    return (text or "").translate(_PLAIN)
+
+
 def check_answer(kind: str, rows: list[tuple], answer: str, times_tz: str = "UTC") -> dict:
-    low = (answer or "").lower()
+    answer = plain(answer)
+    low = answer.lower()
     checks = {}
     if kind == "servers":
-        checks["servers_named"] = {r[0]: r[0].lower() in low for r in rows}
-        checks["count"] = M.number_found(answer, len(rows)) or len(rows) == 0
+        checks["servers_named"] = {r[0]: plain(r[0]).lower() in low for r in rows}
+        # Naming every server gives the count as well as writing the number.
+        checks["count"] = M.number_found(answer, len(rows)) or all(checks["servers_named"].values())
     else:
         n = len(rows)
         checks["count"] = M.number_found(answer, n) or (n == 0 and bool(re.search(r"\b(no|none)\b", low)))
@@ -94,7 +108,7 @@ def check_answer(kind: str, rows: list[tuple], answer: str, times_tz: str = "UTC
             checks["times_listed"] = {str(r[1]): any(s in answer for s in minute_strings(r[1], times_tz))
                                       for r in rows}
         if kind == "incidents_status":
-            checks["statuses_named"] = {r[3]: r[3].lower() in low for r in rows}
+            checks["statuses_named"] = {r[3]: plain(r[3]).lower() in low for r in rows}
     ok = all(v if isinstance(v, bool) else all(v.values()) for v in checks.values())
     return {"auto_pass": ok, **checks}
 

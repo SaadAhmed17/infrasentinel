@@ -1491,6 +1491,36 @@ def test_the_v2_time_check_reads_local_times():
     assert R.minute_strings(utc(2026, 12, 13, 11, 41, 30))[0] == "2026-12-13 11:41"
 
 
+def test_the_checks_read_unicode_hyphens_and_spaces():
+    # The v2 check on main (2026-12-23): the model wrote a narrow no-break space (U+202F) between
+    # date and time, and non-breaking hyphens (U+2011) in dates and server names.
+    rows = [("i1", utc(2026, 12, 13, 11, 41, 30), "SSH Brute-Force Detection", "INVESTIGATING")]
+    v2 = "1 incident matches.\n- 2026\u201112\u201113\u202f16:41 PKT, SSH Brute\u2011Force Detection, INVESTIGATING"
+    assert R.check_answer("incidents_status", rows, v2, "Asia/Karachi")["auto_pass"]
+    assert R.check_answer("incidents", rows, "1 incident:\u00a02026\u201312\u201313 16:41 PKT", "Asia/Karachi")["auto_pass"]
+    servers = [("Hashim-Laptop", "OFFLINE", None), ("InfraServer04", "OFFLINE", None)]
+    assert R.check_answer("servers", servers, "2 servers: Hashim\u2011Laptop and InfraServer04.")["auto_pass"]
+
+
+def test_a_server_list_that_names_every_server_needs_no_number():
+    servers = [("Hashim-Laptop", "OFFLINE", None), ("InfraServer04", "OFFLINE", None)]
+    named = R.check_answer("servers", servers, "Hashim\u2011Laptop and InfraServer04 are not sending heartbeats.")
+    assert named["auto_pass"] and named["count"]
+    one_missing = R.check_answer("servers", servers, "InfraServer04 is not sending heartbeats.")
+    assert not one_missing["auto_pass"] and not one_missing["count"]
+    assert not one_missing["servers_named"]["Hashim-Laptop"]
+
+
+def test_the_time_check_still_flags_incidents_whose_times_are_missing():
+    rows = [("i1", utc(2026, 12, 13, 11, 37), "SSH Brute-Force Detection", "INVESTIGATING"),
+            ("i2", utc(2026, 10, 7, 23, 51), "SSH Brute-Force Detection", "RESOLVED"),
+            ("i3", utc(2026, 8, 22, 5, 27), "SSH Brute-Force Detection", "RESOLVED")]
+    answer = "3 incidents (1 INVESTIGATING, 2 RESOLVED).\n- Opened 2026\u201112\u201113\u202f16:37 PKT, INVESTIGATING"
+    checks = R.check_answer("incidents", rows, answer, "Asia/Karachi")
+    assert checks["count"] and not checks["auto_pass"]
+    assert list(checks["times_listed"].values()) == [True, False, False]
+
+
 def _fake_rag(url, scoped):
     return types.SimpleNamespace(_database=lambda: (url, scoped))
 
