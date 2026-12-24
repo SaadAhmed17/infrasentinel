@@ -92,24 +92,32 @@ export class ConversationsService {
     if (count === 0) throw new NotFoundException(CONVERSATION_NOT_FOUND);
   }
 
-  /** The user's own conversation as context for its next question; 404 for anyone else's. */
+  /**
+   * The user's own conversation as context for its next question; 404 for anyone else's.
+   * Both reads run in one transaction (one organization setting, one BEGIN and COMMIT).
+   */
   async context(
     organizationId: string,
     userId: string,
     id: string,
   ): Promise<ConversationContext> {
-    const db = this.tenantPrisma.forOrg(organizationId);
-    const conversation = await db.assistantConversation.findFirst({
-      where: { id, organizationId, userId },
-      select: { _count: { select: { messages: true } } },
-    });
-    if (!conversation) throw new NotFoundException(CONVERSATION_NOT_FOUND);
-    const recent = await db.assistantMessage.findMany({
-      where: { conversationId: id, organizationId },
-      orderBy: { createdAt: 'desc' },
-      take: HISTORY_TURNS * 2,
-      select: { role: true, content: true, scope: true },
-    });
+    const { conversation, recent } = await this.tenantPrisma.transactionForOrg(
+      organizationId,
+      async (db) => {
+        const conversation = await db.assistantConversation.findFirst({
+          where: { id, organizationId, userId },
+          select: { _count: { select: { messages: true } } },
+        });
+        if (!conversation) throw new NotFoundException(CONVERSATION_NOT_FOUND);
+        const recent = await db.assistantMessage.findMany({
+          where: { conversationId: id, organizationId },
+          orderBy: { createdAt: 'desc' },
+          take: HISTORY_TURNS * 2,
+          select: { role: true, content: true, scope: true },
+        });
+        return { conversation, recent };
+      },
+    );
     recent.reverse();
     const lastAnswer = [...recent]
       .reverse()
@@ -134,15 +142,29 @@ export class ConversationsService {
   /**
    * Saves one question and its answer, in the given conversation (already checked to be the
    * user's own by context()) or in a new one titled by the question. Returns the conversation id.
+   * The save and the clean-up of old conversations run in one transaction: they succeed or fail
+   * together (the controller still returns the answer if they fail).
    */
-  async record(
+  record(
     organizationId: string,
     userId: string,
     conversationId: string | undefined,
     question: string,
     reply: RagQueryResponse,
   ): Promise<string> {
-    const db = this.tenantPrisma.forOrg(organizationId);
+    return this.tenantPrisma.transactionForOrg(organizationId, (db) =>
+      this.save(db, organizationId, userId, conversationId, question, reply),
+    );
+  }
+
+  private async save(
+    db: Prisma.TransactionClient,
+    organizationId: string,
+    userId: string,
+    conversationId: string | undefined,
+    question: string,
+    reply: RagQueryResponse,
+  ): Promise<string> {
     // Both rows are written in one statement: without distinct times their order would be
     // undefined, and the conversation is read back in time order.
     const asked = new Date();
@@ -174,13 +196,16 @@ export class ConversationsService {
       },
       select: { id: true },
     });
-    await this.prune(organizationId, userId);
+    await this.prune(db, organizationId, userId);
     return created.id;
   }
 
   /** Keeps the user's newest MAX_CONVERSATIONS conversations. */
-  private async prune(organizationId: string, userId: string) {
-    const db = this.tenantPrisma.forOrg(organizationId);
+  private async prune(
+    db: Prisma.TransactionClient,
+    organizationId: string,
+    userId: string,
+  ) {
     const old = await db.assistantConversation.findMany({
       where: { organizationId, userId },
       orderBy: { updatedAt: 'desc' },

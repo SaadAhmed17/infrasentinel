@@ -1,6 +1,10 @@
 import { createTenant, resetDatabase, Tenant } from './helpers/factory';
 import { createTestApp, request, TestApp } from './helpers/test-app';
-import { HISTORY_ANSWER_CHARS } from '../src/rag/conversations.service';
+import {
+  HISTORY_ANSWER_CHARS,
+  MAX_CONVERSATIONS,
+} from '../src/rag/conversations.service';
+import { TenantPrismaService } from '../src/prisma/tenant-prisma.service';
 
 // The assistant's conversations (R5): saved per question, private to the user who asked, and sent
 // to the AI service as context for a follow-up. The AI service is replaced by a fetch stub that
@@ -108,6 +112,57 @@ describe('Assistant conversations', () => {
     expect(opened.body.messages[1].citations).toEqual([
       { id: 'E1', sourceType: 'INCIDENT', sourceId: 'inc-1' },
     ]);
+  });
+
+  it('a question saves in one transaction, and a follow-up also reads its context in one', async () => {
+    // Row-level security is off on the local test database, so the transactions themselves are
+    // checked in tenant-prisma.service.spec.ts, conversation-rls.int-spec.ts and on rls-test.
+    const tenant = t.app.get(TenantPrismaService);
+    const transactions = jest.spyOn(tenant, 'transactionForOrg');
+    const perQuery = jest.spyOn(tenant, 'forOrg');
+    try {
+      const first = await ask(A.tokens.VIEWER, { question: 'What happened?' });
+      expect(first.status).toBe(201);
+      expect(transactions).toHaveBeenCalledTimes(1); // save and clean-up
+      const followUp = await ask(A.tokens.VIEWER, {
+        question: 'Why?',
+        conversationId: first.body.conversationId,
+      });
+      expect(followUp.status).toBe(201);
+      expect(transactions).toHaveBeenCalledTimes(3); // + context, + save
+      expect(transactions.mock.calls.every(([org]) => org === A.org.id)).toBe(
+        true,
+      );
+      expect(perQuery).not.toHaveBeenCalled();
+    } finally {
+      transactions.mockRestore();
+      perQuery.mockRestore();
+    }
+  });
+
+  it(`a new conversation beyond ${MAX_CONVERSATIONS} removes the user's oldest`, async () => {
+    const userId = A.users.VIEWER.id;
+    const start = Date.UTC(2026, 0, 1);
+    await t.prisma.assistantConversation.createMany({
+      data: Array.from({ length: MAX_CONVERSATIONS }, (_, i) => ({
+        organizationId: A.org.id,
+        userId,
+        title: `old ${i}`,
+        createdAt: new Date(start + i * 60_000),
+        updatedAt: new Date(start + i * 60_000),
+      })),
+    });
+    const asked = await ask(A.tokens.VIEWER, { question: 'One more?' });
+    expect(asked.status).toBe(201);
+    const left = await t.prisma.assistantConversation.findMany({
+      where: { organizationId: A.org.id, userId },
+      select: { title: true },
+    });
+    expect(left).toHaveLength(MAX_CONVERSATIONS);
+    const titles = left.map((c) => c.title);
+    expect(titles).not.toContain('old 0'); // the oldest
+    expect(titles).toContain('old 1');
+    expect(titles).toContain('One more?');
   });
 
   it("another user of the same organization can't see, continue or delete it", async () => {
