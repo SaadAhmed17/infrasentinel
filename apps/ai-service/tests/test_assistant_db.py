@@ -138,6 +138,43 @@ def test_an_open_transaction_is_rolled_back_before_the_connection_goes_back(fake
     assert conn.sent == [("ROLLBACK", None)] and pool.returned == [(conn, False)]
 
 
+def test_the_pool_opens_connections_with_network_limits_and_a_value_in_the_url_wins(monkeypatch):
+    made = []
+    monkeypatch.setattr(db, "_LazyPool", lambda maxconn, url, **options: made.append((url, options)) or
+                        mock.Mock(closed=False))
+    db.close_all()
+    try:
+        db._pool("postgresql://app@127.0.0.1:9/x")
+        db._pool("postgresql://app@127.0.0.1:9/y?connect_timeout=20")
+    finally:
+        db.close_all()
+    assert made[0][1] == db.CONNECT_OPTIONS
+    assert made[0][1]["connect_timeout"] == "5" and made[0][1]["keepalives"] == "1"
+    assert "connect_timeout" not in made[1][1] and made[1][1]["tcp_user_timeout"] == "15000"
+
+
+def test_a_stalled_connection_fails_within_seconds(monkeypatch):
+    """A local socket accepts the connection but never answers: no limit meant waiting forever."""
+    import socket
+    import time
+
+    monkeypatch.setitem(db.CONNECT_OPTIONS, "connect_timeout", "2")  # libpq's smallest
+    silent = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(1)  # completes the TCP handshake, then says nothing
+    url = f"postgresql://infrasentinel_app@127.0.0.1:{silent.getsockname()[1]}/stalled"
+    db.close_all()
+    started = time.monotonic()
+    try:
+        with pytest.raises(db.DatabaseUnavailable, match="could not be reached"):
+            db.fetch_all(url, "org-1", "SELECT 1", {})
+    finally:
+        waited = time.monotonic() - started
+        db.close_all()
+        silent.close()
+    assert waited < 6, f"waited {waited:.1f} s"
+
+
 def test_the_service_answers_503_when_the_database_is_unavailable(monkeypatch):
     from fastapi.testclient import TestClient
 

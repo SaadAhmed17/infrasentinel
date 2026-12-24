@@ -31,6 +31,24 @@ STATEMENT_TIMEOUT_MS = 5000  # retrieval normally takes well under a second
 SET_ORG_SQL = "SELECT set_config('app.current_org_id', %(_org)s, true); "
 SET_TIMEOUT_SQL = "SELECT set_config('statement_timeout', %(_timeout)s, true); "
 
+# Network limits for every pooled connection. Without them a connection the network dropped could
+# leave a question waiting with no limit (one probe statement on main waited 74 s on 2026-12-23,
+# docs/PROGRESS.md, R6); statement_timeout only limits work on the database side.
+CONNECT_OPTIONS = {
+    "connect_timeout": "5",  # seconds to open a connection, then "database unavailable" (503)
+    "keepalives": "1",  # notice a dead idle connection, so the next read replaces it
+    "keepalives_idle": "30",
+    "keepalives_interval": "10",
+    "keepalives_count": "3",  # ignored on Windows
+    "tcp_user_timeout": "15000",  # ms of unacknowledged sent data; Linux only, ignored elsewhere
+}
+
+
+def connect_options(url: str) -> dict:
+    """CONNECT_OPTIONS that the URL does not set itself: a value given in the URL wins."""
+    given = extensions.parse_dsn(url) if url else {}
+    return {k: v for k, v in CONNECT_OPTIONS.items() if k not in given}
+
 
 # The running service connects to a cloud database only as the restricted role, so row-level security
 # always applies to it (D33). The owner role is for migrations, shared runbooks and training, which
@@ -94,7 +112,7 @@ def _pool(url: str) -> pg_pool.ThreadedConnectionPool:
     with _lock:
         pool = _pools.get(url)
         if pool is None or pool.closed:
-            pool = _pools[url] = _LazyPool(POOL_MAX, url)
+            pool = _pools[url] = _LazyPool(POOL_MAX, url, **connect_options(url))
         return pool
 
 
