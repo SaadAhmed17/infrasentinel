@@ -6,6 +6,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { resetDatabase } from './helpers/factory';
+import { TenantPrismaService } from '../src/prisma/tenant-prisma.service';
 
 const prisma = new PrismaClient();
 const runId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -104,6 +105,36 @@ describe('assistant conversations (restricted role)', () => {
       (c) => c.$queryRaw`SELECT title FROM "AssistantConversation"`,
     );
     expect(titles).toEqual([{ title: 'Question of A' }]);
+  });
+
+  it('transactionForOrg sets the organization for its own queries only', async () => {
+    // The test connection is a superuser (row-level security off), so the transaction path is
+    // switched on here and the queries take the restricted role, as on the real database.
+    const tenant = new TenantPrismaService();
+    Object.defineProperty(tenant, 'rowLevelSecurity', { value: true });
+    try {
+      const seen = await tenant.transactionForOrg(ids.orgA, async (db) => {
+        await db.$executeRaw`SET LOCAL ROLE infrasentinel_app`;
+        const titles = await db.$queryRaw<
+          { title: string }[]
+        >`SELECT title FROM "AssistantConversation"`;
+        const messages = await db.$queryRaw<
+          { n: number }[]
+        >`SELECT count(*)::int AS n FROM "AssistantMessage"`;
+        return { titles, messages: messages[0].n };
+      });
+      expect(seen).toEqual({
+        titles: [{ title: 'Question of A' }],
+        messages: 2,
+      });
+      const after = await tenant.$queryRaw<
+        { org: string | null; who: string }[]
+      >`SELECT current_setting('app.current_org_id', true) AS org, current_user::text AS who`;
+      expect(after[0].org ?? '').toBe('');
+      expect(after[0].who).not.toBe('infrasentinel_app');
+    } finally {
+      await tenant.$disconnect();
+    }
   });
 
   it('without an organization nothing is visible', async () => {

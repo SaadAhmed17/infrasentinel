@@ -1,4 +1,5 @@
 import {
+  ORG_TRANSACTION_OPTIONS,
   TenantPrismaService,
   usesRestrictedRole,
 } from './tenant-prisma.service';
@@ -103,5 +104,70 @@ describe('TenantPrismaService.forOrg', () => {
       SYSTEM_DATABASE_URL: OWNER,
     });
     expect(() => service.forOrg('')).toThrow('needs an organization id');
+  });
+});
+
+describe('TenantPrismaService.transactionForOrg', () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  function serviceWith(databaseUrl: string, systemUrl: string) {
+    process.env.DATABASE_URL = databaseUrl;
+    process.env.SYSTEM_DATABASE_URL = systemUrl;
+    return new TenantPrismaService(); // no query is sent: $transaction is replaced below
+  }
+
+  it('with the restricted role, runs all the queries in one transaction that first sets the organization', async () => {
+    const service = serviceWith(APP, OWNER);
+    const sent: string[] = [];
+    const tx = {
+      $executeRaw: jest.fn((strings: TemplateStringsArray, org: string) => {
+        sent.push(`${strings.join('?')} [${org}]`);
+        return Promise.resolve(1);
+      }),
+      server: { count: jest.fn(() => sent.push('count') && 7) },
+      rule: { count: jest.fn(() => sent.push('count') && 3) },
+    };
+    const transaction = jest
+      .spyOn(service, '$transaction')
+      .mockImplementation(((work: (client: unknown) => unknown) =>
+        work(tx)) as never);
+
+    const result = await service.transactionForOrg('org-a', async (db) => [
+      await db.server.count(),
+      await db.rule.count(),
+    ]);
+
+    expect(result).toEqual([7, 3]);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction.mock.calls[0][1]).toEqual(ORG_TRANSACTION_OPTIONS);
+    expect(sent).toEqual([
+      "SELECT set_config('app.current_org_id', ?, true) [org-a]",
+      'count',
+      'count',
+    ]);
+  });
+
+  it('rolled back to the owner, runs the queries directly with no transaction', async () => {
+    const service = serviceWith(OWNER, OWNER);
+    const transaction = jest.spyOn(service, '$transaction');
+    let given: unknown;
+    await service.transactionForOrg('org-a', (db) => {
+      given = db;
+      return Promise.resolve(0);
+    });
+    expect(given).toBe(service);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses to run without an organization', async () => {
+    const service = serviceWith(APP, OWNER);
+    const transaction = jest.spyOn(service, '$transaction');
+    await expect(
+      service.transactionForOrg('', () => Promise.resolve(0)),
+    ).rejects.toThrow('needs an organization id');
+    expect(transaction).not.toHaveBeenCalled();
   });
 });

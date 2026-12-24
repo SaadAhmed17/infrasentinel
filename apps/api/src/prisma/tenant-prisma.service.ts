@@ -4,7 +4,13 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+
+/**
+ * Time limits of transactionForOrg. Prisma's default of 5 s for a whole interactive transaction is
+ * tight when each round trip to the database takes about 0.24 s (a laptop in Pakistan to us-east-1).
+ */
+export const ORG_TRANSACTION_OPTIONS = { maxWait: 5_000, timeout: 15_000 };
 
 function databaseUser(url: string): string {
   try {
@@ -75,6 +81,27 @@ export class TenantPrismaService
    * Cost: three extra round trips per query (BEGIN, set_config, COMMIT). With row-level security
    * off, queries run directly, as before.
    */
+  /**
+   * Several queries for one organization in ONE transaction that sets the organization once. With
+   * row-level security on that is BEGIN, set_config, the queries, COMMIT, instead of those three
+   * extra round trips for every query (forOrg). The setting is local to the transaction, as in
+   * forOrg, so it is gone at COMMIT or ROLLBACK. With row-level security off (the owner rollback),
+   * the queries run directly, as before. `work` must use only the client it is given.
+   */
+  async transactionForOrg<T>(
+    organizationId: string,
+    work: (db: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!organizationId) {
+      throw new Error('Tenant database access needs an organization id');
+    }
+    if (!this.rowLevelSecurity) return work(this);
+    return this.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_org_id', ${organizationId}, true)`;
+      return work(tx);
+    }, ORG_TRANSACTION_OPTIONS);
+  }
+
   forOrg(organizationId: string) {
     if (!organizationId) {
       // Never run a tenant query without an organization (the policies would return no rows).
