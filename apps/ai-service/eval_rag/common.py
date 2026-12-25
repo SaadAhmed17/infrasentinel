@@ -118,9 +118,10 @@ def groq_key_label(name: str) -> str:
     return f"groq-{name}"
 
 
-def eval_groq_key(env: dict, name: str, live_env_path: str = LIVE_ENV_FILE) -> str:
+def eval_groq_key(env: dict, name: str, live_env_path: str | None = None) -> str:
     """The key for account `name` from .env.rag-eval (as load_fixture_env returns it).
     Refuses a key that equals the live service's GROQ_API_KEY, so a run never uses up its allowance."""
+    live_env_path = live_env_path or LIVE_ENV_FILE
     groq_key_label(name)
     key = env.get(GROQ_KEY_VARS[name])
     if not key:

@@ -939,7 +939,7 @@ def test_a_key_already_at_the_cap_is_refused_before_any_folder_or_model_call(tmp
 # A test run cannot be resumed, so it starts only if its keys have room for all of its turns,
 # at the configuration's largest per-turn use on dev (H.TURN_BUDGET; C1: 757).
 
-def small_test_run(tmp_path, llm, items=None, env=None, **over):
+def small_test_run(tmp_path, llm, items=None, env=None, next_llm=None, **over):
     qdir = tmp_path / "q"
     qdir.mkdir(exist_ok=True)
     if not (qdir / "test.jsonl").exists():
@@ -949,10 +949,11 @@ def small_test_run(tmp_path, llm, items=None, env=None, **over):
     manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
                                     "orgs": {"demo": {"id": "org-demo"}}}))
     args = run_args(split="test", final=True, **over)
+    extra = {"next_llm": next_llm} if next_llm is not None else {}
     with mock.patch.object(fixture, "check"):
         return H.cmd_run(args, env=env or {"DATABASE_URL": "x"}, llm=llm, results_dir=str(tmp_path / "r"),
                          questions_dir=str(qdir), manifest_path=str(manifest),
-                         settings_path=settings_file(tmp_path, True), connect=lambda _u: mock.Mock())
+                         settings_path=settings_file(tmp_path, True), connect=lambda _u: mock.Mock(), **extra)
 
 
 def nothing_started(tmp_path, llm):
@@ -1034,6 +1035,80 @@ def test_plan_reports_a_run_that_would_be_refused(tmp_path, capsys, monkeypatch)
 def test_plan_is_only_for_the_test_split(tmp_path):
     with pytest.raises(common.EvalError, match="--plan is only for the test split"):
         two_item_dev_run(tmp_path, FakeLLM(), plan=True)
+
+
+# --- a second key for a test run (R8 plan, approved 2026-12-25) -------------------------------
+
+def single_turn_items(n):
+    return [good_item(id=f"temporal-{i:02d}", split="test") for i in range(1, n + 1)]
+
+
+def test_at_the_first_keys_cap_a_test_run_continues_on_the_second_key(tmp_path):
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [159000], own_fields=True)
+    first, second = FakeLLM(), FakeLLM()
+    out_dir = small_test_run(tmp_path, first, next_llm=second, next_key="B")  # room 1000 + 160000
+    assert len(first.calls) == 1 and len(second.calls) == 1  # 160,100 after turn 1 reach groq-A's cap
+    rows = common.read_jsonl(os.path.join(out_dir, "results.jsonl"))
+    assert [r["groq_key"] for r in rows] == ["groq-A", "groq-B"]
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["complete"] is True and info["groq_key"] == "groq-A" and info["next_groq_key"] == "groq-B"
+    assert info["key_switch"]["to"] == "groq-B" and info["key_switch"]["after_turns"] == 1
+    assert glob.glob(str(tmp_path / "r" / "test-*.lock")) == [str(tmp_path / "r" / "test-C1.lock")]
+
+
+def test_the_pre_check_counts_the_room_of_both_keys(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(common, "LIVE_ENV_FILE", str(tmp_path / "no.env"))
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [159500], own_fields=True)
+    earlier_run(tmp_path / "r", "dev-C1-20261201T010000Z", "groq-B", now, [159500], own_fields=True)
+    env = {"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_A": "gsk_a", "EVAL_GROQ_API_KEY_B": "gsk_b"}
+    small_test_run(tmp_path, FakeLLM(), env=env, next_key="B", plan=True)  # 500 + 500 < 1514
+    out = capsys.readouterr().out
+    assert "groq-A: room 500" in out and "groq-B: room 500" in out and "would be REFUSED" in out
+
+
+def test_when_the_second_key_also_reaches_its_cap_the_run_stops(tmp_path, monkeypatch):
+    monkeypatch.setitem(H.TURN_BUDGET, "C1", 1)  # an estimate the run then outgrows
+    first, second = FakeLLM(), FakeLLM()
+    with pytest.raises(common.EvalError, match="token cap: groq-B"):
+        small_test_run(tmp_path, first, items=single_turn_items(5), next_llm=second, next_key="B",
+                       token_cap=1500)
+    assert len(first.calls) == 2 and len(second.calls) == 2
+    (out_dir,) = glob.glob(str(tmp_path / "r" / "test-C1-*"))
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["stopped"]["error"] == "RunStop" and info["stopped"]["turns_written"] == 4
+
+
+@pytest.mark.parametrize("over, env, problem", [
+    ({"next_key": "A"}, None, "must be another key"),
+    ({"next_key": "B"}, {"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_A": "gsk_same", "EVAL_GROQ_API_KEY_B": "gsk_same"},
+     "hold the same key"),
+])
+def test_a_second_key_that_is_the_first_key_is_refused(tmp_path, over, env, problem):
+    first, second = FakeLLM(), FakeLLM()
+    with pytest.raises(common.EvalError, match=problem):
+        small_test_run(tmp_path, first, env=env, next_llm=second, **over)
+    assert nothing_started(tmp_path, first) and second.calls == []
+
+
+def test_a_second_key_equal_to_the_live_key_is_refused(tmp_path, monkeypatch):
+    live = tmp_path / ".env"
+    live.write_text("GROQ_API_KEY=gsk_live\n", encoding="utf-8")
+    monkeypatch.setattr(common, "LIVE_ENV_FILE", str(live))
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    first = FakeLLM()
+    with pytest.raises(common.EvalError, match="EVAL_GROQ_API_KEY_B is the live service's"):
+        small_test_run(tmp_path, first, next_key="B",
+                       env={"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_A": "gsk_a", "EVAL_GROQ_API_KEY_B": "gsk_live"})
+    assert nothing_started(tmp_path, first)
+
+
+def test_a_second_key_is_only_for_the_test_split(tmp_path):
+    with pytest.raises(common.EvalError, match="--next-key is only for the test split"):
+        two_item_dev_run(tmp_path, FakeLLM(), next_key="B")
 
 
 def test_a_dev_run_has_no_pre_check(tmp_path):

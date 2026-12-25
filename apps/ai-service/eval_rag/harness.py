@@ -32,9 +32,11 @@ refused before any folder, lock or model call. The rules change when a run stops
 
 Token pre-check (R8 plan, approved 2026-12-25): a test run cannot be resumed, so it starts only if its
 keys have room for every turn at the configuration's largest per-turn use on dev (TURN_BUDGET).
-    python eval_rag/harness.py run --split test --config C4.2 --key A --final --plan
+    python eval_rag/harness.py run --split test --config C4.2 --key A --next-key B --final --plan
 prints the turns, the estimate, each key's room and whether the evaluation keys are all distinct
-(by hash, never by value), and creates nothing.
+(by hash, never by value), and creates nothing. With --next-key, a test run that brings its first key
+to the cap goes on with the second key in the same folder, under the same lock; run.json records the
+second key and the turn after which it took over (key_switch).
 """
 
 import argparse
@@ -370,7 +372,7 @@ def key_usage(results_dir: str, key_label: str, now: datetime) -> int:
         with open(run_json, encoding="utf-8") as f:
             info = json.load(f)
         resumed = info.get("resumed") or []
-        keys = {info.get("groq_key")} | {r.get("groq_key") for r in resumed}
+        keys = {info.get("groq_key"), info.get("next_groq_key")} | {r.get("groq_key") for r in resumed}
         times = [info.get("started"), info.get("finished"), (info.get("stopped") or {}).get("at")]
         times += [r.get("at") for r in resumed]
         latest = max((parse_utc(t) for t in times if t), default=None)
@@ -444,7 +446,7 @@ def _check_resumable(info: dict, args, settings: dict, questions_sha: str, manif
 
 
 def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, questions_dir=QUESTIONS_DIR,
-            manifest_path=FIXTURE_MANIFEST, settings_path=SETTINGS_FILE, connect=None):
+            manifest_path=FIXTURE_MANIFEST, settings_path=SETTINGS_FILE, connect=None, next_llm=None):
     if args.config not in CONFIGS:
         raise EvalError(f"unknown configuration {args.config}; available: {', '.join(CONFIGS)}")
     settings = load_settings(settings_path)
@@ -470,6 +472,14 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     plan = getattr(args, "plan", False)
     if plan and args.split != "test":
         raise EvalError("--plan is only for the test split")
+    # A second key (R8 plan): a test run continues on it when the first key reaches its cap.
+    next_name = getattr(args, "next_key", None)
+    next_label = groq_key_label(next_name) if next_name else None
+    if next_label and args.split != "test":
+        raise EvalError("--next-key is only for the test split (a dev run is resumed instead)")
+    if next_label == key_label:
+        raise EvalError("the second key must be another key (another Groq account)")
+    key_labels = [key_label] + ([next_label] if next_label else [])
 
     if args.only and args.split == "test":
         raise EvalError("--only is not allowed on the test split")
@@ -485,7 +495,7 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     if args.split == "test":
         # Before any folder, test lock or model call: the keys must have room for the whole run.
         turns, needed = estimate_tokens(args.config, items)
-        rooms = key_rooms(results_dir, [key_label], token_cap)
+        rooms = key_rooms(results_dir, key_labels, token_cap)
         problem = _budget_problem(args.config, turns, needed, rooms)
         if plan:
             _print_plan(args.config, turns, needed, rooms, token_cap, env or load_branch_env(branch), problem)
@@ -497,6 +507,13 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     env = env or load_branch_env(branch)
     if llm is None:
         llm = GroqChat(settings, pace_s=args.pace, api_key=eval_groq_key(env, args.key))
+    if next_label:
+        first_value, next_value = env.get(GROQ_KEY_VARS[args.key]), env.get(GROQ_KEY_VARS[next_name])
+        if first_value and first_value == next_value:
+            raise EvalError(f"{GROQ_KEY_VARS[args.key]} and {GROQ_KEY_VARS[next_name]} hold the same key: "
+                            "the second key must belong to another Groq account")
+        if next_llm is None:
+            next_llm = GroqChat(settings, pace_s=args.pace, api_key=eval_groq_key(env, next_name))
     manifest = fixture.load(manifest_path)
     conn = (connect or _connect)(env["DATABASE_URL"])
     try:
@@ -528,20 +545,35 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
             "code_sha256": code_hashes(), "git_head": git_head(),
             "started": now.isoformat(), "complete": False,
         }
+        if next_label:
+            run_info["next_groq_key"] = next_label
     _write_json(os.path.join(out_dir, "run.json"), run_info)
     results_path, prompts_path = os.path.join(out_dir, "results.jsonl"), os.path.join(out_dir, "prompts.jsonl")
     earlier = {(r["id"], r["turn"]): r for r in _read_jsonl(results_path)}
     done = set(earlier)
 
+    current = {"label": key_label}
+
     def write(row, prompt):
         # The key and the time make the 24-hour total exact for this row (key_usage).
-        row["groq_key"], row["answered_at"] = key_label, datetime.now(timezone.utc).isoformat()
+        row["groq_key"], row["answered_at"] = current["label"], datetime.now(timezone.utc).isoformat()
         _append_jsonl(results_path, row)
         _append_jsonl(prompts_path, prompt)
         _check_leak(row)  # after writing, so the leaked turn is on record
 
     def before_turn():
-        _check_token_cap(results_dir, key_label, token_cap)
+        try:
+            _check_token_cap(results_dir, current["label"], token_cap)
+        except RunStop:
+            if not next_label or current["label"] == next_label:
+                raise
+            # The first key reached its cap: the same run, folder and lock go on with the second key.
+            current["label"], runner.llm = next_label, next_llm
+            run_info["key_switch"] = {"to": next_label, "at": datetime.now(timezone.utc).isoformat(),
+                                      "after_turns": len(_read_jsonl(results_path))}
+            _write_json(os.path.join(out_dir, "run.json"), run_info)
+            print(f"  {key_label} reached its cap: continuing with {next_label}", flush=True)
+            _check_token_cap(results_dir, next_label, token_cap)
 
     print(f"{args.config} on {args.split} with {key_label}: {len(items)} items as of {manifest['t_eval']}"
           + (f", resuming after {len(done)} answered turns" if done else ""))
@@ -777,6 +809,8 @@ def build_parser():
                           f"(default and maximum {TOKEN_CAP})")
     run.add_argument("--key", required=True, choices=GROQ_KEY_NAMES,
                      help="which evaluation Groq key in .env.rag-eval to use (EVAL_GROQ_API_KEY_A ... _E; F is the live key)")
+    run.add_argument("--next-key", choices=GROQ_KEY_NAMES,
+                     help="test split: another account's key; the run continues on it when --key reaches its cap")
     sheet = sub.add_parser("grading-sheet", help="blind, shuffled grading sheet")
     sheet.add_argument("--runs", nargs="+", required=True)
     sheet.add_argument("--out", required=True)
