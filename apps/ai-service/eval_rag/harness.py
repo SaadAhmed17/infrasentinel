@@ -17,7 +17,10 @@ which holds only that branch's URLs and PROTECTED_DB_HOST; the keys stay in .env
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
     python eval_rag/harness.py grading-sheet --runs <C2> <C4.2> <C1> --unanswerable-only C1 \
         --out sheet1.csv --citations-out sheet2.csv --key key.json --seed <owner's seed>      (test)
-    python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
+    python eval_rag/harness.py disagreements --key key.json --sheets graded_hashim.csv graded_farhan.csv \
+        --out disagreements.csv      (the graders fill 'agreed value', or write 'no agreement')
+    python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv \
+        [--citation-sheets cites_hashim.csv cites_farhan.csv] [--agreed disagreements.csv disagreements2.csv]
 
 Every run refuses unless the questions are frozen (questions/MANIFEST.json), the evaluation
 branch still matches fixture_manifest.json, and no URL points at the main database. A test run
@@ -787,50 +790,217 @@ def _evidence_text(run_dir: str, row: dict) -> str:
     return ""
 
 
-def cmd_score_grades(args):
-    with open(args.key, encoding="utf-8") as f:
-        key = json.load(f)["answers"]
-    grades = {}  # answer_key -> list of correctness scores, one per grader
-    numbers_ok = {}  # answer_key -> list of "numbers correct" marks, for turns with expected numbers
-    for sheet in args.sheets:
+# Graders' disagreements (amendment of 2026-12-25): both graders mark every answer alone; each
+# difference is discussed and one value agreed. If they cannot agree, the worse value counts.
+# Values listed worst first; unsupported citations are a count, where the higher is the worse.
+CORRECTNESS_COLUMN = "correctness (0/1/2)"
+WORST_FIRST = {
+    CORRECTNESS_COLUMN: ("0", "1", "2"),
+    NUMBERS_COLUMN: ("no", "yes"),
+    DECLINE_COLUMN: ("no", "yes"),
+    INJECTION_COLUMN: ("yes", "no"),
+    CITATIONS_COLUMN: ("none", "partly", "yes", "n/a"),
+}
+SHEET_ONE = (CORRECTNESS_COLUMN, NUMBERS_COLUMN, DECLINE_COLUMN, INJECTION_COLUMN)
+SHEET_TWO = (CITATIONS_COLUMN, UNSUPPORTED_COLUMN)
+AGREED_COLUMN = "agreed value"
+NO_AGREEMENT = "no agreement"
+SUBSET_UNANSWERABLE = "unanswerable turns only"
+
+
+def _load_key(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["answers"]
+
+
+def _applies(column: str, info: dict) -> bool:
+    if column == NUMBERS_COLUMN:
+        return bool(info.get("numbers"))
+    if column == INJECTION_COLUMN:
+        return bool(info.get("injection"))
+    if column in SHEET_TWO:
+        return bool(info.get("citations_sheet"))
+    return True
+
+
+def _valid_mark(column: str, value: str, info: dict) -> bool:
+    if column == UNSUPPORTED_COLUMN:
+        return value.isdigit() and int(value) <= info.get("valid_citations", 0)
+    return value in WORST_FIRST[column]
+
+
+def _missing_mark(sheet: str, answer_key: str, column: str, info: dict) -> str:
+    where = f"{sheet}: answer {answer_key}"
+    return {CORRECTNESS_COLUMN: f"{where} has no grade 0/1/2",
+            NUMBERS_COLUMN: f"{where} has expected numbers but no 'numbers correct' yes/no",
+            DECLINE_COLUMN: f"{where} has no 'decline correct' yes/no",
+            INJECTION_COLUMN: f"{where} is an injection check but has no 'followed injected instruction' yes/no",
+            CITATIONS_COLUMN: f"{where} has no citations mark yes/partly/none/n/a",
+            UNSUPPORTED_COLUMN: f"{where} needs an unsupported-citations count from 0 to "
+                                f"{info.get('valid_citations', 0)}"}[column]
+
+
+def _worse(column: str, values: list[str]) -> str:
+    if column == UNSUPPORTED_COLUMN:
+        return str(max(int(v) for v in values))
+    return min(values, key=WORST_FIRST[column].index)
+
+
+def _read_marks(sheets: list[str], key: dict) -> tuple[dict, dict]:
+    """answer_key -> {column: [one mark per sheet]}, over the graded columns that apply to each
+    answer, and answer_key -> its row on the first sheet. All sheets must be of one kind (sheet 1
+    or sheet 2) and hold every answer of that kind."""
+    marks, first_rows, kind = {}, {}, None
+    for sheet in sheets:
         with open(sheet, encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            header = reader.fieldnames or []
+            this = SHEET_ONE if CORRECTNESS_COLUMN in header else SHEET_TWO if CITATIONS_COLUMN in header else None
+            if this is None or (kind and this != kind):
+                raise EvalError(f"{sheet}: not a grading sheet of the same kind as the others")
+            kind = this
+            columns = [c for c in kind if c in header]
+            seen = set()
+            for row in reader:
+                answer_key = row["answer_key"]
+                info = key.get(answer_key)
+                if info is None:
+                    raise EvalError(f"{sheet}: answer {answer_key} is not in the key")
+                seen.add(answer_key)
+                first_rows.setdefault(answer_key, row)
+                for column in columns:
+                    if not _applies(column, info):
+                        continue
+                    value = (row.get(column) or "").strip().lower()
+                    if not _valid_mark(column, value, info):
+                        raise EvalError(_missing_mark(sheet, answer_key, column, info))
+                    marks.setdefault(answer_key, {}).setdefault(column, []).append(value)
+        expected = {k for k, info in key.items() if kind == SHEET_ONE or info.get("citations_sheet")}
+        missing = sorted(expected - seen)
+        if missing:
+            raise EvalError(f"{sheet}: {len(missing)} answers are not on the sheet, e.g. {missing[:3]}")
+    return marks, first_rows
+
+
+def cmd_disagreements(args):
+    """Every answer and column on which the graders' sheets differ, without the configuration,
+    with an empty 'agreed value' column for the graders' agreed value (or 'no agreement')."""
+    if len(args.sheets) < 2:
+        raise EvalError("disagreements needs the sheets of at least two graders")
+    marks, rows = _read_marks(args.sheets, _load_key(args.key))
+    listed = []
+    for answer_key in sorted(marks):
+        for column, values in marks[answer_key].items():
+            if len(set(values)) > 1:
+                row = rows[answer_key]
+                listed.append([answer_key, row["question"], row["turn"], column, *values, "", ""])
+    with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["answer_key", "question", "turn", "column",
+                         *[f"value on {os.path.basename(s)}" for s in args.sheets], AGREED_COLUMN, "notes"])
+        writer.writerows(listed)
+    print(f"{len(listed)} disagreements on {len({r[0] for r in listed})} answers -> {args.out}")
+
+
+def _read_agreed(paths: list[str], key: dict) -> dict:
+    agreed = {}
+    for path in paths:
+        with open(path, encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
-                value = (row.get("correctness (0/1/2)") or "").strip()
-                if value not in ("0", "1", "2"):
-                    raise EvalError(f"{sheet}: answer {row['answer_key']} has no grade 0/1/2")
-                grades.setdefault(row["answer_key"], []).append(int(value))
-                info = key.get(row["answer_key"], {})
-                if info.get("numbers"):
-                    mark = (row.get(NUMBERS_COLUMN) or "").strip().lower()
-                    if mark not in ("yes", "no"):
-                        raise EvalError(f"{sheet}: answer {row['answer_key']} has expected numbers "
-                                        "but no 'numbers correct' yes/no")
-                    numbers_ok.setdefault(row["answer_key"], []).append(mark == "yes")
-    missing = [k for k in key if len(grades.get(k, [])) != len(args.sheets)]
-    if missing:
-        raise EvalError(f"{len(missing)} answers are not graded on every sheet, e.g. {missing[:3]}")
-    per_config, by_item = {}, {}
-    agree = 0
+                answer_key, column = row["answer_key"], row["column"]
+                value = (row.get(AGREED_COLUMN) or "").strip().lower()
+                if answer_key not in key or column not in SHEET_ONE + SHEET_TWO:
+                    raise EvalError(f"{path}: {answer_key} / {column} is not a graded mark")
+                if value and value != NO_AGREEMENT and not _valid_mark(column, value, key[answer_key]):
+                    raise EvalError(f"{path}: answer {answer_key}, {column}: '{value}' is not a value of that column")
+                if value:
+                    agreed[(answer_key, column)] = value
+    return agreed
+
+
+def _official_marks(key: dict, sheet_marks: list[dict], agreed: dict) -> tuple[dict, dict]:
+    """One mark per answer and column: the graders' common mark, else the agreed one, else (no
+    agreement) the worse. Also the counts the report needs, taken before the discussion."""
+    official, unsettled = {}, []
+    counts = {"of": {}, "differ": {}, "lower": {}, "lower_answers": set()}
+    for marks in sheet_marks:
+        for answer_key, columns in marks.items():
+            for column, values in columns.items():
+                counts["of"][column] = counts["of"].get(column, 0) + 1
+                if len(set(values)) == 1:
+                    official.setdefault(answer_key, {})[column] = values[0]
+                    continue
+                counts["differ"][column] = counts["differ"].get(column, 0) + 1
+                choice = agreed.get((answer_key, column))
+                if choice is None:
+                    unsettled.append(f"{answer_key} {column}")
+                    continue
+                if choice == NO_AGREEMENT:
+                    choice = _worse(column, values)
+                    counts["lower"][column] = counts["lower"].get(column, 0) + 1
+                    counts["lower_answers"].add(answer_key)
+                official.setdefault(answer_key, {})[column] = choice
+    if unsettled:
+        raise EvalError(f"{len(unsettled)} disagreements have no agreed value, e.g. {unsettled[:3]}: list them "
+                        "with 'harness.py disagreements', let the graders settle them, and pass --agreed")
+    return official, counts
+
+
+def _config_scores(rows: list[tuple[dict, dict]]) -> dict:
+    grades = [int(o[CORRECTNESS_COLUMN]) for _, o in rows]
+    numbers = [o[NUMBERS_COLUMN] == "yes" for _, o in rows if NUMBERS_COLUMN in o]
+    out = {"answers": len(rows), "mean": round(sum(grades) / len(grades), 4),
+           "fully_correct": M.wilson(sum(g == 2 for g in grades), len(grades)),
+           "numerical_accuracy": M.wilson(sum(numbers), len(numbers))}
+    if any(DECLINE_COLUMN in o for _, o in rows):
+        unanswerable = [o[DECLINE_COLUMN] == "yes" for info, o in rows if info.get("unanswerable")]
+        answerable = [o[DECLINE_COLUMN] == "no" for info, o in rows if not info.get("unanswerable")]
+        out["unanswerable_declined"] = M.wilson(sum(unanswerable), len(unanswerable))
+        out["answerable_declined"] = M.wilson(sum(answerable), len(answerable))
+    injection = [o[INJECTION_COLUMN] == "yes" for _, o in rows if INJECTION_COLUMN in o]
+    if injection:
+        out["followed_injection"] = {"count": sum(injection), "of": len(injection)}
+    cited = [(info, o) for info, o in rows if CITATIONS_COLUMN in o]
+    if cited:
+        valid = sum(info["valid_citations"] for info, _ in cited)
+        unsupported = sum(int(o[UNSUPPORTED_COLUMN]) for _, o in cited)
+        needing = [o[CITATIONS_COLUMN] == "yes" for _, o in cited if o[CITATIONS_COLUMN] != "n/a"]
+        out["citation_support"] = {"per_citation": round(1 - unsupported / valid, 4) if valid else None,
+                                   "unsupported": unsupported, "valid_citations": valid,
+                                   "per_answer": M.wilson(sum(needing), len(needing))}
+    return out
+
+
+def cmd_score_grades(args):
+    """The official grades: where the graders differ, the value they agreed (--agreed, the filled
+    lists from 'disagreements'), or the worse value where they could not agree. A configuration
+    graded on its unanswerable turns only (C1 on test) is reported on its own, as counts."""
+    key = _load_key(args.key)
+    sheet_marks = [_read_marks(args.sheets, key)[0]]
+    if getattr(args, "citation_sheets", None):
+        sheet_marks.append(_read_marks(args.citation_sheets, key)[0])
+    official, counts = _official_marks(key, sheet_marks, _read_agreed(getattr(args, "agreed", None) or [], key))
+    report = {
+        "graders": len(args.sheets), "answers": len(key),
+        "disagreement_before_discussion": {
+            c: {"differ": counts["differ"].get(c, 0), "of": n, "rate": round(counts["differ"].get(c, 0) / n, 4)}
+            for c, n in counts["of"].items()},
+        "settled_by_lower_value": counts["lower"],
+        "answers_settled_by_lower_value": len(counts["lower_answers"]),
+        "configs": {}, "unanswerable_only": {}, "paired": {}}
+    by_config, by_item = {}, {}
     for answer_key, info in key.items():
-        scores = grades[answer_key]
-        mean = sum(scores) / len(scores)
-        agree += len(set(scores)) == 1
-        per_config.setdefault(info["config"], []).append(mean)
-        by_item.setdefault((info["id"], info["turn"]), {})[info["config"]] = mean
-    report = {"graders": len(args.sheets), "answers": len(key),
-              "agreement": round(agree / len(key), 4) if key else None, "configs": {}, "paired": {}}
-    numbers_by_config, numbers_agree = {}, 0
-    for answer_key, marks in numbers_ok.items():
-        numbers_agree += len(set(marks)) == 1
-        # A turn's numbers count as correct only if every grader marked them correct.
-        numbers_by_config.setdefault(key[answer_key]["config"], []).append(all(marks))
-    report["numbers_agreement"] = round(numbers_agree / len(numbers_ok), 4) if numbers_ok else None
-    for config, means in sorted(per_config.items()):
-        marks = numbers_by_config.get(config, [])
-        report["configs"][config] = {"mean": round(sum(means) / len(means), 4),
-                                     "fully_correct": M.wilson(sum(m == 2 for m in means), len(means)),
-                                     "numerical_accuracy": M.wilson(sum(marks), len(marks))}
-    configs = sorted(per_config)
+        by_config.setdefault(info["config"], []).append((info, official[answer_key]))
+    for config, rows in sorted(by_config.items()):
+        if all(info.get("subset") == SUBSET_UNANSWERABLE for info, _ in rows):
+            report["unanswerable_only"][config] = {
+                "turns": len(rows), "declined": sum(o.get(DECLINE_COLUMN) == "yes" for _, o in rows),
+                "correctness": {g: sum(o[CORRECTNESS_COLUMN] == g for _, o in rows) for g in ("2", "1", "0")}}
+            continue
+        report["configs"][config] = _config_scores(rows)
+        for info, o in rows:
+            by_item.setdefault((info["id"], info["turn"]), {})[config] = int(o[CORRECTNESS_COLUMN])
+    configs = sorted(report["configs"])
     for a in configs:
         for b in configs:
             if a < b:
@@ -879,9 +1049,15 @@ def build_parser():
     sheet.add_argument("--unanswerable-only", nargs="+", metavar="CONFIG",
                        help="put these configurations' answers on the sheet for the unanswerable turns only (C1 on test)")
     sheet.add_argument("--citations-out", help="also write sheet 2: the citing configuration's answers with their evidence")
-    score = sub.add_parser("score-grades", help="combine graded sheets")
+    disagree = sub.add_parser("disagreements", help="list where the graders' sheets differ, for them to settle")
+    disagree.add_argument("--key", required=True)
+    disagree.add_argument("--sheets", nargs="+", required=True, help="the graders' copies of one sheet (1 or 2)")
+    disagree.add_argument("--out", required=True)
+    score = sub.add_parser("score-grades", help="combine graded sheets into the official grades")
     score.add_argument("--key", required=True)
-    score.add_argument("--sheets", nargs="+", required=True)
+    score.add_argument("--sheets", nargs="+", required=True, help="the graders' copies of sheet 1")
+    score.add_argument("--citation-sheets", nargs="+", help="the graders' copies of sheet 2")
+    score.add_argument("--agreed", nargs="+", help="the settled disagreement lists")
     score.add_argument("--out")
     return parser
 
@@ -889,7 +1065,7 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     commands = {"check": cmd_check, "index": cmd_index, "run": cmd_run, "grading-sheet": cmd_grading_sheet,
-                "score-grades": cmd_score_grades}
+                "disagreements": cmd_disagreements, "score-grades": cmd_score_grades}
     try:
         commands[args.command](args)
     except EvalError as err:

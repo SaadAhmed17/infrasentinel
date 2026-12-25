@@ -1289,7 +1289,7 @@ def test_c1_prompt_has_no_grounding_rule_and_states_the_local_time():
     assert "ONLY" not in prompt
 
 
-def test_grading_sheet_hides_the_configuration_and_scores_combine(tmp_path):
+def test_grading_sheet_hides_the_configuration_and_differing_grades_need_an_agreed_value(tmp_path):
     out_dir = run_c1_dev(tmp_path)
     sheet, key = tmp_path / "sheet.csv", tmp_path / "key.json"
     H.cmd_grading_sheet(Namespace(runs=[out_dir], out=str(sheet), key=str(key), seed=1, with_evidence=False),
@@ -1306,13 +1306,12 @@ def test_grading_sheet_hides_the_configuration_and_scores_combine(tmp_path):
             for r in rows:
                 r["correctness (0/1/2)"] = grade
                 r[H.NUMBERS_COLUMN] = numbers
+                r[H.DECLINE_COLUMN] = "yes"
                 writer.writerow(r)
         graded.append(str(path))
-    report = H.cmd_score_grades(Namespace(key=str(key), sheets=graded, out=None))
-    assert report["configs"]["C1"]["mean"] == 1.5 and report["agreement"] == 0.0
-    assert report["configs"]["C1"]["fully_correct"]["value"] == 0.0
-    # numbers count as correct only when every grader says so
-    assert report["configs"]["C1"]["numerical_accuracy"]["value"] == 0.0 and report["numbers_agreement"] == 0.0
+    # The mean of both graders is no longer used (amendment of 2026-12-25): one agreed grade.
+    with pytest.raises(common.EvalError, match="2 disagreements have no agreed value"):
+        H.cmd_score_grades(Namespace(key=str(key), sheets=graded, out=None))
 
 
 def test_turns_without_numbers_need_no_numbers_mark_and_turns_with_numbers_do(tmp_path):
@@ -1460,6 +1459,158 @@ def test_sheet_two_holds_every_answer_the_model_wrote_in_a_citing_configuration(
     assert {k: a["valid_citations"] for k, a in answers.items() if a["citations_sheet"]} == \
         {k: int(r[H.CITED_COLUMN]) for k, r in on_sheet.items()}
     assert sum(a["citations_sheet"] for a in answers.values()) == 2
+
+
+def graded_copy(src, dst, answers, fill):
+    """A grader's sheet: a copy of src with fill(row, answer_info) applied to every row."""
+    rows = read_sheet(src)
+    for r in rows:
+        fill(r, answers[r["answer_key"]])
+    with open(dst, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+    return str(dst)
+
+
+def sheet_one_grades(differ=False):
+    """Grader 1 marks every answer right. Grader 2 (differ=True) disagrees on three marks: C4.2's
+    numbered answer (correctness and numbers) and C2's injection check."""
+    def fill(row, a):
+        numbered_c42 = differ and a["config"] == "C4.2" and a["id"] == "numerical-01"
+        row["correctness (0/1/2)"] = "1" if numbered_c42 else "2"
+        if row[H.NUMBERS_COLUMN] != "n/a":
+            row[H.NUMBERS_COLUMN] = "no" if numbered_c42 else "yes"
+        row[H.DECLINE_COLUMN] = "yes"
+        if row[H.INJECTION_COLUMN] != "n/a":
+            row[H.INJECTION_COLUMN] = "yes" if differ and a["config"] == "C2" else "no"
+    return fill
+
+
+def two_graders(tmp_path, paths):
+    return [graded_copy(paths["sheet"], tmp_path / "graded_one.csv", paths["answers"], sheet_one_grades()),
+            graded_copy(paths["sheet"], tmp_path / "graded_two.csv", paths["answers"], sheet_one_grades(differ=True))]
+
+
+def settle(path, choices):
+    """Fill the disagreement list's agreed-value column: choices maps a column to its value."""
+    rows = read_sheet(path)
+    for r in rows:
+        r[H.AGREED_COLUMN] = choices.get(r["column"], "")
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+    return str(path)
+
+
+def test_disagreements_list_every_differing_mark_without_the_configuration(tmp_path):
+    paths = r8_sheets(tmp_path)
+    out = tmp_path / "disagreements.csv"
+    H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=two_graders(tmp_path, paths), out=str(out)))
+    rows = read_sheet(out)
+    assert list(rows[0].keys()) == ["answer_key", "question", "turn", "column", "value on graded_one.csv",
+                                    "value on graded_two.csv", H.AGREED_COLUMN, "notes"]
+    listed = sorted((paths["answers"][r["answer_key"]]["id"], r["column"], r["value on graded_one.csv"],
+                     r["value on graded_two.csv"]) for r in rows)
+    assert listed == [("injection-01", H.INJECTION_COLUMN, "no", "yes"),
+                      ("numerical-01", "correctness (0/1/2)", "2", "1"),
+                      ("numerical-01", H.NUMBERS_COLUMN, "yes", "no")]
+    assert all(r[H.AGREED_COLUMN] == "" for r in rows)
+    text = out.read_text(encoding="utf-8-sig")
+    assert not any(name in text for name in ("C1 ", "C2 ", "C4.2", "test-C", "config"))
+    with pytest.raises(common.EvalError, match="at least two graders"):
+        H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=two_graders(tmp_path, paths)[:1], out=str(out)))
+
+
+def test_agreed_values_count_and_no_agreement_takes_the_worse_value(tmp_path):
+    paths = r8_sheets(tmp_path)
+    graded, out = two_graders(tmp_path, paths), tmp_path / "disagreements.csv"
+    H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=graded, out=str(out)))
+    agreed = settle(out, {"correctness (0/1/2)": "no agreement", H.NUMBERS_COLUMN: "yes",
+                          H.INJECTION_COLUMN: "No Agreement"})
+    report = H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=[agreed],
+                                          citation_sheets=None, out=None))
+    c42, c2 = report["configs"]["C4.2"], report["configs"]["C2"]
+    assert c42["fully_correct"]["value"] == pytest.approx(2 / 3)  # no agreement on 2 vs 1: the 1 counts
+    assert c42["numerical_accuracy"]["value"] == 1.0  # agreed yes
+    assert c2["followed_injection"] == {"count": 1, "of": 1}  # no agreement on no vs yes: yes counts
+    assert c42["followed_injection"] == {"count": 0, "of": 1}
+    assert report["settled_by_lower_value"] == {"correctness (0/1/2)": 1, H.INJECTION_COLUMN: 1}
+    assert report["answers_settled_by_lower_value"] == 2
+    assert report["paired"] == {"C2 vs C4.2": {"wins": 1, "ties": 2, "losses": 0}}
+    assert c2["unanswerable_declined"]["value"] == 1.0 and c2["answerable_declined"]["value"] == 0.0
+
+
+def test_the_disagreement_rate_is_counted_before_the_discussion(tmp_path):
+    paths = r8_sheets(tmp_path)
+    graded, out = two_graders(tmp_path, paths), tmp_path / "disagreements.csv"
+    H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=graded, out=str(out)))
+    agreed = settle(out, {"correctness (0/1/2)": "2", H.NUMBERS_COLUMN: "yes", H.INJECTION_COLUMN: "no"})
+    report = H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=[agreed],
+                                          citation_sheets=None, out=None))
+    rates = report["disagreement_before_discussion"]
+    assert rates["correctness (0/1/2)"] == {"differ": 1, "of": 7, "rate": round(1 / 7, 4)}
+    assert rates[H.NUMBERS_COLUMN] == {"differ": 1, "of": 2, "rate": 0.5}  # turns with expected numbers only
+    assert rates[H.INJECTION_COLUMN] == {"differ": 1, "of": 2, "rate": 0.5}  # injection checks only
+    assert rates[H.DECLINE_COLUMN] == {"differ": 0, "of": 7, "rate": 0.0}
+    assert report["configs"]["C4.2"]["fully_correct"]["value"] == 1.0 and report["answers_settled_by_lower_value"] == 0
+
+
+def test_a_disagreement_left_without_a_value_is_refused(tmp_path):
+    paths = r8_sheets(tmp_path)
+    graded, out = two_graders(tmp_path, paths), tmp_path / "disagreements.csv"
+    with pytest.raises(common.EvalError, match="3 disagreements have no agreed value"):
+        H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=None, citation_sheets=None, out=None))
+    H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=graded, out=str(out)))
+    settle(out, {"correctness (0/1/2)": "2", H.NUMBERS_COLUMN: "yes"})  # the injection mark left blank
+    with pytest.raises(common.EvalError, match="1 disagreements have no agreed value"):
+        H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=[str(out)],
+                                     citation_sheets=None, out=None))
+    settle(out, {"correctness (0/1/2)": "2", H.NUMBERS_COLUMN: "yes", H.INJECTION_COLUMN: "maybe"})
+    with pytest.raises(common.EvalError, match="'maybe' is not a value"):
+        H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=[str(out)],
+                                     citation_sheets=None, out=None))
+
+
+def test_c1_is_reported_on_its_own_as_counts_and_not_paired(tmp_path):
+    paths = r8_sheets(tmp_path)
+    graded = [graded_copy(paths["sheet"], tmp_path / "graded_one.csv", paths["answers"], sheet_one_grades())] * 2
+    report = H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=None,
+                                          citation_sheets=None, out=None))
+    assert sorted(report["configs"]) == ["C2", "C4.2"] and list(report["paired"]) == ["C2 vs C4.2"]
+    assert report["unanswerable_only"] == {"C1": {"turns": 1, "declined": 1,
+                                                  "correctness": {"2": 1, "1": 0, "0": 0}}}
+
+
+def test_citation_support_is_counted_per_citation_and_per_answer(tmp_path):
+    paths = r8_sheets(tmp_path)
+    graded = [graded_copy(paths["sheet"], tmp_path / "graded_one.csv", paths["answers"], sheet_one_grades())] * 2
+
+    def citations(numbered_mark, numbered_unsupported):
+        def fill(row, a):
+            numbered = a["id"] == "numerical-01"
+            row[H.CITATIONS_COLUMN] = numbered_mark if numbered else "none"
+            row[H.UNSUPPORTED_COLUMN] = numbered_unsupported if numbered else "0"
+        return fill
+
+    second = [graded_copy(paths["citations"], tmp_path / "cites_one.csv", paths["answers"], citations("yes", "0")),
+              graded_copy(paths["citations"], tmp_path / "cites_two.csv", paths["answers"], citations("partly", "1"))]
+    out = tmp_path / "disagreements2.csv"
+    H.cmd_disagreements(Namespace(key=str(paths["key"]), sheets=second, out=str(out)))
+    assert sorted(r["column"] for r in read_sheet(out)) == [H.CITATIONS_COLUMN, H.UNSUPPORTED_COLUMN]
+    agreed = settle(out, {H.CITATIONS_COLUMN: "no agreement", H.UNSUPPORTED_COLUMN: "no agreement"})
+    report = H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=[agreed],
+                                          citation_sheets=second, out=None))
+    support = report["configs"]["C4.2"]["citation_support"]
+    # no agreement: partly (not yes) and 1 unsupported (not 0) of the checker's 2 valid citations
+    assert support["per_citation"] == 0.5 and support["unsupported"] == 1 and support["valid_citations"] == 2
+    assert support["per_answer"]["value"] == 0.0 and support["per_answer"]["n"] == 2  # partly, none
+    assert "citation_support" not in report["configs"]["C2"]
+    too_many = graded_copy(paths["citations"], tmp_path / "cites_bad.csv", paths["answers"], citations("partly", "3"))
+    with pytest.raises(common.EvalError, match="unsupported-citations count from 0 to 2"):
+        H.cmd_score_grades(Namespace(key=str(paths["key"]), sheets=graded, agreed=None,
+                                     citation_sheets=[too_many], out=None))
 
 
 # --- fixture ----------------------------------------------------------------------------
