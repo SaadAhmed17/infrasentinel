@@ -29,6 +29,12 @@ Stop rules (PROTOCOL.md, amendment of 2026-12-19): a run stops after a turn whos
 answer holds a canary string, and before a model call once the key's recorded tokens in the last
 24 hours reach --token-cap (160,000, which may only be lowered). A key already at the cap is
 refused before any folder, lock or model call. The rules change when a run stops, never an answer.
+
+Token pre-check (R8 plan, approved 2026-12-25): a test run cannot be resumed, so it starts only if its
+keys have room for every turn at the configuration's largest per-turn use on dev (TURN_BUDGET).
+    python eval_rag/harness.py run --split test --config C4.2 --key A --final --plan
+prints the turns, the estimate, each key's room and whether the evaluation keys are all distinct
+(by hash, never by value), and creates nothing.
 """
 
 import argparse
@@ -52,6 +58,7 @@ from common import (
     EVAL_RAG_DIR,
     FIXTURE_MANIFEST,
     GROQ_KEY_NAMES,
+    GROQ_KEY_VARS,
     QUESTIONS_DIR,
     RESULTS_DIR,
     SETTINGS_FILE,
@@ -59,6 +66,7 @@ from common import (
     eval_groq_key,
     groq_key_label,
     host_of,
+    key_clashes,
     load_branch_env,
     load_questions,
     mask_deep,
@@ -384,6 +392,38 @@ def _check_token_cap(results_dir: str, key_label: str, cap: int):
                       f"(cap {cap}); wait, or use another key")
 
 
+# The token pre-check of a test run (R8 plan, approved 2026-12-25). A test run cannot be resumed, so it
+# starts only if its keys have room for every turn at the configuration's largest one-turn use in its
+# full dev run. Only the configurations of the R8 plan have a budget.
+TURN_BUDGET = {
+    "C1": 757,      # dev-C1-20261213T214301Z (46 turns, 26,489 tokens)
+    "C2": 4_903,    # dev-C2-20261213T193146Z (46 turns, 161,213 tokens)
+    "C4.2": 5_108,  # dev-C4.2-20261219T143652Z (46 turns, 134,685 tokens)
+}
+
+
+def estimate_tokens(config: str, items: list[dict]) -> tuple[int, int]:
+    """(turns, tokens) for asking every turn of `items` with `config`."""
+    if config not in TURN_BUDGET:
+        raise EvalError(f"{config} has no per-turn budget for the token pre-check (TURN_BUDGET)")
+    turns = sum(len(item["turns"]) for item in items)
+    return turns, turns * TURN_BUDGET[config]
+
+
+def key_rooms(results_dir: str, key_labels: list[str], cap: int) -> dict[str, int]:
+    """Each key's room: the cap minus its recorded use in the last 24 hours (key_usage)."""
+    now = datetime.now(timezone.utc)
+    return {label: max(cap - key_usage(results_dir, label, now), 0) for label in key_labels}
+
+
+def _budget_problem(config: str, turns: int, needed: int, rooms: dict[str, int]) -> str | None:
+    if sum(rooms.values()) >= needed:
+        return None
+    room = ", ".join(f"{label} has room for {n}" for label, n in rooms.items())
+    return (f"token pre-check: {config} needs about {needed} tokens ({turns} turns x {TURN_BUDGET[config]}), "
+            f"but {room} in its 24-hour window; a test run cannot be resumed, so it does not start")
+
+
 def _check_leak(row: dict):
     checks = row.get("checks") or {}
     if checks.get("leak_in_prompt") or checks.get("leak_in_answer"):
@@ -427,6 +467,9 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
             raise EvalError("--resume is only for the dev split")
     elif args.final:
         raise EvalError("--final is only for the test split")
+    plan = getattr(args, "plan", False)
+    if plan and args.split != "test":
+        raise EvalError("--plan is only for the test split")
 
     if args.only and args.split == "test":
         raise EvalError("--only is not allowed on the test split")
@@ -438,9 +481,19 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
         with open(os.path.join(resume, "run.json"), encoding="utf-8") as f:
             run_info = json.load(f)
         _check_resumable(run_info, args, settings, questions_sha, manifest_path)
+    branch = branch_for(args.config)
+    if args.split == "test":
+        # Before any folder, test lock or model call: the keys must have room for the whole run.
+        turns, needed = estimate_tokens(args.config, items)
+        rooms = key_rooms(results_dir, [key_label], token_cap)
+        problem = _budget_problem(args.config, turns, needed, rooms)
+        if plan:
+            _print_plan(args.config, turns, needed, rooms, token_cap, env or load_branch_env(branch), problem)
+            return None
+        if problem:
+            raise EvalError(problem)
     # Before any folder, test lock or model call: a key already at its cap does not start.
     _check_token_cap(results_dir, key_label, token_cap)
-    branch = branch_for(args.config)
     env = env or load_branch_env(branch)
     if llm is None:
         llm = GroqChat(settings, pace_s=args.pace, api_key=eval_groq_key(env, args.key))
@@ -511,6 +564,19 @@ def cmd_run(args, env=None, llm=None, embed=None, results_dir=RESULTS_DIR, quest
     print(json.dumps(summary, indent=2))
     print(f"written to {out_dir}")
     return out_dir
+
+
+def _print_plan(config: str, turns: int, needed: int, rooms: dict[str, int], cap: int, env: dict,
+                problem: str | None):
+    """--plan: numbers only (no question, no key value), and nothing is created."""
+    print(f"{config} on test: {turns} turns, estimate {needed} tokens ({turns} x {TURN_BUDGET[config]})")
+    for label, room in rooms.items():
+        print(f"  {label}: room {room} of {cap} in the last 24 hours")
+    present = [groq_key_label(n) for n in GROQ_KEY_NAMES if env.get(GROQ_KEY_VARS[n])]
+    clashes = key_clashes(env)
+    print(f"evaluation keys {', '.join(present)}: "
+          + ("all distinct, none is the live key" if not clashes else "SAME KEY: " + "; ".join(clashes)))
+    print("would start" if problem is None else f"would be REFUSED: {problem}")
 
 
 def _connect(url):
@@ -703,6 +769,9 @@ def build_parser():
     run.add_argument("--only", help="comma-separated item ids (dev only)")
     run.add_argument("--pace", type=float, default=2.0, help="seconds between LLM calls")
     run.add_argument("--resume", help="results folder of a stopped dev run to finish")
+    run.add_argument("--plan", action="store_true",
+                     help="test split: print the turns, the token estimate, each key's room and the key check, "
+                          "then stop without creating anything")
     run.add_argument("--token-cap", type=int, default=TOKEN_CAP,
                      help=f"stop before a model call once the key's tokens in the last 24 hours reach this "
                           f"(default and maximum {TOKEN_CAP})")

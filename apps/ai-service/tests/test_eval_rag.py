@@ -935,6 +935,116 @@ def test_a_key_already_at_the_cap_is_refused_before_any_folder_or_model_call(tmp
         two_item_dev_run(tmp_path, llm, token_cap=175000)
 
 
+# --- the token pre-check of a test run (R8 plan, approved 2026-12-25) ------------------------
+# A test run cannot be resumed, so it starts only if its keys have room for all of its turns,
+# at the configuration's largest per-turn use on dev (H.TURN_BUDGET; C1: 757).
+
+def small_test_run(tmp_path, llm, items=None, env=None, **over):
+    qdir = tmp_path / "q"
+    qdir.mkdir(exist_ok=True)
+    if not (qdir / "test.jsonl").exists():
+        freeze(qdir, items or [good_item(id="temporal-01", split="test"),
+                               good_item(id="temporal-02", split="test")], split="test")
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
+                                    "orgs": {"demo": {"id": "org-demo"}}}))
+    args = run_args(split="test", final=True, **over)
+    with mock.patch.object(fixture, "check"):
+        return H.cmd_run(args, env=env or {"DATABASE_URL": "x"}, llm=llm, results_dir=str(tmp_path / "r"),
+                         questions_dir=str(qdir), manifest_path=str(manifest),
+                         settings_path=settings_file(tmp_path, True), connect=lambda _u: mock.Mock())
+
+
+def nothing_started(tmp_path, llm):
+    return (llm.calls == [] and glob.glob(str(tmp_path / "r" / "test-*")) == []
+            and not os.path.exists(tmp_path / "r" / "test-C1.lock"))
+
+
+def test_a_test_run_whose_key_lacks_room_is_refused_before_any_folder_lock_or_call(tmp_path):
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [159000], own_fields=True)
+    llm = FakeLLM()
+    with pytest.raises(common.EvalError, match=r"needs about 1514 tokens .*groq-A has room for 1000"):
+        small_test_run(tmp_path, llm)  # 2 turns x 757 > 1000
+    assert nothing_started(tmp_path, llm)
+
+
+def test_a_test_run_whose_key_has_room_starts(tmp_path):
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [158000], own_fields=True)
+    llm = FakeLLM()
+    out_dir = small_test_run(tmp_path, llm)  # room 2000 >= 1514
+    assert len(llm.calls) == 2 and os.path.exists(tmp_path / "r" / "test-C1.lock")
+    with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+        assert json.load(f)["complete"] is True
+
+
+def test_only_the_keys_own_use_in_the_last_24_hours_takes_room(tmp_path):
+    now = datetime.now(timezone.utc)
+    results = tmp_path / "r"
+    earlier_run(results, "dev-C2-20261201T000000Z", "groq-B", now.isoformat(), [160000], own_fields=True)
+    earlier_run(results, "dev-C2-20261130T000000Z", "groq-A", (now - timedelta(hours=30)).isoformat(),
+                [160000], own_fields=True)
+    llm = FakeLLM()
+    small_test_run(tmp_path, llm)  # another key's use and use older than 24 hours do not count
+    assert len(llm.calls) == 2
+
+
+def test_the_estimate_is_every_turn_at_the_configurations_dev_maximum(tmp_path, capsys):
+    items = [{**follow_up_item(), "split": "test"}, good_item(id="temporal-01", split="test")]
+    assert H.estimate_tokens("C1", items) == (4, 4 * 757)
+    assert H.TURN_BUDGET == {"C1": 757, "C2": 4903, "C4.2": 5108}
+    with pytest.raises(common.EvalError, match="no per-turn budget"):
+        H.estimate_tokens("C4.1", items)  # only the configurations of the R8 plan run on test
+
+
+def test_plan_prints_turns_estimate_room_and_key_check_and_creates_nothing(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(common, "LIVE_ENV_FILE", str(tmp_path / "no.env"))
+    env = {"DATABASE_URL": "x", **{f"EVAL_GROQ_API_KEY_{n}": f"gsk_{n}" for n in "ABCDE"}}
+    llm = FakeLLM()
+    assert small_test_run(tmp_path, llm, env=env, plan=True) is None
+    out = capsys.readouterr().out
+    assert "C1 on test: 2 turns, estimate 1514 tokens (2 x 757)" in out
+    assert "groq-A: room 160000" in out and "would start" in out
+    assert "evaluation keys groq-A, groq-B, groq-C, groq-D, groq-E: all distinct, none is the live key" in out
+    assert "gsk_" not in out
+    assert nothing_started(tmp_path, llm)
+
+
+def test_plan_names_keys_that_are_the_same_and_never_their_values(tmp_path, capsys, monkeypatch):
+    live = tmp_path / ".env"
+    live.write_text("GROQ_API_KEY=gsk_live\n", encoding="utf-8")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    env = {"EVAL_GROQ_API_KEY_A": "gsk_a", "EVAL_GROQ_API_KEY_C": "gsk_a", "EVAL_GROQ_API_KEY_D": "gsk_live"}
+    assert common.key_clashes(env, live_env_path=str(live)) == ["groq-A = groq-C", "groq-D = the live key"]
+    assert common.key_clashes({"EVAL_GROQ_API_KEY_A": "gsk_a"}, live_env_path=str(live)) == []
+
+
+def test_plan_reports_a_run_that_would_be_refused(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(common, "LIVE_ENV_FILE", str(tmp_path / "no.env"))
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [159000], own_fields=True)
+    llm = FakeLLM()
+    small_test_run(tmp_path, llm, env={"DATABASE_URL": "x", "EVAL_GROQ_API_KEY_A": "gsk_a"}, plan=True)
+    assert "would be REFUSED" in capsys.readouterr().out
+    assert nothing_started(tmp_path, llm)
+
+
+def test_plan_is_only_for_the_test_split(tmp_path):
+    with pytest.raises(common.EvalError, match="--plan is only for the test split"):
+        two_item_dev_run(tmp_path, FakeLLM(), plan=True)
+
+
+def test_a_dev_run_has_no_pre_check(tmp_path):
+    now = datetime.now(timezone.utc).isoformat()
+    earlier_run(tmp_path / "r", "dev-C1-20261201T000000Z", "groq-A", now, [159000], own_fields=True)
+    llm = FakeLLM()
+    with pytest.raises(common.EvalError, match="token cap"):
+        two_item_dev_run(tmp_path, llm)  # starts as before, and pauses at the cap after turn 1
+    assert len(llm.calls) == 1
+
+
 def test_the_groq_key_comes_only_from_the_evaluation_settings():
     env = {"EVAL_GROQ_API_KEY_A": "key-a", "EVAL_GROQ_API_KEY_B": "key-b", "GROQ_API_KEY": "live-key"}
     assert common.eval_groq_key(env, "A") == "key-a" and common.eval_groq_key(env, "B") == "key-b"

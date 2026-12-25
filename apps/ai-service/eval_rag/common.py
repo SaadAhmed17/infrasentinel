@@ -131,6 +131,22 @@ def eval_groq_key(env: dict, name: str, live_env_path: str = LIVE_ENV_FILE) -> s
     return key
 
 
+def key_clashes(env: dict, live_env_path: str | None = None) -> list[str]:
+    """Evaluation keys (and the live key) that hold the same value, named by label, never by value:
+    e.g. ["groq-A = groq-C"]. Different values can still belong to one Groq account, which only the
+    owner can confirm in the Groq console."""
+    live_env_path = live_env_path or LIVE_ENV_FILE
+    by_digest: dict[str, list[str]] = {}
+    for name in GROQ_KEY_NAMES:
+        value = env.get(GROQ_KEY_VARS[name])
+        if value:
+            by_digest.setdefault(hashlib.sha256(value.encode()).hexdigest(), []).append(f"groq-{name}")
+    live = {os.environ.get("GROQ_API_KEY"), dotenv_values(live_env_path).get("GROQ_API_KEY")} - {None, ""}
+    for value in live:
+        by_digest.setdefault(hashlib.sha256(value.encode()).hexdigest(), []).append("the live key")
+    return [" = ".join(labels) for labels in by_digest.values() if len(labels) > 1]
+
+
 # --- hashing ----------------------------------------------------------------------------
 
 def text_bytes(path: str) -> bytes:
