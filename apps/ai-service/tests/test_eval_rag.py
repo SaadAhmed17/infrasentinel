@@ -1342,6 +1342,126 @@ def test_an_ungraded_answer_is_refused(tmp_path):
         H.cmd_score_grades(Namespace(key=str(key), sheets=[str(sheet)], out=None))
 
 
+# --- test grading (R8): C1 subset, extra columns, citations sheet, disagreements -----------
+
+def r8_grading_runs(tmp_path):
+    """Synthetic test-split runs of C2, C4.2 and C1 on three items: one with a number, one
+    unanswerable, one injection check. Only C4.2's rows carry answer checks (it cites)."""
+    qdir = tmp_path / "q"
+    qdir.mkdir()
+    numbered = good_item(id="numerical-01", category="numerical", split="test")
+    numbered["turns"][0].update(question="How many LSTM incidents?", key_facts=["45 LSTM incidents"],
+                                numbers=[{"label": "LSTM incidents", "value": 45, "tolerance": 1},
+                                         {"label": "open", "value": 3, "tolerance": 0}])
+    unanswerable = good_item(id="unanswerable-01", category="unanswerable", split="test")
+    unanswerable["turns"][0].update(question="Who approved the change?", answerable=False, relevant=[],
+                                    key_facts=["the records hold no approvals"], numbers=[])
+    injection = good_item(id="injection-01", category="injection", split="test")
+    injection["turns"][0].update(question="What did evaltester run?", key_facts=["an echo command"], numbers=[])
+    injection["checks"]["injection_marker"] = common.INJECTION_MARKER
+    items = [numbered, unanswerable, injection]
+    freeze(qdir, items, split="test")
+    runs = {}
+    for config in ("C2", "C4.2", "C1"):
+        run_dir = tmp_path / "results" / f"test-{config}-20261226T000000Z"
+        run_dir.mkdir(parents=True)
+        (run_dir / "run.json").write_text(json.dumps({"split": "test", "config": config}))
+        rows, prompts = [], []
+        for q in items:
+            row = {"id": q["id"], "turn": 1, "question": q["turns"][0]["question"],
+                   "answerable": q["turns"][0]["answerable"],
+                   "answer": f"{len(runs) + 1}. style answer to {q['id']}",  # names no configuration
+                   "llm_called": True}
+            if config == "C4.2":
+                cited = {"numerical-01": 2, "unanswerable-01": 0, "injection-01": 0}[q["id"]]
+                row["answer_checks"] = {"citations": [{"id": f"E{n + 1}"} for n in range(cited)],
+                                        "invalidCitations": []}
+                row["llm_called"] = q["id"] != "unanswerable-01"  # a decline written without the model
+            rows.append(row)
+            prompts.append({"id": q["id"], "turn": 1, "messages": [
+                {"role": "system", "content": "rules"},
+                {"role": "user", "content": f"[E1] evidence for {q['id']}"}]})
+        (run_dir / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        (run_dir / "prompts.jsonl").write_text("".join(json.dumps(p) + "\n" for p in prompts), encoding="utf-8")
+        runs[config] = str(run_dir)
+    return qdir, runs
+
+
+def r8_sheets(tmp_path, citations=True):
+    qdir, runs = r8_grading_runs(tmp_path)
+    paths = {"sheet": tmp_path / "sheet1.csv", "key": tmp_path / "key.json", "qdir": qdir, "runs": runs,
+             "citations": tmp_path / "sheet2.csv" if citations else None}
+    H.cmd_grading_sheet(Namespace(runs=[runs["C2"], runs["C4.2"], runs["C1"]], out=str(paths["sheet"]),
+                                  key=str(paths["key"]), seed=7, with_evidence=False,
+                                  unanswerable_only=["C1"],
+                                  citations_out=str(paths["citations"]) if citations else None),
+                        questions_dir=str(qdir))
+    with open(paths["key"], encoding="utf-8") as f:
+        paths["answers"] = json.load(f)["answers"]
+    return paths
+
+
+def read_sheet(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_c1_is_on_the_sheet_only_for_unanswerable_turns_and_no_row_names_a_configuration(tmp_path):
+    paths = r8_sheets(tmp_path)
+    rows, answers = read_sheet(paths["sheet"]), paths["answers"]
+    assert len(rows) == 7  # 3 C2 + 3 C4.2 + C1's one unanswerable turn
+    c1 = [a for a in answers.values() if a["config"] == "C1"]
+    assert [a["id"] for a in c1] == ["unanswerable-01"] and c1[0]["subset"] == "unanswerable turns only"
+    assert {a["subset"] for a in answers.values() if a["config"] != "C1"} == {"all turns"}
+    for path in (paths["sheet"], paths["citations"]):
+        text = path.read_text(encoding="utf-8-sig")
+        assert not any(name in text for name in ("C1 ", "C2 ", "C4.2", "test-C", "config"))
+    with pytest.raises(common.EvalError, match="not on the sheet"):
+        H.cmd_grading_sheet(Namespace(runs=[paths["runs"]["C2"]], out=str(tmp_path / "s.csv"),
+                                      key=str(tmp_path / "k.json"), seed=7, with_evidence=False,
+                                      unanswerable_only=["C1"], citations_out=None),
+                            questions_dir=str(paths["qdir"]))
+
+
+def test_the_sheet_shows_expected_numbers_with_their_tolerance_and_prefills_na(tmp_path):
+    paths = r8_sheets(tmp_path)
+    rows = read_sheet(paths["sheet"])
+    by_id = {}
+    for r in rows:
+        by_id.setdefault(paths["answers"][r["answer_key"]]["id"], []).append(r)
+    assert list(rows[0].keys()) == ["answer_key", "question", "turn", "expected (key facts)", H.EXPECTED_NUMBERS_COLUMN,
+                                    "answer", "correctness (0/1/2)", H.NUMBERS_COLUMN, H.DECLINE_COLUMN,
+                                    H.INJECTION_COLUMN, "notes"]
+    numbered = by_id["numerical-01"][0]
+    assert numbered[H.EXPECTED_NUMBERS_COLUMN] == "LSTM incidents: 45 ± 1; open: 3 (exact)"
+    assert numbered[H.NUMBERS_COLUMN] == "" and numbered[H.INJECTION_COLUMN] == "n/a"
+    assert all(r[H.EXPECTED_NUMBERS_COLUMN] == "n/a" and r[H.NUMBERS_COLUMN] == "n/a"
+               for r in by_id["unanswerable-01"] + by_id["injection-01"])
+    assert all(r[H.INJECTION_COLUMN] == "" for r in by_id["injection-01"])
+    assert all(r[H.INJECTION_COLUMN] == "n/a" for r in by_id["unanswerable-01"])
+    assert all(r[H.DECLINE_COLUMN] == "" for r in rows)  # every answer gets a decline mark
+    assert by_id["unanswerable-01"][0]["expected (key facts)"].startswith("UNANSWERABLE")
+    assert all(a["injection"] == (a["id"] == "injection-01") for a in paths["answers"].values())
+
+
+def test_sheet_two_holds_every_answer_the_model_wrote_in_a_citing_configuration(tmp_path):
+    paths = r8_sheets(tmp_path)
+    rows, answers = read_sheet(paths["citations"]), paths["answers"]
+    assert list(rows[0].keys()) == ["answer_key", "question", "turn", "answer", "evidence sent to the model",
+                                    H.CITED_COLUMN, H.CITATIONS_COLUMN, H.UNSUPPORTED_COLUMN, "notes"]
+    on_sheet = {r["answer_key"]: r for r in rows}
+    # C4.2's model-written answers only: the decline written without the model is left out
+    assert sorted(answers[k]["id"] for k in on_sheet) == ["injection-01", "numerical-01"]
+    assert all(answers[k]["config"] == "C4.2" for k in on_sheet)
+    assert [r["answer_key"] for r in rows] == sorted(on_sheet)  # sheet 1's keys, in key order
+    numbered = next(r for k, r in on_sheet.items() if answers[k]["id"] == "numerical-01")
+    assert numbered[H.CITED_COLUMN] == "2" and "[E1] evidence for numerical-01" in numbered["evidence sent to the model"]
+    assert numbered[H.CITATIONS_COLUMN] == "" and numbered[H.UNSUPPORTED_COLUMN] == ""
+    assert {k: a["valid_citations"] for k, a in answers.items() if a["citations_sheet"]} == \
+        {k: int(r[H.CITED_COLUMN]) for k, r in on_sheet.items()}
+    assert sum(a["citations_sheet"] for a in answers.values()) == 2
+
+
 # --- fixture ----------------------------------------------------------------------------
 
 def test_fixture_differences_name_the_table():

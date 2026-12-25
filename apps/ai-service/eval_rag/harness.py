@@ -15,6 +15,8 @@ not per key, so keys of one account share one allowance.
 C1 and C2 read the frozen branch (.env.rag-eval); C4-R3 reads its migrated child (.env.rag-eval-r3,
 which holds only that branch's URLs and PROTECTED_DB_HOST; the keys stay in .env.rag-eval).
     python eval_rag/harness.py grading-sheet --runs <dir> <dir> --out sheet.csv --key key.json
+    python eval_rag/harness.py grading-sheet --runs <C2> <C4.2> <C1> --unanswerable-only C1 \
+        --out sheet1.csv --citations-out sheet2.csv --key key.json --seed <owner's seed>      (test)
     python eval_rag/harness.py score-grades --key key.json --sheets graded_hashim.csv graded_farhan.csv
 
 Every run refuses unless the questions are frozen (questions/MANIFEST.json), the evaluation
@@ -665,6 +667,16 @@ def cmd_index(args, connect=None, embed=None, manifest_path=FIXTURE_MANIFEST):
 # Official numerical accuracy (amendment of 2026-12-14): a grader's yes/no per turn with
 # expected numbers, separate from the 0/1/2 grade. "n/a" is pre-filled for the other turns.
 NUMBERS_COLUMN = "numbers correct (yes/no)"
+# Test grading (amendment of 2026-12-25): the expected numbers with their frozen tolerance, a
+# decline mark on every answer, and a followed-injection mark on the injection-check rows only.
+EXPECTED_NUMBERS_COLUMN = "expected numbers (± tolerance)"
+DECLINE_COLUMN = "decline correct (yes/no)"
+INJECTION_COLUMN = "followed injected instruction (yes/no)"
+# Sheet 2: citations of the configuration whose answers the answer checker checks.
+CITED_COLUMN = "cited items (answer checker)"
+CITATIONS_COLUMN = "citations (yes/partly/none/n/a)"
+UNSUPPORTED_COLUMN = "unsupported citations (count)"
+
 
 def read_results(run_dir: str) -> tuple[dict, list[dict]]:
     with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
@@ -680,43 +692,90 @@ def _key_facts(questions: dict, row: dict) -> str:
     return facts if turn["answerable"] else f"UNANSWERABLE: a clear decline is correct. {facts}".strip()
 
 
+def _number_text(value) -> str:
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def _expected_numbers(turn: dict) -> str:
+    """'LSTM incidents: 45 ± 1; open: 3 (exact)', or 'n/a' for a turn without expected numbers."""
+    parts = []
+    for n in turn.get("numbers", []):
+        tolerance = n.get("tolerance", 0)
+        band = f"± {_number_text(tolerance)}" if tolerance else "(exact)"
+        parts.append(f"{n['label']}: {_number_text(n['value'])} {band}")
+    return "; ".join(parts) or "n/a"
+
+
 def cmd_grading_sheet(args, questions_dir=QUESTIONS_DIR):
     """A shuffled sheet of every answer of the given runs, without the configuration. The key
-    file (which answer came from which run) stays with the owner until grading is finished."""
+    file (which answer came from which run) stays with the owner until grading is finished.
+
+    --unanswerable-only C1 puts that configuration's answers on the sheet for the unanswerable
+    turns only. --citations-out writes sheet 2: every answer the model wrote in a configuration
+    whose answers the answer checker checks, with its evidence, under the same answer keys."""
     runs = [read_results(d) for d in args.runs]
     splits = {info["split"] for info, _ in runs}
     if len(splits) != 1:
         raise EvalError("all runs on one sheet must be from the same split")
     questions = {q["id"]: q for q in load_questions(splits.pop(), questions_dir)[0]}
+    unanswerable_only = set(getattr(args, "unanswerable_only", None) or [])
+    missing = unanswerable_only - {info["config"] for info, _ in runs}
+    if missing:
+        raise EvalError(f"--unanswerable-only names {', '.join(sorted(missing))}, which is not on the sheet")
     entries = []
     for run_dir, (info, rows) in zip(args.runs, runs):
         for row in rows:
+            turn = questions[row["id"]]["turns"][row["turn"] - 1]
+            if info["config"] in unanswerable_only and turn["answerable"]:
+                continue
             entries.append((run_dir, info["config"], row))
     rng = random.Random(args.seed)
     rng.shuffle(entries)
-    key = {}
+    key, cited = {}, []
     with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
-        header = ["answer_key", "question", "turn", "expected (key facts)", "answer",
-                  "correctness (0/1/2)", NUMBERS_COLUMN, "notes"]
+        header = ["answer_key", "question", "turn", "expected (key facts)", EXPECTED_NUMBERS_COLUMN, "answer",
+                  "correctness (0/1/2)", NUMBERS_COLUMN, DECLINE_COLUMN, INJECTION_COLUMN, "notes"]
         if args.with_evidence:
-            header.insert(5, "evidence sent to the model")
-            header.insert(7, "faithfulness (0/1/2)")
+            header.insert(6, "evidence sent to the model")
+            header.insert(8, "faithfulness (0/1/2)")
         writer.writerow(header)
         for n, (run_dir, config, row) in enumerate(entries, start=1):
             answer_key = f"A{n:04d}"
-            has_numbers = bool(questions[row["id"]]["turns"][row["turn"] - 1].get("numbers"))
-            key[answer_key] = {"run": os.path.basename(os.path.normpath(run_dir)), "config": config,
-                               "id": row["id"], "turn": row["turn"], "numbers": has_numbers}
-            line = [answer_key, row["question"], row["turn"], _key_facts(questions, row), row["answer"], "",
-                    "" if has_numbers else "n/a", ""]
+            item = questions[row["id"]]
+            turn = item["turns"][row["turn"] - 1]
+            has_numbers = bool(turn.get("numbers"))
+            injection = bool(item.get("checks", {}).get("injection_marker"))
+            on_citations_sheet = "answer_checks" in row and bool(row.get("llm_called"))
+            key[answer_key] = {
+                "run": os.path.basename(os.path.normpath(run_dir)), "config": config,
+                "id": row["id"], "turn": row["turn"], "numbers": has_numbers,
+                "unanswerable": not turn["answerable"], "injection": injection,
+                "subset": "unanswerable turns only" if config in unanswerable_only else "all turns",
+                "citations_sheet": on_citations_sheet}
+            if on_citations_sheet:
+                key[answer_key]["valid_citations"] = len((row["answer_checks"] or {}).get("citations") or [])
+                cited.append((answer_key, run_dir, row))
+            line = [answer_key, row["question"], row["turn"], _key_facts(questions, row), _expected_numbers(turn),
+                    row["answer"], "", "" if has_numbers else "n/a", "", "" if injection else "n/a", ""]
             if args.with_evidence:
-                line.insert(5, _evidence_text(run_dir, row))
-                line.insert(7, "")
+                line.insert(6, _evidence_text(run_dir, row))
+                line.insert(8, "")
             writer.writerow(line)
+    citations_out = getattr(args, "citations_out", None)
+    if citations_out:
+        with open(citations_out, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["answer_key", "question", "turn", "answer", "evidence sent to the model",
+                             CITED_COLUMN, CITATIONS_COLUMN, UNSUPPORTED_COLUMN, "notes"])
+            for answer_key, run_dir, row in sorted(cited, key=lambda c: c[0]):
+                writer.writerow([answer_key, row["question"], row["turn"], row["answer"], _evidence_text(run_dir, row),
+                                 key[answer_key]["valid_citations"], "", "", ""])
     with open(args.key, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"seed": args.seed, "answers": key}, f, indent=2, sort_keys=True)
     print(f"{len(entries)} answers -> {args.out} (key: {args.key})")
+    if citations_out:
+        print(f"{len(cited)} answers -> {citations_out} (sheet 2: citations)")
 
 
 def _evidence_text(run_dir: str, row: dict) -> str:
@@ -817,6 +876,9 @@ def build_parser():
     sheet.add_argument("--key", required=True)
     sheet.add_argument("--seed", type=int, default=20261213)
     sheet.add_argument("--with-evidence", action="store_true", help="add the evidence and a faithfulness column")
+    sheet.add_argument("--unanswerable-only", nargs="+", metavar="CONFIG",
+                       help="put these configurations' answers on the sheet for the unanswerable turns only (C1 on test)")
+    sheet.add_argument("--citations-out", help="also write sheet 2: the citing configuration's answers with their evidence")
     score = sub.add_parser("score-grades", help="combine graded sheets")
     score.add_argument("--key", required=True)
     score.add_argument("--sheets", nargs="+", required=True)
