@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(AI_DIR, "eval_rag"))
 
 import baseline_v1 as V1
 import common
+import evidence_check as EC
 import fixture
 import ground_truth as G
 import harness as H
@@ -1109,6 +1110,69 @@ def test_a_second_key_equal_to_the_live_key_is_refused(tmp_path, monkeypatch):
 def test_a_second_key_is_only_for_the_test_split(tmp_path):
     with pytest.raises(common.EvalError, match="--next-key is only for the test split"):
         two_item_dev_run(tmp_path, FakeLLM(), next_key="B")
+
+
+# --- the offline evidence check (R8 plan, approved 2026-12-25) --------------------------------
+# A recorded dev run is asked again with a stand-in model that gives back each turn's recorded
+# answer; evidence, route and messages must come out exactly as recorded.
+
+def recorded_c4_dev_run(tmp_path, monkeypatch, docs, items=None):
+    qdir = tmp_path / "q"
+    qdir.mkdir(exist_ok=True)
+    freeze(qdir, items or [good_item(id="temporal-01"), follow_up_item()])
+    manifest = tmp_path / "fixture_manifest.json"
+    manifest.write_text(json.dumps({"t_eval": "2026-12-14T06:30:00Z", "branch": "rag-eval",
+                                    "orgs": {"demo": {"id": "org-demo"}}}))
+    c4_runner(FakeLLM(), monkeypatch, docs=docs)  # the database replaced by fixed results
+    env = {"DATABASE_URL": "x", "RAG_DATABASE_URL": "postgresql://x@127.0.0.1:9/none"}
+    with mock.patch.object(fixture, "check"):
+        out_dir = H.cmd_run(run_args(config="C4"), env=env, llm=FakeLLM("One incident matched [E1] [E9]."),
+                            embed=lambda _t: [0.0] * 384, results_dir=str(tmp_path / "r"),
+                            questions_dir=str(qdir), manifest_path=str(manifest),
+                            settings_path=settings_file(tmp_path, False), connect=lambda _u: mock.Mock())
+    return out_dir, env, str(qdir), str(manifest)
+
+
+def test_an_unchanged_pipeline_rebuilds_every_turn_of_a_recorded_run_exactly(tmp_path, monkeypatch):
+    out_dir, env, qdir, manifest = recorded_c4_dev_run(tmp_path, monkeypatch, [doc("i-1")])
+    report = EC.check_run(out_dir, env, embed=lambda _t: [0.0] * 384, questions_dir=qdir, manifest_path=manifest)
+    assert report["turns"] == 4  # one single-turn item and a three-turn follow-up (with its memory)
+    assert report["differ"] == {"evidence": [], "route": [], "messages": [], "answer": []}
+    assert report["model_calls"] == 4
+
+
+def test_changed_evidence_is_reported_by_turn_without_its_content(tmp_path, monkeypatch, capsys):
+    out_dir, env, qdir, manifest = recorded_c4_dev_run(tmp_path, monkeypatch, [doc("i-1")])
+    c4_runner(FakeLLM(), monkeypatch, docs=[doc("i-2")])  # the search now finds another incident
+    report = EC.check_run(out_dir, env, embed=lambda _t: [0.0] * 384, questions_dir=qdir, manifest_path=manifest)
+    assert report["differ"]["evidence"] == ["temporal-01/1", "follow_up-01/1", "follow_up-01/2", "follow_up-01/3"]
+    assert report["differ"]["messages"]  # the evidence is in the prompt
+    EC.print_report(report)
+    out = capsys.readouterr().out
+    assert "evidence: 0/4 identical" in out and "i-2" not in out and "Incident" not in out
+
+
+def test_a_changed_prompt_is_found_even_with_the_same_evidence(tmp_path, monkeypatch):
+    out_dir, env, qdir, manifest = recorded_c4_dev_run(tmp_path, monkeypatch, [doc("i-1")])
+    prompts = os.path.join(out_dir, "prompts.jsonl")
+    rows = common.read_jsonl(prompts)
+    rows[0]["messages"][0]["content"] += " (changed)"
+    with open(prompts, "w", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
+    report = EC.check_run(out_dir, env, embed=lambda _t: [0.0] * 384, questions_dir=qdir, manifest_path=manifest)
+    assert report["differ"]["messages"] == ["temporal-01/1"] and report["differ"]["evidence"] == []
+
+
+def test_only_a_complete_full_dev_run_is_checked(tmp_path):
+    for info, problem in [({"split": "test", "complete": True}, "only a dev run"),
+                          ({"split": "dev", "complete": False}, "complete, full dev run"),
+                          ({"split": "dev", "complete": True, "only": "x"}, "complete, full dev run")]:
+        d = tmp_path / problem.replace(" ", "_").replace(",", "")
+        d.mkdir(exist_ok=True)
+        (d / "run.json").write_text(json.dumps({"config": "C2", **info}))
+        with pytest.raises(common.EvalError, match=problem):
+            EC.check_run(str(d), {}, questions_dir=str(tmp_path), manifest_path=str(tmp_path / "m.json"))
+    assert not os.path.exists(tmp_path / "only_a_dev_run" / "results.jsonl")  # a test run's answers stay unread
 
 
 def test_a_dev_run_has_no_pre_check(tmp_path):
