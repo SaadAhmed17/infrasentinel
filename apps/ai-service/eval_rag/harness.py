@@ -399,7 +399,7 @@ def _check_token_cap(results_dir: str, key_label: str, cap: int):
 # full dev run. Only the configurations of the R8 plan have a budget.
 TURN_BUDGET = {
     "C1": 757,      # dev-C1-20261213T214301Z (46 turns, 26,489 tokens)
-    "C2": 4_903,    # dev-C2-20261213T193146Z (46 turns, 161,213 tokens)
+    "C2": 4_965,    # dev-C2-20261213T201807Z, the official C2 dev run (46 turns, 162,439 tokens)
     "C4.2": 5_108,  # dev-C4.2-20261219T143652Z (46 turns, 134,685 tokens)
 }
 

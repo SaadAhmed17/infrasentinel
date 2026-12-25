@@ -995,7 +995,7 @@ def test_only_the_keys_own_use_in_the_last_24_hours_takes_room(tmp_path):
 def test_the_estimate_is_every_turn_at_the_configurations_dev_maximum(tmp_path, capsys):
     items = [{**follow_up_item(), "split": "test"}, good_item(id="temporal-01", split="test")]
     assert H.estimate_tokens("C1", items) == (4, 4 * 757)
-    assert H.TURN_BUDGET == {"C1": 757, "C2": 4903, "C4.2": 5108}
+    assert H.TURN_BUDGET == {"C1": 757, "C2": 4965, "C4.2": 5108}
     with pytest.raises(common.EvalError, match="no per-turn budget"):
         H.estimate_tokens("C4.1", items)  # only the configurations of the R8 plan run on test
 
