@@ -293,6 +293,19 @@ Real events on the VMs, so some questions have known content: an exact IP, a sud
 - **What it changes:** only when a run stops, which key is used, which marks the graders give (the decline, followed-injection and citation marks are now columns of the test sheets), and how two graders' marks are combined (one agreed mark instead of the mean of both). The questions, evidence, prompts, locked settings, adoption criteria and thresholds are unchanged.
 - **Sealed-file record:** on 2026-12-25, during the R8 preparation, a search printed one line of `questions/REVIEW.md` (that hashim-03 and farhan-05 carry the injection check, already public in "Question set" above, line 87). No question, answer or other test content was seen, and no code was changed because of it. From now on, every search excludes `questions/` and `results/test-*`.
 
+**2026-12-26: the test grading was AI-assisted and not independent.** A deviation from this protocol, recorded after the test was scored (key opened 2026-12-25 19:27 UTC) and after the results were seen. Owner decision.
+- **What the protocol required:** Hashim and Farhan each grade every test answer blind and on their own ("Grading" and the amendment of 2026-12-25).
+- **What happened:**
+  - Both graders used AI tools; they had not fully understood the task. They reported it after scoring, when the grading files were reviewed. Which tools were used, and for which answers, was not recorded.
+  - The two gradings were not independent. A copy of sheet 1 under Farhan's name was identical to Hashim's graded sheet, and all 30 differences between their final copies of sheet 1 were settled at Hashim's value, without notes.
+- **Decision:** the grades are kept unchanged and disclosed, not redone. The key is open, so these answers can no longer be graded blind. A human regrade on a new sealed test set is future work.
+- **What it changes in the report:**
+  - every figure that depends on a grade is labelled "AI-assisted grading" and is indicative only;
+  - the disagreement rates required by the amendment of 2026-12-25 are not presented as agreement between graders;
+  - the measures that use no grader are reported in their own table: canary leaks, injection flags, the automatic number screen, retrieval and latency.
+- **Not changed:** the questions, answers, grades, criteria and thresholds. The verdict under this protocol stays "not adopted": criteria 4, 5 and 6 are not met. The automatic number screen (24 of 32 turns) is also below the 90 % that criterion 4 requires.
+- **Second deviation, the live default:** the rule under "Final decision" makes v1 the default. The owner keeps v2 live; the reasons, the known risk and the rollback are in `results/REPORT_TEST.md`.
+
 ## Adoption criteria (approved 2026-12-13)
 
 **Gate before R5 (dev).** C4 is at least 0.10 above C2 on both Recall@5 and MRR, over turns with relevant records. Numerical accuracy (hand-judged, amendment of 2026-12-14) is at least 90 %.
