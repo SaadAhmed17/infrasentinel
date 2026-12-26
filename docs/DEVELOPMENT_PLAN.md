@@ -188,6 +188,18 @@ Checked read-only on the same day: the Neon database offers the extensions `time
 
 **Acceptance (when started):** each step has its own plan, a test on a Neon branch first with the row counts and timings before and after, and a check that the rule engine, charts, training and assistant still work.
 
+## Future work: assistant accuracy (planned 2026-12-26, not started)
+
+From the sealed test (`apps/ai-service/eval_rag/results/REPORT_TEST.md`). The test questions are now spent: develop on dev questions only, then measure on a new sealed set.
+
+1. **Human regrade on a new sealed test set.** New questions, two people grading alone and without AI tools, after a short training round on dev answers.
+2. **Search period and place.** Don't limit a question without a time to the last day without saying so. Include failed logins and anomaly alerts where needed. Never word an empty search as "it didn't happen".
+3. **Follow-up subject.** Keep the earlier turn's incident type, server and period.
+4. **Missing calculated values.** Counts per server, the last readings before a gap, and when a server went offline.
+5. **Miscounting.** Send a complete count of what was asked, and check the counts in an answer against the evidence.
+
+**Acceptance (when started):** its own approved plan, unit tests for each fix, no regression on dev, and the seven criteria of PROTOCOL.md on the new set, graded as the protocol requires.
+
 ## Out of scope for the FYP
 
 - Billing/subscription tiers (README: "planned for commercial launch").

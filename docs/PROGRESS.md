@@ -543,6 +543,16 @@ Owner decision: RLS live on the real database before the presentation. Design an
   - **Printing crash:** `regression.py` printed answers to the Windows console in cp1252 and wrote its result file only after printing; a narrow no-break space (U+202F) in an answer crashed it. `-X utf8` worked around it for the rerun.
 - **Next:** runbook indexing after the team's OK; then R3 (tools, including events as evidence items with their ids).
 
+### Sealed test of the assistant, R8 (2026-12-25/26, `team-dev`)
+
+- **Result: not adopted under the protocol.** C4.2 met 4 of the 7 criteria and missed numerical accuracy (24/32 = 75 %, needed 90 %), declining answerable questions (7/56 = 12.5 %, at most 10 %) and citation support (173/199 = 86.9 %, needed 90 %). These three figures are AI-assisted grading.
+- **The grading did not follow the protocol:** Hashim and Farhan used AI tools and their gradings were not independent. The grades are kept and disclosed; a human regrade on a new sealed set is future work.
+- **Without any grader (C4.2 against C2):** 0 leaks each; number screen 24/32 against 15/32 (rough signal; C1, without data, gets 11/32); Recall@5 0.582 against 0.268; MRR 0.731 against 0.303; median time 1.68 s against 3.83 s on the test branch.
+- **Live:** v2 stays live by the owner's decision, a recorded deviation (D47).
+- **Runs:** C4.2, C1 and C2, once each on 2026-12-25, 61 of 61 turns, no stops, at `d579b53` (tag `r8-freeze`).
+- **Commits:** `2474128` to `d579b53` (test tools and freeze), `f11b876` test runs, `f0d4698` grades and key, `b2546d2` report and protocol note.
+- **Report:** `apps/ai-service/eval_rag/results/REPORT_TEST.md`.
+
 ### Conversation memory, R5 (2026-12-16, `team-dev`)
 - **Date note (2026-12-17):** this section and the R6 and R4 sections below are dated 2026-12-16, but git shows they were committed on 2026-12-15, as was the Ledger merge into `team-dev`. The text is kept as written; the git date is the record.
 - **Status:** done. The migration is on `rls-test` (2026-12-20) and on main (2026-12-21), both below.

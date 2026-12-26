@@ -381,6 +381,14 @@ The removed periods also cut the timeline, so no training or validation window s
 - **Safety:** the same single read-only statement on the restricted role with the organization set. A detail is compared only when it is a JSON number, so other text gives no comparison rather than an error. Metrics are read only for a server of the organization: an alert pointing at another organization's server gets nothing. Tests: `tests/test_assistant_tools.py` (organization C, with a cross-organization check and a positive control) and `tests/test_assistant_evidence.py`.
 - **Scope:** only with the hybrid search; the C4-R3 snapshot never gets them. `pipeline.answer(derived=False)` reproduces the C4 and C4.1 runs. The evaluation measures it as configuration C4.2 (PROTOCOL.md amendment of 2026-12-19), the last attempt at the gate's numerical accuracy.
 
+**D47. The new assistant stays live although it missed the sealed test's criteria (owner decision, 2026-12-26).** C4.2 (`ASSISTANT_PIPELINE=v2`) met four of the seven adoption criteria on the sealed test and missed numerical accuracy, declining answerable questions and citation support. PROTOCOL.md then makes v1 the default. The owner keeps v2 live, as it has been since 2026-12-24. This is a recorded deviation, not a pass.
+- **The grades are weak evidence:** the test grading was AI-assisted and not independent (PROTOCOL.md, note of 2026-12-26), so graded figures are indicative only.
+- **Why v2, without those grades:** better retrieval (Recall@5 0.582 against 0.268, MRR 0.731 against 0.303), 17 of 18 answers fully correct in the owner's regression check on main, and no tenant leak. The automatic number screen also favours v2 (24/32 against 15/32), but it is only a rough signal.
+- **Against it:** v1 scored 6/6 in the same regression check (one round), and v2 was slower there (median 6.1 s against 2.9 s).
+- **Known risk:** a false "nothing recorded" answer when the search looks in the wrong place or period. Example: `keyword-02` said no login attempts for `oracle` were recorded, when there were 6 failed ones. Check such an answer on the Events or Incidents page.
+- **Rollback:** `ASSISTANT_PIPELINE=v1` in `apps/ai-service/.env`, then restart the ai-service. The code default stays v1.
+- **Report:** `apps/ai-service/eval_rag/results/REPORT_TEST.md`.
+
 ## Web interface
 
 **D40. Withdrawn on team-dev (2026-12-18): the "Ledger" look and the scroll-driven 3D landing page.** Merged into `team-dev` in `6e3208a` (git: 2026-12-15) and recorded as an owner decision, but the owner had not approved it, nor the new three.js dependency. The merge was reverted on 2026-12-18. The work is kept unchanged on branch `ui-ledger-redesign` (`198924f`, pushed to origin) for a separate review; the original entry is in that branch's TECHNICAL_DECISIONS.md.
