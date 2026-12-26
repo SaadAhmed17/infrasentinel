@@ -198,6 +198,11 @@ From the sealed test (`apps/ai-service/eval_rag/results/REPORT_TEST.md`). The te
 4. **Missing calculated values.** Counts per server, the last readings before a gap, and when a server went offline.
 5. **Miscounting.** Send a complete count of what was asked, and check the counts in an answer against the evidence.
 
+Two small hardening items for saved conversations, found in the merge review (2026-12-26). Neither is a known leak: the service already checks the user before a follow-up.
+
+- **Check the user again when a follow-up is saved.** `ConversationsService.save` updates by conversation and organization only; the user is checked earlier, in `context()`. Add the user to the update's filter.
+- **Tie a conversation's user to its organization with a database key.** Today only the service checks it. Needs a migration (Neon backup branch first, tested on a branch).
+
 **Acceptance (when started):** its own approved plan, unit tests for each fix, no regression on dev, and the seven criteria of PROTOCOL.md on the new set, graded as the protocol requires.
 
 ## Out of scope for the FYP

@@ -2,7 +2,7 @@
 
 Current status, verified results, known issues and next steps. Feature history lives in [CHANGELOG.md](../CHANGELOG.md); planned work in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md); rationale in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
 
-**Last updated:** 2026-12-12 · **Branch:** `develop`
+**Last updated:** 2026-12-26 · **Branch:** `develop` (assistant work from `team-dev`)
 
 ## Legend
 
