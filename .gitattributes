@@ -15,3 +15,5 @@
 # Prisma records a checksum of each migration file when it is applied: keep them byte-identical
 # on every machine (no CRLF conversion on Windows checkouts).
 apps/api/prisma/migrations/**/*.sql text eol=lf
+# The test grading files are kept byte for byte, so the hashes in their NOTES.md can be checked.
+apps/ai-service/eval_rag/results/grading-test-20261225/* -text
