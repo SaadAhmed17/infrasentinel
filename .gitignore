@@ -22,8 +22,6 @@ apps/ai-service/eval/frozen_models/
 # Evaluation branch settings for the assistant evaluation (connection strings): the frozen
 # branch's file and its children's, such as .env.rag-eval-r3
 apps/ai-service/.env.rag-eval*
-# Assistant evaluation: test results stay local until R8 decides how to publish them
-apps/ai-service/eval_rag/results/test-*
 # Regression checks run on the live database: only their summary numbers go in docs/PROGRESS.md
 apps/ai-service/eval_rag/results/regression-*.json
 apps/ai-service/artifacts_candidate/
