@@ -29,29 +29,12 @@ export interface Scope {
   servers?: string[];
 }
 
-// The model that wrote the answer; external: the evidence was sent outside the organization.
-export interface AnswerModel {
-  provider: string;
-  model: string | null;
-  external: boolean;
-}
-
 // "Searched: InfraServer01 · today", so a user can see what the answer covers.
 export function ScopeLine({ scope }: { scope?: Scope }) {
   if (!scope) return null;
   const parts = [scope.servers?.length ? scope.servers.join(', ') : 'all servers'];
   if (scope.period) parts.push(scope.period);
   return <p className="mt-1.5 text-[11px] text-slate-400">Searched: {parts.join(' · ')}</p>;
-}
-
-export function ModelLine({ model }: { model?: AnswerModel }) {
-  if (!model) return null;
-  // Groq is the only model, so the answer always comes from an external service.
-  return (
-    <p className="mt-0.5 text-[11px] text-slate-400">
-      Written by {model.model ?? model.provider} ({model.provider}, external service)
-    </p>
-  );
 }
 
 const CITATION = /\[(E\d+(?:\s*,\s*E\d+)*)\]/g;

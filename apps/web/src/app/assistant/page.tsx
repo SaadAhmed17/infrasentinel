@@ -11,9 +11,7 @@ import {
   CitedText,
   EvidenceList,
   GroundednessNote,
-  ModelLine,
   ScopeLine,
-  type AnswerModel,
   type Citation,
   type Scope,
   type EvidenceItem,
@@ -43,7 +41,6 @@ interface RagResponse {
   groundedness?: Groundedness;
   scope?: Scope;
   insufficientEvidence?: boolean;
-  model?: AnswerModel;
   // Only from the new pipeline: set when the answer is not from the evidence (declined, not
   // recorded, needs clarifying, can't be seen, nothing found); lib/assistant.ts gives its style.
   answerKind?: string;
@@ -67,7 +64,6 @@ interface ChatMessage {
   groundedness?: Groundedness;
   scope?: Scope;
   insufficientEvidence?: boolean;
-  model?: AnswerModel;
   answerKind?: string;
 }
 
@@ -199,7 +195,6 @@ function AssistantContent() {
           groundedness: result.groundedness,
           scope: result.scope,
           insufficientEvidence: result.insufficientEvidence,
-          model: result.model,
           answerKind: result.answerKind,
         },
       ]);
@@ -292,7 +287,6 @@ function AssistantContent() {
                   <AnswerKindNote label={kindOf(m)?.label} />
                   {m.groundedness !== undefined && <GroundednessNote groundedness={m.groundedness} />}
                   {m.role === 'assistant' && <ScopeLine scope={m.scope} />}
-                  {m.role === 'assistant' && <ModelLine model={m.model} />}
                   {m.notice && (
                     <p
                       role="status"
