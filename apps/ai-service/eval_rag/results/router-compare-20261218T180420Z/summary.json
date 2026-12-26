@@ -1,0 +1,190 @@
+{
+  "disagreements": [
+    {
+      "id": "cross-01",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "cross-05",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "follow-02",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "follow-03",
+      "llm_misses": [
+        "intent",
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "follow-03",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 2
+    },
+    {
+      "id": "investigation-01",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "keyword-06",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "multi-02",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "numerical-02",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "numerical-03",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "numerical-08",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "numerical-09",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "semantic-02",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "semantic-05",
+      "llm_misses": [
+        "intent",
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "semantic-06",
+      "llm_misses": [],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "temporal-04",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "temporal-05",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "temporal-08",
+      "llm_misses": [
+        "intent"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    },
+    {
+      "id": "unanswerable-06",
+      "llm_misses": [
+        "time"
+      ],
+      "rule_misses": [],
+      "turn": 1
+    }
+  ],
+  "llm": {
+    "all_three": 28,
+    "intent": 34,
+    "intent_top1": 32,
+    "latency_ms": {
+      "median": 953.45,
+      "p90": 1432.4
+    },
+    "retries": 0,
+    "servers": 46,
+    "time": 38,
+    "tokens": {
+      "completion": 11258,
+      "prompt": 20851
+    },
+    "unparsed": 0
+  },
+  "rule": {
+    "all_three": 46,
+    "intent": 46,
+    "intent_top1": 44,
+    "latency_ms": {
+      "median": 0.947,
+      "p90": 1.476
+    },
+    "servers": 46,
+    "time": 46
+  },
+  "targets": {
+    "intent": 0.9,
+    "servers": 1.0,
+    "time": 0.9
+  },
+  "turns": 46
+}

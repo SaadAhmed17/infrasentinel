@@ -35,7 +35,7 @@ Active development — Final Year Project (FYP), Air University Islamabad. Core 
 - [x] SIEM rule engine — 6 rule types; full Rules/Incidents UI with create, edit, delete, one-click presets
 - [x] Confirmed real-data attack detections: SSH brute-force, web login brute-force, credential stuffing, service crash, unauthorized root access, API abuse (6 of 15 scope-document attack types)
 - [x] LSTM-Autoencoder anomaly detection — per-server trained models, real-time inference, auto-alerting integrated into the SIEM pipeline, live dashboard badge
-- [x] RAG AI Incident Assistant — pgvector retrieval, multi-tenant isolated, hybrid semantic + recency search, date-aware generation, source-attributed chat UI, automatic incident indexing (no manual reindex needed)
+- [x] RAG AI Incident Assistant — pgvector retrieval, multi-tenant isolated, semantic + recency search, date-aware generation, source-attributed chat UI, automatic incident indexing (no manual reindex needed)
 - [x] Dashboard overview page — live server/incident/rule summary, recent alerts feed
 - [x] CI pipeline (lint + build required before merge), unit tests for core auth/rule-engine logic
 
@@ -60,9 +60,11 @@ Active development — Final Year Project (FYP), Air University Islamabad. Core 
 1. `rag.py` builds a plain-text summary of each Incident + its Alerts
 2. Summaries are embedded (`sentence-transformers`, 384-dim) and stored in Postgres via `pgvector`
 3. New incidents are embedded automatically the moment they're created — no manual reindex required for normal use
-4. A question is embedded the same way; retrieval combines cosine-similarity search with the most recent incidents (hybrid retrieval), so date/recency questions work correctly — all filtered by organization **within the same SQL query**, so one tenant's incidents are never retrievable by another
+4. A question is embedded the same way; retrieval combines cosine-similarity search with the most recent incidents (semantic + recency retrieval), so date/recency questions work correctly — all filtered by organization **within the same SQL query**, so one tenant's incidents are never retrievable by another
 5. Retrieved incidents plus the current date are passed to Groq (`openai/gpt-oss-120b`), which is instructed to answer only from that context and say so honestly if it can't
 6. NestJS (`RagModule`) resolves `organizationId` from the authenticated JWT — never trusted from client input
+
+A redesigned pipeline (`assistant/`, switched on with `ASSISTANT_PIPELINE=v2`; the code default is v1) adds a question router, exact database tools for counts and averages, hybrid search over a knowledge store of incidents, rules and runbooks (vector similarity + PostgreSQL full text + exact IP/username match, merged by Reciprocal Rank Fusion), a size-limited evidence block, and answers whose `[E#]` citations are checked and linked to the records. Groq is the only language model. On the sealed test it did not meet all the adoption criteria; the owner keeps it live as a recorded deviation. Result and limits: `apps/ai-service/eval_rag/results/REPORT_TEST.md`. Design and protocol: `docs/RAG_AUDIT_AND_DESIGN.md`, `apps/ai-service/eval_rag/PROTOCOL.md`.
 
 ## Local Development
 

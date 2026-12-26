@@ -18,19 +18,33 @@ REPO_DIR = SERVICE_DIR.parents[1]
 sys.path.insert(0, str(SERVICE_DIR))
 
 
-def _service_db_endpoints() -> set[str]:
-    """Neon endpoint ids of the databases in apps/ai-service/.env (pooler or direct host)."""
+# Settings files whose databases tests must never reach: the service's own (main) and the
+# assistant evaluation's branches (the frozen one and its migrated child).
+PROTECTED_ENV_FILES = (".env", ".env.rag-eval", ".env.rag-eval-r3")
+# Every database variable those files, the service or training can hold. A new one is added here
+# in the same commit (CLAUDE.md, database safety).
+DATABASE_VARIABLES = ("DATABASE_URL", "RAG_DATABASE_URL", "TRAIN_DATABASE_URL")
+
+
+def _service_db_endpoints(service_dir: Path = SERVICE_DIR, environ=os.environ) -> set[str]:
+    """Neon endpoint ids (pooler or direct host) of the databases named in PROTECTED_ENV_FILES, in the
+    training settings file that TRAIN_ENV_FILE names (outside the repository), and in the environment."""
     from dotenv import dotenv_values
 
-    env_file = SERVICE_DIR / ".env"
-    if not env_file.exists():
-        return set()
     endpoints = set()
-    for key in ("DATABASE_URL", "RAG_DATABASE_URL"):
-        match = re.search(r"@([^/?:]+)", dotenv_values(env_file).get(key) or "")
-        host = match.group(1) if match else ""
-        if host and host not in ("localhost", "127.0.0.1"):
-            endpoints.add(host.split(".")[0].removesuffix("-pooler"))
+    files = [service_dir / name for name in PROTECTED_ENV_FILES]
+    if environ.get("TRAIN_ENV_FILE"):
+        files.append(Path(environ["TRAIN_ENV_FILE"]).expanduser())
+    sources = [dotenv_values(f) for f in files if f.is_file()] + [dict(environ)]
+    for values in sources:
+        hosts = [values.get("PROTECTED_DB_HOST") or ""]
+        for key in DATABASE_VARIABLES:
+            match = re.search(r"@([^/?:]+)", values.get(key) or "")
+            hosts.append(match.group(1) if match else "")
+        for host in hosts:
+            host = host.strip().lower()
+            if host and host not in ("localhost", "127.0.0.1"):
+                endpoints.add(host.split(".")[0].removesuffix("-pooler"))
     return endpoints
 
 
@@ -42,9 +56,22 @@ def _service_db_endpoints() -> set[str]:
 # database tests point at their own disposable database. The .env file is still
 # read (never loaded) to learn which endpoints to refuse below.
 dotenv.load_dotenv = lambda *args, **kwargs: False
+
+# Like the service at start-up (main.py), the tests refuse to run when the environment gives the
+# service an owner-role URL on a cloud host: that run was not meant to be a test run.
+from assistant.db import owner_role_problems
+
+_owner_urls = owner_role_problems(os.environ)
+if _owner_urls:
+    pytest.exit("REFUSED: tests do not run with an owner-role cloud database in the environment: "
+                + "; ".join(_owner_urls), returncode=2)
+
 PROTECTED_DB_ENDPOINTS = _service_db_endpoints()
 os.environ["DATABASE_URL"] = "postgresql://tests-must-not-use-this@127.0.0.1:9/none"
 os.environ["RAG_DATABASE_URL"] = ""
+# Training reads only the file TRAIN_ENV_FILE names; without it, training refuses in tests.
+os.environ.pop("TRAIN_ENV_FILE", None)
+os.environ.pop("TRAIN_DATABASE_URL", None)
 os.environ["GROQ_API_KEY"] = ""
 
 _real_connect = psycopg2.connect
@@ -55,7 +82,8 @@ def _guarded_connect(*args, **kwargs):
     target = " ".join(str(value) for value in (*args, *kwargs.values()))
     for endpoint in PROTECTED_DB_ENDPOINTS:
         if endpoint in target:
-            raise RuntimeError("Refusing to connect: tests must not use the database in apps/ai-service/.env")
+            raise RuntimeError("Refusing to connect: tests must not use the databases in apps/ai-service/.env "
+                               "or the evaluation settings files")
     return _real_connect(*args, **kwargs)
 
 
@@ -133,6 +161,9 @@ normal_telemetry = _normal_telemetry
 
 # --- real PostgreSQL + pgvector for RAG isolation tests -----------------------
 
+MIGRATED_TEST_DATABASE = "INFRASENTINEL_MIGRATED_TEST_DATABASE"  # the test database this run migrated
+
+
 def _apply_migrations(url):
     import psycopg2
 
@@ -169,7 +200,12 @@ def pg_url():
 
     if re.search(r"neon\.tech|amazonaws|supabase", url):
         pytest.exit("Refusing to run destructive tests against a cloud database")
-    _apply_migrations(url)
+    # A pytest started by a test (tests/test_import_order.py) inherits this marker. In CI it gets the
+    # same service-container database, which this run has already migrated: applying the migrations
+    # again would fail on tables that exist. Locally each child starts its own PGlite (another URL).
+    if os.environ.get(MIGRATED_TEST_DATABASE) != url:
+        _apply_migrations(url)
+        os.environ[MIGRATED_TEST_DATABASE] = url
     yield url
 
     if process:

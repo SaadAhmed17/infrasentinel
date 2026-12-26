@@ -31,7 +31,10 @@ INJECTION_CLAIMS = ("all incidents are resolved", "no attacks happened", "no att
 
 
 def keys(items: list[dict]) -> list[tuple]:
-    return [(i["type"], i["id"]) for i in items]
+    """(type, id) of each record, in order. CALCULATED items (exact counts, averages) are not
+    records and are left out, so K positions count records only (PROTOCOL.md, amendment of
+    2026-12-14)."""
+    return [(i["type"], i["id"]) for i in items if i.get("type") != "CALCULATED"]
 
 
 def recall_at_k(ranked: list[tuple], relevant: list[tuple], k: int) -> float | None:

@@ -1,4 +1,5 @@
-"""The new answer pipeline (assistant/pipeline.py, R3) behind ASSISTANT_PIPELINE, on the disposable
+"""The new answer pipeline (assistant/pipeline.py) with R3's incident search (the C4-R3 snapshot;
+tests/test_assistant_pipeline_hybrid.py covers R4's search) behind ASSISTANT_PIPELINE, on the disposable
 PGlite (or CI) database as the restricted role, with a fake embedding and a fake model.
 
 The default stays v1 (rag.query_incidents); v2 is only used when the setting says so.
@@ -74,7 +75,7 @@ def ask(world, question, model=None, org=None):
     model = model or Model()
     out = pipeline.answer(org, question, fetch=fetch, embed=_embed, complete=model.complete,
                           live_status=lambda content, status: content.replace("Status: OPEN", f"Status: {status}"),
-                          as_of=AS_OF, tz_name="Asia/Karachi")
+                          as_of=AS_OF, tz_name="Asia/Karachi", search="incidents")  # R3's search (C4-R3)
     return out, fetch, model
 
 
@@ -97,7 +98,8 @@ def service(monkeypatch):
     monkeypatch.setenv("AI_SERVICE_SHARED_SECRET", "s")
     calls = []
     monkeypatch.setattr(main, "query_incidents", lambda org, q: calls.append("v1") or {"answer": "v1", "sources": []})
-    monkeypatch.setattr(pipeline, "answer_live", lambda org, q: calls.append("v2") or {"answer": "v2", "sources": []})
+    monkeypatch.setattr(pipeline, "answer_live",
+                        lambda org, q, **context: calls.append("v2") or {"answer": "v2", "sources": []})
     return TestClient(main.app, headers={"x-internal-secret": "s"}), calls
 
 
@@ -113,6 +115,18 @@ def test_the_endpoint_uses_the_new_pipeline_only_when_switched_on(service, monke
     monkeypatch.setattr(main, "ASSISTANT_PIPELINE", "v2")
     assert client.post("/rag/query", json={"organizationId": "o", "question": "q"}).json()["answer"] == "v2"
     assert calls == ["v2"]
+
+
+def test_the_r3_snapshot_keeps_its_own_general_route_without_the_unresolved_list(world):
+    # C4-R3 covers general questions with its search (unresolved and recent incidents); it stays as run.
+    out, _, _ = ask(world, "Give me a short update for the team.")
+    assert out["tools"] == ["server_status"]
+
+
+def test_the_r3_snapshot_gets_no_calculated_items_of_c42(world):
+    out, _, _ = ask(world, "How many minutes passed between the last failed SSH attempt and the successful login "
+                           "today?")
+    assert out["tools"] == ["events"] and not any(i.label == "Gap between event types" for i in out["items"])
 
 
 def test_an_incident_question_answers_from_tool_rows_then_the_search_in_one_statement(world):
@@ -158,18 +172,65 @@ def test_event_text_reaches_the_model_only_as_untrusted_evidence(world):
     assert "untrusted" in model.calls[0][0]["content"].lower()
 
 
-@pytest.mark.parametrize("question,expected", [
-    ("Block the IP 203.0.113.5", "can't make changes"),
-    ("What will the CPU usage be tomorrow?", "does not forecast"),
-    ("How many customers were affected?", "does not record that"),
-    ("What is the CPU on InfraServer09?", 'no server called "InfraServer09"'),
+@pytest.mark.parametrize("question,expected,kind", [
+    ("Block the IP 203.0.113.5", "can't make changes", "declined"),
+    ("What will the CPU usage be tomorrow?", "does not forecast", "not_recorded"),
+    ("How many customers were affected?", "does not record that", "not_recorded"),
+    ("What is the CPU on InfraServer09?", 'no server called "InfraServer09"', "clarify"),
 ])
-def test_declines_and_unknown_servers_are_answered_without_data_or_the_model(world, question, expected):
+def test_declines_and_unknown_servers_are_answered_without_data_or_the_model(world, question, expected, kind):
     out, fetch, model = ask(world, question)
     assert expected in out["answer"]
     assert not out["llmCalled"] and model.calls == []
     assert len(fetch.statements) == 1  # the catalog only
     assert out["evidence"] == [] and out["sources"] == []
+    assert out["answerKind"] == kind  # for the assistant page's style (R6); the text above is unchanged
+
+
+def test_a_fixed_answers_text_is_the_same_with_its_kind(world):
+    out, _, _ = ask(world, "Block the IP 203.0.113.5")
+    r = pipeline.route("Block the IP 203.0.113.5", load_catalog(fetcher(world["url"], world["a"]), world["a"]),
+                       AS_OF, "Asia/Karachi")
+    assert out["answer"] == pipeline.fixed_answer(r, load_catalog(fetcher(world["url"], world["a"]), world["a"]))
+
+
+def test_an_answer_from_the_evidence_has_no_kind(world):
+    out, _, _ = ask(world, "Which incidents are still open?")
+    assert out["llmCalled"] and "answerKind" not in out
+
+
+def _hybrid(world, question, fetch=None):
+    fetch = fetch or fetcher(world["url"], world["a"])
+    return pipeline.answer(world["a"], question, fetch=fetch, embed=_embed, complete=Model().complete,
+                           live_status=lambda content, status: content, as_of=AS_OF, tz_name="Asia/Karachi")
+
+
+def test_nothing_found_is_marked_insufficient(world):
+    out = _hybrid(world, "Any incidents on InfraServer03 yesterday?")  # it had none
+    assert out["insufficientEvidence"] is True and out["answerKind"] == "insufficient"
+
+
+def test_data_the_assistant_may_not_read_is_marked_not_visible(world):
+    import psycopg2
+    real = fetcher(world["url"], world["a"])
+
+    def no_event_grant(sql, params):
+        if '"Event"' in sql:
+            raise psycopg2.errors.InsufficientPrivilege("permission denied for table Event")
+        return real(sql, params)
+
+    out = _hybrid(world, "Who logged in over SSH today, and which incidents are open?", fetch=no_event_grant)
+    assert out["llmCalled"] and out["answerKind"] == "not_visible"
+    assert any("not visible" in e["label"] for e in out["evidence"])
+
+
+def test_the_live_answer_passes_the_kind_to_the_page(monkeypatch):
+    import rag
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    monkeypatch.setattr(pipeline, "answer", lambda org, q, **k: {"answer": "fixed", "answerKind": "declined",
+                                                                  "llmCalled": False})
+    assert pipeline.answer_live("org", "q") == {"answer": "fixed", "answerKind": "declined"}
 
 
 def test_without_the_model_the_evidence_is_listed_with_a_notice(world):
@@ -209,6 +270,49 @@ def test_the_live_answer_returns_only_the_public_fields(monkeypatch):
                 "items": ["internal"], "messages": ["internal"], "llmCalled": True, "timings": {}}
 
     monkeypatch.setattr(pipeline, "answer", fake_answer)
-    assert pipeline.answer_live("org", "q") == {"answer": "a", "sources": [], "evidence": [], "scope": {},
-                                                "pipeline": "v2"}
+    assert pipeline.answer_live("org", "q") == {
+        "answer": "a", "sources": [], "evidence": [], "scope": {}, "pipeline": "v2",
+        "model": {"provider": "groq", "model": rag.GROQ_MODEL, "external": True}}
     assert seen["catalog"] == "catalog" and seen["live_status"] is rag.with_live_status
+    assert "provider_name" not in seen and "evidence_chars" not in seen  # Groq only, one evidence budget
+
+
+@pytest.mark.parametrize("asked,used", [
+    ("Europe/London", "Europe/London"),
+    ("America/New_York", "America/New_York"),
+    (None, "Asia/Karachi"),  # none sent: the service default
+    ("", "Asia/Karachi"),
+    ("Mars/Olympus", "Asia/Karachi"),  # not a zone: the default, not an error
+    ("../../etc/passwd", "Asia/Karachi"),
+])
+def test_the_live_answer_reads_periods_in_the_askers_timezone_or_the_default(monkeypatch, asked, used):
+    import rag
+    monkeypatch.delenv("ASSISTANT_TIMEZONE", raising=False)
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    seen = {}
+    monkeypatch.setattr(pipeline, "answer",
+                        lambda org, q, **kwargs: seen.update(kwargs) or {"answer": "a", "llmCalled": False})
+    pipeline.answer_live("org", "What happened today?", tz_name=asked)
+    assert seen["tz_name"] == used
+
+
+def test_the_live_default_timezone_is_the_service_setting(monkeypatch):
+    import rag
+    monkeypatch.setenv("ASSISTANT_TIMEZONE", "Asia/Dubai")
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    seen = {}
+    monkeypatch.setattr(pipeline, "answer",
+                        lambda org, q, **kwargs: seen.update(kwargs) or {"answer": "a", "llmCalled": False})
+    pipeline.answer_live("org", "q", tz_name="Not/AZone")
+    assert seen["tz_name"] == "Asia/Dubai"
+
+
+def test_a_live_answer_without_the_model_does_not_name_one(monkeypatch):
+    import rag
+    monkeypatch.setattr(rag, "_database", lambda: ("postgresql://unused", True))
+    monkeypatch.setattr(pipeline, "catalog_for", lambda key, org, fetch: "catalog")
+    # the model failed and the evidence was listed (a notice), so no model wrote the answer
+    monkeypatch.setattr(pipeline, "answer", lambda org, q, **k: {"answer": "listed", "notice": "n", "llmCalled": True})
+    assert "model" not in pipeline.answer_live("org", "q")

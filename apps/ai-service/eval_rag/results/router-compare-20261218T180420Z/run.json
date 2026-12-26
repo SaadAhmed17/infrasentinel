@@ -1,0 +1,19 @@
+{
+  "finished": "2026-12-18T18:11:51.790481+00:00",
+  "groq_key": "groq-C",
+  "labels_file": "router_labels_dev.json",
+  "only": null,
+  "pace_s": 10.0,
+  "settings": {
+    "locked": true,
+    "max_completion_tokens": 4096,
+    "model": "openai/gpt-oss-120b",
+    "notes": "max_completion_tokens is set in the dev dry run so that no C2 answer is cut off (finish_reason 'length'), then locked before any test run (PROTOCOL.md). Dev dry run 2026-12-13 at 2048: 2 of 46 C2 answers used all 2048 tokens on reasoning and came back empty (results/dev-C2-20261213T193146Z), so it was raised to 4096. 4096 plus the largest C2 prompt (about 3.3k tokens) stays under Groq's free-tier 8k tokens per minute for one call. Locked at 4096 after the C2 rerun (results/dev-C2-20261213T201807Z, the official C2 dev baseline): 46 of 46 answers finished, the longest used 2,116 completion tokens.",
+    "provider": "groq",
+    "reasoning_effort": "provider default",
+    "temperature": 0,
+    "timeout_s": 60
+  },
+  "started": "2026-12-18T18:04:20.590634+00:00",
+  "t_eval": "2026-12-13T12:59:36Z"
+}

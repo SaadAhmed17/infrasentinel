@@ -40,6 +40,7 @@ class LLMUnavailable(Exception):
 
 class GroqProvider:
     name = "groq"
+    external = True  # the evidence is sent to Groq
 
     def __init__(self, get_client, model: str, sleep=time.sleep, clock=time.monotonic):
         self._get_client, self.model = get_client, model
@@ -76,6 +77,11 @@ class GroqProvider:
         return Completion(text=text, finish_reason=finish_reason,
                           prompt_tokens=_as(getattr(usage, "prompt_tokens", None), int),
                           completion_tokens=_as(getattr(usage, "completion_tokens", None), int))
+
+
+def describe(provider) -> dict:
+    """What each answer reports about its model (shown on the assistant page)."""
+    return {"provider": provider.name, "model": provider.model, "external": provider.external}
 
 
 def _retry_after(err) -> float | None:

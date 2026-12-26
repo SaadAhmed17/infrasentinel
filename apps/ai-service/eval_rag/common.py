@@ -14,6 +14,10 @@ from dotenv import dotenv_values
 EVAL_RAG_DIR = os.path.dirname(os.path.abspath(__file__))
 AI_DIR = os.path.dirname(EVAL_RAG_DIR)
 ENV_FILE = os.path.join(AI_DIR, ".env.rag-eval")
+# The child of the frozen branch that has the R2 migration (C4-R3 reads it, PROTOCOL.md).
+# It holds only that branch's URLs and PROTECTED_DB_HOST; the Groq keys stay in ENV_FILE.
+CHILD_ENV_FILE = os.path.join(AI_DIR, ".env.rag-eval-r3")
+BRANCHES = ("frozen", "child")
 QUESTIONS_DIR = os.path.join(EVAL_RAG_DIR, "questions")
 QUESTIONS_MANIFEST = os.path.join(QUESTIONS_DIR, "MANIFEST.json")
 RESULTS_DIR = os.path.join(EVAL_RAG_DIR, "results")
@@ -55,10 +59,47 @@ def load_fixture_env(path: str = ENV_FILE) -> dict:
     return env
 
 
+def load_branch_env(branch: str = "frozen", path: str = ENV_FILE, child_path: str = CHILD_ENV_FILE) -> dict:
+    """The settings for one evaluation branch: the frozen one, or its child.
+
+    For the child, its own URLs replace the frozen branch's; the Groq keys still come from
+    .env.rag-eval. Refuses a child file that names main or the frozen branch itself, so a
+    copied URL can never make a run read (or a migration write) the wrong branch."""
+    if branch not in BRANCHES:
+        raise EvalError(f"unknown branch {branch!r}; use one of {', '.join(BRANCHES)}")
+    env = load_fixture_env(path)
+    if branch == "frozen":
+        return env
+    child = load_fixture_env(child_path)
+    # The child file's own PROTECTED_DB_HOST may be wrong: check its URLs against the frozen
+    # file's main host too (refuse_protected also always refuses MAIN_ENDPOINT).
+    refuse_protected(env["PROTECTED_DB_HOST"], child["DATABASE_URL"], child["RAG_DATABASE_URL"])
+    frozen = {endpoint_of(host_of(env[k])) for k in ("DATABASE_URL", "RAG_DATABASE_URL")}
+    if any(endpoint_of(host_of(child[k])) in frozen for k in ("DATABASE_URL", "RAG_DATABASE_URL")):
+        raise EvalError(f"{os.path.basename(child_path)} points at the frozen evaluation branch, "
+                        "not its child: copy the child branch's URLs")
+    env.update({k: child[k] for k in ("DATABASE_URL", "RAG_DATABASE_URL", "PROTECTED_DB_HOST")})
+    return env
+
+
+def endpoint_of(host: str) -> str:
+    """The Neon endpoint id of a host: its pooler and direct hosts give the same id."""
+    return (host or "").strip().lower().split(".")[0].removesuffix("-pooler")
+
+
+# Main's Neon endpoint, as in apps/api/scripts/migrate-branch.ts. Always refused, even when a
+# settings file's PROTECTED_DB_HOST names something else by mistake.
+MAIN_ENDPOINT = "ep-misty-heart-aiczm5vm"
+
+
 def refuse_protected(protected_host: str, *urls: str) -> None:
+    """Refuses any URL on main's endpoint, whether it names the pooler or the direct host."""
+    protected = endpoint_of(host_of(protected_host) if "@" in (protected_host or "") else protected_host)
+    if not protected:
+        raise EvalError("Refusing to run: PROTECTED_DB_HOST is empty")
     for url in urls:
         host = host_of(url)
-        if not host or host == protected_host:
+        if not host or endpoint_of(host) in (protected, MAIN_ENDPOINT):
             raise EvalError("Refusing to run: a URL in the settings file points at the main database (or has no host)")
 
 
@@ -77,9 +118,10 @@ def groq_key_label(name: str) -> str:
     return f"groq-{name}"
 
 
-def eval_groq_key(env: dict, name: str, live_env_path: str = LIVE_ENV_FILE) -> str:
+def eval_groq_key(env: dict, name: str, live_env_path: str | None = None) -> str:
     """The key for account `name` from .env.rag-eval (as load_fixture_env returns it).
     Refuses a key that equals the live service's GROQ_API_KEY, so a run never uses up its allowance."""
+    live_env_path = live_env_path or LIVE_ENV_FILE
     groq_key_label(name)
     key = env.get(GROQ_KEY_VARS[name])
     if not key:
@@ -88,6 +130,22 @@ def eval_groq_key(env: dict, name: str, live_env_path: str = LIVE_ENV_FILE) -> s
     if key in live_keys:
         raise EvalError(f"{GROQ_KEY_VARS[name]} is the live service's GROQ_API_KEY: give the evaluation its own key")
     return key
+
+
+def key_clashes(env: dict, live_env_path: str | None = None) -> list[str]:
+    """Evaluation keys (and the live key) that hold the same value, named by label, never by value:
+    e.g. ["groq-A = groq-C"]. Different values can still belong to one Groq account, which only the
+    owner can confirm in the Groq console."""
+    live_env_path = live_env_path or LIVE_ENV_FILE
+    by_digest: dict[str, list[str]] = {}
+    for name in GROQ_KEY_NAMES:
+        value = env.get(GROQ_KEY_VARS[name])
+        if value:
+            by_digest.setdefault(hashlib.sha256(value.encode()).hexdigest(), []).append(f"groq-{name}")
+    live = {os.environ.get("GROQ_API_KEY"), dotenv_values(live_env_path).get("GROQ_API_KEY")} - {None, ""}
+    for value in live:
+        by_digest.setdefault(hashlib.sha256(value.encode()).hexdigest(), []).append("the live key")
+    return [" = ".join(labels) for labels in by_digest.values() if len(labels) > 1]
 
 
 # --- hashing ----------------------------------------------------------------------------

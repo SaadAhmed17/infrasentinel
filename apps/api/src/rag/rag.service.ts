@@ -3,6 +3,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import type { ConversationContext } from './conversations.service';
 
 export const ASSISTANT_UNAVAILABLE =
   'The AI assistant is unavailable right now. Please try again in a minute.';
@@ -22,6 +23,43 @@ export interface RagQueryResponse {
   // Present only when the answer was written without the language model (it failed, timed
   // out or returned nothing): the incidents found are listed instead.
   notice?: string;
+  // The fields below come only from the new pipeline (ASSISTANT_PIPELINE=v2 in the AI service).
+  pipeline?: 'v2';
+  // What was searched: the router's intents, period, timezone and servers.
+  scope?: Record<string, unknown>;
+  // The evidence items sent to the model, numbered E1, E2, ... in prompt order.
+  evidence?: RagEvidence[];
+  // The [E#] citations in the answer that point to evidence that was sent (invented ones are
+  // removed by the AI service), each with the record behind it and a page link when one exists.
+  citations?: RagCitation[];
+  // "cited": every fact line cites evidence; null when no model wrote the answer.
+  groundedness?: 'cited' | 'partly cited' | 'uncited' | null;
+  // true: nothing matched, so the answer says so without calling the model.
+  insufficientEvidence?: boolean;
+  // The model that wrote the answer (absent when none did). Groq is the only model, so external
+  // is true: the evidence was sent to Groq.
+  model?: { provider: string; model: string | null; external: boolean };
+  // Set when the answer is not from the evidence, so the page can show it in its own style (R6):
+  // a refused change, something not recorded, a question about which server, data the assistant
+  // can't see, or nothing found. Passed through unchanged.
+  answerKind?:
+    'declined' | 'not_recorded' | 'clarify' | 'not_visible' | 'insufficient';
+}
+
+export interface RagEvidence {
+  id: string;
+  type: string; // INCIDENT, EVENT, SERVER, RULE, RUNBOOK or CALCULATED
+  sourceId: string | null;
+  label: string;
+  calculated: boolean;
+}
+
+export interface RagCitation {
+  id: string;
+  sourceType: string;
+  sourceId: string | null;
+  label: string;
+  link: string | null;
 }
 
 // How long the API waits for the AI service. A question normally takes about 5 s; the
@@ -82,10 +120,26 @@ export class RagService {
     return response.json() as Promise<T>;
   }
 
-  query(organizationId: string, question: string): Promise<RagQueryResponse> {
+  // context: for a follow-up question, the conversation's recent turns and the scope the previous
+  // answer searched (ConversationsService.context). Never evidence: the AI service searches again.
+  // timezone: the asker's browser timezone (R6), already checked by the controller's DTO.
+  query(
+    organizationId: string,
+    question: string,
+    context?: Pick<ConversationContext, 'history' | 'previousScope'>,
+    timezone?: string,
+  ): Promise<RagQueryResponse> {
     return this.callAiService<RagQueryResponse>(
       '/rag/query',
-      { organizationId, question },
+      {
+        organizationId,
+        question,
+        ...(context && {
+          history: context.history,
+          previousScope: context.previousScope,
+        }),
+        ...(timezone && { timezone }),
+      },
       ASSISTANT_UNAVAILABLE,
       QUERY_TIMEOUT_MS,
     );

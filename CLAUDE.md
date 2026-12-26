@@ -108,6 +108,7 @@ Commit messages and authorship:
 - Never modify Git user.name or user.email without approval.
 - Respect the project's configured Git attribution preferences.
 - Do not append automatic Claude, Anthropic, Generated with Claude Code, or AI co-author attribution to commits or pull requests when attribution has been disabled.
+- **No AI attribution in commits or pull requests (standing rule, 2026-12-17).** No `Co-Authored-By: Claude`, no "Generated with Claude Code", no session links. It is turned off for everyone in `.claude/settings.json` (`attribution`: empty `commit` and `pr`, `sessionUrl: false`), and `.githooks/commit-msg` refuses a message that carries it. Each person turns the hook on once per clone: `git config core.hooksPath .githooks` (the owner and the teammate run this themselves; Claude never runs `git config`). History already pushed stays as it is.
 - Do not fabricate commit dates, timestamps, author identities, empty commits or artificial development activity.
 - Follow any applicable academic AI-use disclosure requirements.
 
@@ -118,6 +119,8 @@ Git safety:
 - Never delete branches without approval.
 - Never automatically push to GitHub.
 - Never automatically merge into main.
+- **`team-dev` reaches `develop` only through a merge the owner confirms (standing rule, 2026-12-17).** Never merge it, or cherry-pick from it, on your own.
+- **Gate first (standing rule, 2026-12-17):** no R5 or R6 work is merged into `develop` until the C4 gate has been evaluated on the dev split and the owner has seen the result.
 - Never include credentials, secrets, .env files or sensitive data in commits.
 - Do not perform destructive Git operations without explicit permission.
 
@@ -261,6 +264,6 @@ Keep explanations simple enough for a Computer Science student to understand and
 The docs/ files are newer than this file. If they conflict, follow docs/.
 
 - **Stage 1 (LSTM reliability) is done.** Its settings live in `apps/ai-service/lstm_config.py`; K3 and K7 are fixed.
-- **Anomaly threshold: P95 × 1.0** of validation reconstruction error (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0`). It is not P99 × 1.5. See D20 in docs/TECHNICAL_DECISIONS.md. Changing it needs Stage 2 dev evidence and approval.
+- **Anomaly threshold: P95 × 1.0** of validation reconstruction error (`THRESHOLD_PERCENTILE = 95`, `THRESHOLD_MARGIN = 1.0`). It is not P99 × 1.5. See D20 in docs/TECHNICAL_DECISIONS.md. Changing it needs Stage 2 dev evidence and approval. A live ×1.4 multiplier (D41) was added without approval and reverted on 2026-12-17; live alerting uses the trained threshold.
 - **Stage 2 (LSTM evaluation) is in progress** as described in docs/DEVELOPMENT_PLAN.md: decisions 1–10, milestones M1–M9, and training-data exclusion list A (`apps/ai-service/eval/exclusions.json`). Each milestone needs owner approval before it starts.
 - **Git:** commit locally on `develop` with short one-line Conventional Commit messages, e.g. `feat(eval): add fault-injection labeling tool`. Don't create feature branches unless asked (the owner asked for `rag-r1` for R1, merged into develop only after the regression check passes and the owner confirms). Never push. No internal codes (D26, M4a, b1, ...) in the one-line message; write plain English. Show the proposed message, a 2–3 line explanation and the files to be committed, and commit only after the owner confirms (section 4), except for the commits of an approved phase plan (section 4, "Phases with an approved plan").

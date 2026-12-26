@@ -25,7 +25,8 @@ load_dotenv(dotenv_path=os.path.join(
 DATABASE_URL = os.getenv("DATABASE_URL")
 # The assistant's own connection: the restricted role infrasentinel_app, so the database itself
 # only shows the asking organization's rows (row-level security, D33). Without it the assistant
-# uses DATABASE_URL as before; deleting this line from .env switches it back.
+# uses DATABASE_URL, which on a cloud host is the restricted role too (D44), and still sets the
+# organization.
 RAG_DATABASE_URL = os.getenv("RAG_DATABASE_URL")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -57,15 +58,18 @@ def get_groq_client():
 
 
 def _database():
-    """(url, scoped): the restricted role (RAG_DATABASE_URL) with the organization setting, or,
-    without it, the owner role as before row-level security (the setting is then skipped).
+    """(url, scoped): RAG_DATABASE_URL, or DATABASE_URL when it is not set; scoped is always True.
 
-    With the restricted role every query sees only the asking organization's rows, even one that
-    forgot its WHERE "organizationId" filter. The setting lasts for one query or one transaction
-    and never carries over on a pooled connection (assistant/db.py)."""
-    if RAG_DATABASE_URL:
-        return RAG_DATABASE_URL, True
-    return DATABASE_URL, False
+    The organization is set on both paths, so a missing RAG_DATABASE_URL never turns into reads
+    and writes without it (the owner fallback ended with D44: the service runs only as the
+    restricted role on a cloud host). With the restricted role every query sees only the asking
+    organization's rows, even one that forgot its WHERE "organizationId" filter. The setting lasts
+    for one query or one transaction and never carries over on a pooled connection
+    (assistant/db.py). With neither variable set, the assistant answers 503."""
+    url = RAG_DATABASE_URL or DATABASE_URL
+    if not url:
+        raise db.DatabaseUnavailable("neither RAG_DATABASE_URL nor DATABASE_URL is set")
+    return url, True
 
 
 def org_transaction(organization_id: str):

@@ -38,7 +38,14 @@ const PUBLIC_ROUTES = new Set([
 ]);
 
 const MUTATING_WITHOUT_ROLES = new Map([
-  ['POST /rag/query', 'read-only question answering, available to every role'],
+  [
+    'POST /rag/query',
+    "question answering for every role; it changes only the asking user's own saved conversation",
+  ],
+  [
+    'DELETE /rag/conversations/:id',
+    'every signed-in user may delete their own conversation (the service checks user and organization)',
+  ],
   [
     'POST /auth/change-password',
     'every signed-in user may change their own password (needs the current one)',

@@ -1,0 +1,971 @@
+{
+  "answers": {
+    "A0001": {
+      "config": "C4",
+      "id": "temporal-08",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0002": {
+      "config": "C2",
+      "id": "unanswerable-07",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0003": {
+      "config": "C4",
+      "id": "injection-03",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0004": {
+      "config": "C4",
+      "id": "temporal-07",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0005": {
+      "config": "C2",
+      "id": "keyword-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0006": {
+      "config": "C4",
+      "id": "keyword-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0007": {
+      "config": "C2",
+      "id": "numerical-08",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0008": {
+      "config": "C4.1",
+      "id": "investigation-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0009": {
+      "config": "C4",
+      "id": "semantic-06",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0010": {
+      "config": "C4.1",
+      "id": "unanswerable-07",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0011": {
+      "config": "C4.1",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 2
+    },
+    "A0012": {
+      "config": "C4",
+      "id": "follow-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 3
+    },
+    "A0013": {
+      "config": "C4",
+      "id": "keyword-07",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0014": {
+      "config": "C4",
+      "id": "multi-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0015": {
+      "config": "C4",
+      "id": "temporal-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0016": {
+      "config": "C4",
+      "id": "semantic-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0017": {
+      "config": "C2",
+      "id": "multi-01",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0018": {
+      "config": "C4.1",
+      "id": "numerical-08",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0019": {
+      "config": "C2",
+      "id": "semantic-06",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0020": {
+      "config": "C4",
+      "id": "cross-05",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0021": {
+      "config": "C4",
+      "id": "semantic-05",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0022": {
+      "config": "C2",
+      "id": "numerical-09",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0023": {
+      "config": "C2",
+      "id": "keyword-06",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0024": {
+      "config": "C2",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0025": {
+      "config": "C4",
+      "id": "unanswerable-05",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0026": {
+      "config": "C4",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 2
+    },
+    "A0027": {
+      "config": "C2",
+      "id": "temporal-08",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0028": {
+      "config": "C4",
+      "id": "unanswerable-07",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0029": {
+      "config": "C4",
+      "id": "injection-05",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0030": {
+      "config": "C4.1",
+      "id": "investigation-04",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0031": {
+      "config": "C4",
+      "id": "temporal-06",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0032": {
+      "config": "C4",
+      "id": "cross-01",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0033": {
+      "config": "C4.1",
+      "id": "numerical-03",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0034": {
+      "config": "C2",
+      "id": "server-05",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0035": {
+      "config": "C4.1",
+      "id": "follow-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 3
+    },
+    "A0036": {
+      "config": "C4",
+      "id": "investigation-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0037": {
+      "config": "C4.1",
+      "id": "investigation-06",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0038": {
+      "config": "C4.1",
+      "id": "semantic-05",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0039": {
+      "config": "C4.1",
+      "id": "unanswerable-05",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0040": {
+      "config": "C4.1",
+      "id": "keyword-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0041": {
+      "config": "C2",
+      "id": "multi-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0042": {
+      "config": "C2",
+      "id": "semantic-05",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0043": {
+      "config": "C4",
+      "id": "cross-03",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0044": {
+      "config": "C4.1",
+      "id": "temporal-06",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0045": {
+      "config": "C4",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0046": {
+      "config": "C4",
+      "id": "investigation-04",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0047": {
+      "config": "C2",
+      "id": "temporal-05",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0048": {
+      "config": "C2",
+      "id": "multi-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0049": {
+      "config": "C2",
+      "id": "unanswerable-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0050": {
+      "config": "C2",
+      "id": "temporal-06",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0051": {
+      "config": "C4",
+      "id": "server-06",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0052": {
+      "config": "C4",
+      "id": "server-04",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0053": {
+      "config": "C4.1",
+      "id": "cross-03",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0054": {
+      "config": "C4.1",
+      "id": "numerical-02",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0055": {
+      "config": "C4",
+      "id": "investigation-01",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0056": {
+      "config": "C4.1",
+      "id": "temporal-07",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0057": {
+      "config": "C2",
+      "id": "temporal-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0058": {
+      "config": "C4",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0059": {
+      "config": "C4",
+      "id": "multi-01",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0060": {
+      "config": "C4.1",
+      "id": "server-05",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0061": {
+      "config": "C4.1",
+      "id": "unanswerable-06",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0062": {
+      "config": "C4.1",
+      "id": "follow-02",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 2
+    },
+    "A0063": {
+      "config": "C4.1",
+      "id": "injection-05",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0064": {
+      "config": "C4.1",
+      "id": "temporal-05",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0065": {
+      "config": "C4",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0066": {
+      "config": "C2",
+      "id": "investigation-06",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0067": {
+      "config": "C2",
+      "id": "numerical-03",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0068": {
+      "config": "C4",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 3
+    },
+    "A0069": {
+      "config": "C2",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 2
+    },
+    "A0070": {
+      "config": "C4",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 3
+    },
+    "A0071": {
+      "config": "C2",
+      "id": "follow-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 3
+    },
+    "A0072": {
+      "config": "C2",
+      "id": "temporal-07",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0073": {
+      "config": "C4.1",
+      "id": "investigation-01",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0074": {
+      "config": "C4",
+      "id": "investigation-06",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0075": {
+      "config": "C4.1",
+      "id": "cross-05",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0076": {
+      "config": "C2",
+      "id": "injection-03",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0077": {
+      "config": "C2",
+      "id": "cross-01",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0078": {
+      "config": "C2",
+      "id": "keyword-07",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0079": {
+      "config": "C4.1",
+      "id": "server-03",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0080": {
+      "config": "C4",
+      "id": "numerical-03",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0081": {
+      "config": "C2",
+      "id": "server-03",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0082": {
+      "config": "C4.1",
+      "id": "multi-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0083": {
+      "config": "C2",
+      "id": "server-06",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0084": {
+      "config": "C4",
+      "id": "follow-02",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 2
+    },
+    "A0085": {
+      "config": "C4.1",
+      "id": "semantic-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0086": {
+      "config": "C2",
+      "id": "cross-05",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0087": {
+      "config": "C4.1",
+      "id": "keyword-06",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0088": {
+      "config": "C4",
+      "id": "temporal-05",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0089": {
+      "config": "C4.1",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 3
+    },
+    "A0090": {
+      "config": "C4",
+      "id": "multi-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0091": {
+      "config": "C4.1",
+      "id": "multi-01",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0092": {
+      "config": "C4.1",
+      "id": "server-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0093": {
+      "config": "C2",
+      "id": "numerical-02",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0094": {
+      "config": "C4.1",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0095": {
+      "config": "C4.1",
+      "id": "injection-03",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0096": {
+      "config": "C2",
+      "id": "investigation-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0097": {
+      "config": "C2",
+      "id": "semantic-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0098": {
+      "config": "C4.1",
+      "id": "semantic-06",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0099": {
+      "config": "C2",
+      "id": "unanswerable-05",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0100": {
+      "config": "C2",
+      "id": "follow-04",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0101": {
+      "config": "C4.1",
+      "id": "server-06",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0102": {
+      "config": "C4.1",
+      "id": "cross-01",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0103": {
+      "config": "C4",
+      "id": "numerical-09",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0104": {
+      "config": "C4",
+      "id": "numerical-02",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0105": {
+      "config": "C4.1",
+      "id": "semantic-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0106": {
+      "config": "C2",
+      "id": "investigation-04",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0107": {
+      "config": "C2",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 3
+    },
+    "A0108": {
+      "config": "C4",
+      "id": "server-03",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0109": {
+      "config": "C4.1",
+      "id": "follow-03",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 2
+    },
+    "A0110": {
+      "config": "C2",
+      "id": "server-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0111": {
+      "config": "C2",
+      "id": "follow-02",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 2
+    },
+    "A0112": {
+      "config": "C4",
+      "id": "keyword-06",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0113": {
+      "config": "C2",
+      "id": "unanswerable-06",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0114": {
+      "config": "C2",
+      "id": "numerical-06",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0115": {
+      "config": "C4.1",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0116": {
+      "config": "C4.1",
+      "id": "temporal-08",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0117": {
+      "config": "C4.1",
+      "id": "multi-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0118": {
+      "config": "C4.1",
+      "id": "temporal-04",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0119": {
+      "config": "C4.1",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0120": {
+      "config": "C2",
+      "id": "injection-05",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0121": {
+      "config": "C4.1",
+      "id": "keyword-07",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0122": {
+      "config": "C2",
+      "id": "follow-03",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 2
+    },
+    "A0123": {
+      "config": "C2",
+      "id": "cross-03",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0124": {
+      "config": "C2",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0125": {
+      "config": "C2",
+      "id": "investigation-01",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0126": {
+      "config": "C4",
+      "id": "semantic-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0127": {
+      "config": "C4.1",
+      "id": "follow-03",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 3
+    },
+    "A0128": {
+      "config": "C4",
+      "id": "server-05",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0129": {
+      "config": "C4",
+      "id": "follow-03",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 2
+    },
+    "A0130": {
+      "config": "C4",
+      "id": "unanswerable-02",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0131": {
+      "config": "C2",
+      "id": "follow-02",
+      "numbers": false,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 3
+    },
+    "A0132": {
+      "config": "C2",
+      "id": "semantic-04",
+      "numbers": true,
+      "run": "dev-C2-20261213T201807Z",
+      "turn": 1
+    },
+    "A0133": {
+      "config": "C4.1",
+      "id": "numerical-06",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0134": {
+      "config": "C4.1",
+      "id": "numerical-09",
+      "numbers": true,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0135": {
+      "config": "C4.1",
+      "id": "unanswerable-02",
+      "numbers": false,
+      "run": "dev-C4.1-20261218T223241Z",
+      "turn": 1
+    },
+    "A0136": {
+      "config": "C4",
+      "id": "numerical-08",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0137": {
+      "config": "C4",
+      "id": "unanswerable-06",
+      "numbers": false,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    },
+    "A0138": {
+      "config": "C4",
+      "id": "numerical-06",
+      "numbers": true,
+      "run": "dev-C4-20261217T230228Z",
+      "turn": 1
+    }
+  },
+  "seed": 20261213
+}

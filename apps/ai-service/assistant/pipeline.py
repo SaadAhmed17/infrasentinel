@@ -1,4 +1,4 @@
-"""The new answer pipeline (R3), used only when ASSISTANT_PIPELINE=v2. The default, v1, is
+"""The new answer pipeline (R3, R4), used only when ASSISTANT_PIPELINE=v2. The default, v1, is
 rag.query_incidents, unchanged.
 
 One question:
@@ -7,10 +7,17 @@ One question:
 3. a question to decline (an action, something InfraSentinel does not record, a forecast) or one
    naming an unknown or ambiguous server gets a fixed answer, without data and without the model;
 4. otherwise ONE read-only statement runs the planned tools (assistant/tools.py) together with the
-   current assistant's similarity search over the incident index ("IncidentEmbedding");
-5. the results become evidence items (assistant/evidence.py), wrapped as untrusted data in the v2
-   prompt (assistant/prompt.py), and the model writes the answer. If the model fails, the evidence
-   is listed without it, with a notice, as v1 does.
+   hybrid search over the knowledge store (assistant/retrieval.py, R4);
+5. the tools' results become evidence items (assistant/evidence.py), the search's documents are
+   added under the size budget (assistant/context.py), and they are wrapped as untrusted data in
+   the v2 prompt (assistant/prompt.py), which asks for [E#] citations;
+6. when nothing was found (context.insufficient) the answer is a fixed sentence without the model;
+   otherwise the model writes it and assistant/answer.py removes invented citations and maps the
+   rest to their records. If the model fails, the evidence is listed without it, with a notice.
+
+search="incidents" keeps R3's search over the old incident index ("IncidentEmbedding") and its
+prompt without citations: the R3 snapshot the evaluation runs as C4-R3. The live service and C4 use
+search="hybrid", which needs the knowledge store migrated and indexed (KNOWLEDGE_STORE=1, backfill).
 
 as_of and the timezone are parameters, so the evaluation can ask every question at T_eval. Unlike
 v1, the search never returns an incident created after as_of.
@@ -25,8 +32,9 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from assistant import answer as checker
+from assistant import context, llm, retrieval, timeparse, tools
 from assistant import evidence as ev
-from assistant import llm, timeparse, tools
 from assistant.indexer import vector_literal
 from assistant.prompt import build_system_prompt_v2, build_user_prompt_v2
 from assistant.router import Catalog, Route, route
@@ -34,6 +42,7 @@ from assistant.router import Catalog, Route, route
 logger = logging.getLogger("infrasentinel.assistant")
 
 PIPELINES = ("v1", "v2")
+SEARCHES = ("hybrid", "incidents")  # R4's knowledge-store search; R3's incident search (C4-R3 only)
 CATALOG_TTL_S = 60
 SEARCH_TOP_K = 5
 MAX_UNRESOLVED, MAX_RECENT, RECENT_HOURS = 10, 20, 24  # read only for general questions, as v1 does
@@ -52,6 +61,18 @@ def default_timezone() -> str:
     name = os.getenv("ASSISTANT_TIMEZONE") or timeparse.DEFAULT_TIMEZONE
     timeparse.zone(name)  # an unknown name fails here, not halfway through a question
     return name
+
+
+def live_timezone(tz_name: str | None) -> str:
+    """The asker's timezone (R6, sent by the browser) if it is a known zone, else the service default.
+    The API already refuses an unknown name; this keeps a bad one from failing a question."""
+    if tz_name:
+        try:
+            timeparse.zone(tz_name)
+            return tz_name
+        except timeparse.TimeError:
+            pass
+    return default_timezone()
 
 
 # --- the organization's catalog, cached ------------------------------------------------------------
@@ -148,11 +169,25 @@ def fixed_answer(r: Route, catalog: Catalog) -> str | None:
     return None
 
 
+def fixed_kind(r: Route) -> str:
+    """Which kind of fixed answer fixed_answer gave, for the assistant page's style (R6). It changes
+    no answer, and the evaluation does not record it."""
+    if r.decline == "action_request":
+        return "declined"
+    if r.decline:  # not recorded, or a forecast
+        return "not_recorded"
+    return "clarify"  # an ambiguous or unknown server
+
+
 def scope_of(r: Route) -> dict:
+    """What was searched. The API saves it with the answer, and sends it back with a follow-up
+    question as previousScope (router.route): the ids are looked up again in the organization."""
     t = r.time
     return {"intents": list(r.intents), "period": t.label() if t else None, "timezone": t.tz if t else None,
             "from": t.start.isoformat() if t and t.start else None, "to": t.end.isoformat() if t else None,
-            "servers": [s.name for s in r.servers], "romanUrdu": r.roman_urdu}
+            "kind": t.kind if t else None, "phrase": t.phrase if t else None,
+            "servers": [s.name for s in r.servers], "serverIds": [s.id for s in r.servers],
+            "romanUrdu": r.roman_urdu, "followUp": r.follow_up}
 
 
 def _scope_line(r: Route) -> str:
@@ -174,21 +209,43 @@ def fallback_text(items: list[ev.Evidence], reason: str) -> str:
 
 def answer(organization_id: str, question: str, *, fetch, embed, complete, live_status,
            as_of: datetime | None = None, tz_name: str | None = None, catalog: Catalog | None = None,
-           clock=time.perf_counter) -> dict:
+           clock=time.perf_counter, search: str = "hybrid",
+           history: list[dict] | None = None, previous: dict | None = None, open_incidents: bool = True,
+           derived: bool = True) -> dict:
     """fetch(sql, params) -> rows, on the restricted role with the organization set;
     embed(text) -> list of floats; complete(messages) -> llm.Completion, raising on failure;
     live_status(content, status) -> the stored incident summary with its current status (rag).
 
-    The result holds what /rag/query returns (answer, sources, notice) and, for the evaluation,
-    the evidence items, the messages sent and whether the model was called."""
+    The result holds what /rag/query returns (answer, sources, notice; with the hybrid search also
+    citations, groundedness and insufficientEvidence) and, for the evaluation, the evidence items,
+    the messages sent and whether the model was called.
+
+    history and previous (R5, only with the hybrid search): the conversation's recent turns and the
+    previous answer's scope. A follow-up reuses that scope; the turns go into the prompt as context
+    for what the question refers to, never as evidence.
+
+    open_incidents (D45, only with the hybrid search): a general question also gets every unresolved
+    incident as a tool result, so the open ones are never left to the search's ranking. R3's search
+    covers general questions itself (search_part), so the C4-R3 snapshot never uses it; False
+    reproduces the C4 run.
+
+    derived (D46, only with the hybrid search): the calculated items for numbers the model must not
+    work out itself (tools.py): gaps between event types, an alert's value against its threshold, the
+    time beyond a threshold from the readings and the gap in metrics around a heartbeat alert, and
+    the alerts of incidents found by an IP. False reproduces the C4 and C4.1 runs."""
+    if search not in SEARCHES:
+        raise ValueError(f"unknown search {search!r}")
+    hybrid = search == "hybrid"
     started = clock()
     as_of = as_of or datetime.now(timezone.utc)
     tz = tz_name or default_timezone()
     timings: dict = {}
 
     catalog = catalog or tools.load_catalog(fetch, organization_id)
-    r = route(question, catalog, as_of, tz)
-    planned = tools.plan(r)
+    if not hybrid:
+        history, previous = None, None  # the R3 snapshot has no memory
+    r = route(question, catalog, as_of, tz, previous=previous if isinstance(previous, dict) else None)
+    planned = tools.plan(r, open_incidents=open_incidents and hybrid)
     timings["route_ms"] = _ms(clock() - started)
     result = {"pipeline": "v2", "scope": scope_of(r), "tools": planned, "sources": [], "evidence": [],
               "items": [], "messages": [], "llmCalled": False}
@@ -197,29 +254,52 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
     if fixed is not None:
         timings["total_ms"] = _ms(clock() - started)
         _log(organization_id, r, planned, timings, 0, {"provider": None, "fallback": False})
-        return {**result, "answer": fixed, "timings": timings}
+        return {**result, "answer": fixed, "answerKind": fixed_kind(r), "timings": timings}
 
     t = clock()
-    vector_text = vector_literal(embed(question))
+    # A follow-up such as "why?" means little on its own: search with the previous question too.
+    asked_before = next((m["content"] for m in reversed(history or []) if m.get("role") == "user"), None)
+    vector_text = vector_literal(embed(f"{asked_before} {question}" if r.follow_up and asked_before else question))
     timings["embed_ms"] = _ms(clock() - t)
 
     t = clock()
-    general = set(r.intents) == {"general"}
-    results = tools.run(r, organization_id, as_of, fetch, planned, extra=(search_part(vector_text, as_of, general),))
-    search = _search_rows(next((x.data for x in results if x.tool == "search"), []))
-    results = [x for x in results if x.tool != "search"]
-    timings["retrieval_ms"] = _ms(clock() - t)
+    scope_line = _scope_line(r)
+    stats: dict = {}
+    if hybrid:
+        results = tools.run(r, organization_id, as_of, fetch, planned,
+                            extra=(retrieval.part(r, vector_text, as_of),), derived=derived)
+        found = next((x.data for x in results if x.tool == "knowledge"), None) or {"docs": [], "counts": {}}
+        results = [x for x in results if x.tool != "knowledge"]
+        timings["retrieval_ms"] = _ms(clock() - t)
+        items, budget = context.select(ev.build(results, tz), found["docs"], tz)
+        stats.update(candidates=found.get("counts", {}), **{f"context_{k}": v for k, v in budget.items()})
+        search_rows = []
+        if context.insufficient(results, found, scoped=bool(r.servers or r.time)):
+            timings["total_ms"] = _ms(clock() - started)
+            stats.update(provider=None, fallback=False, insufficient=True)
+            _log(organization_id, r, planned, timings, len(items), stats)
+            result.update(answer=context.insufficient_text(scope_line), items=items, timings=timings,
+                          sources=_sources(results, [], items, found["docs"]), evidence=_evidence(items),
+                          citations=[], groundedness=None, insufficientEvidence=True, answerKind="insufficient")
+            return result
+    else:
+        general = set(r.intents) == {"general"}
+        results = tools.run(r, organization_id, as_of, fetch, planned, extra=(search_part(vector_text, as_of, general),),
+                            derived=False)  # the R3 snapshot (C4-R3) stays as it was run
+        search_rows = _search_rows(next((x.data for x in results if x.tool == "search"), []))
+        results = [x for x in results if x.tool != "search"]
+        timings["retrieval_ms"] = _ms(clock() - t)
 
-    items = ev.build(results, tz)
-    in_items = {i.source_id for i in items if i.type == ev.INCIDENT}
-    search = [row for row in search if row[0] not in in_items]
-    items += ev.search_items(search, len(items), live_status)
+        items = ev.build(results, tz)
+        in_items = {i.source_id for i in items if i.type == ev.INCIDENT}
+        search_rows = [row for row in search_rows if row[0] not in in_items]
+        items += ev.search_items(search_rows, len(items), live_status)
+        found = {"docs": []}
 
     now_text = ev.when(as_of.astimezone(timezone.utc).replace(tzinfo=None).isoformat(), tz)
-    messages = [{"role": "system", "content": build_system_prompt_v2(now_text, tz)},
-                {"role": "user", "content": build_user_prompt_v2(items, question, _scope_line(r))}]
+    messages = [{"role": "system", "content": build_system_prompt_v2(now_text, tz, cite=hybrid)},
+                {"role": "user", "content": build_user_prompt_v2(items, question, scope_line, history)}]
 
-    stats: dict = {}
     t = clock()
     notice = None
     try:
@@ -233,35 +313,64 @@ def answer(organization_id: str, question: str, *, fetch, embed, complete, live_
         stats.update(provider=llm.NoneProvider.name, fallback=True, fallback_reason=reason,
                      error=type(err).__name__)
         text, notice = fallback_text(items, reason), llm.notice(reason)
+    if hybrid:
+        if notice:
+            checked = {"citations": [], "groundedness": None, "flagged": False, "invalidCitations": [],
+                       "unsupportedNumbers": []}
+        else:
+            checked = checker.check(text, items, question, scope_line)
+            text = checked["answer"]
+        stats.update(groundedness=checked["groundedness"], citations=len(checked["citations"]),
+                     invalid_citations=len(checked["invalidCitations"]),
+                     unsupported_numbers=len(checked["unsupportedNumbers"]))
+        result.update(citations=checked["citations"], groundedness=checked["groundedness"],
+                      insufficientEvidence=False, flagged=checked["flagged"],
+                      invalidCitations=checked["invalidCitations"], unsupportedNumbers=checked["unsupportedNumbers"])
     timings["llm_ms"] = _ms(clock() - t)
     timings["total_ms"] = _ms(clock() - started)
     _log(organization_id, r, planned, timings, len(items), stats)
 
     result.update(answer=text, llmCalled=True, items=items, messages=messages, timings=timings,
-                  sources=_sources(results, search),
-                  evidence=[{"id": i.id, "type": i.type, "sourceId": i.source_id, "label": i.label,
-                             "calculated": i.calculated} for i in items])
+                  sources=_sources(results, search_rows, items, found["docs"]), evidence=_evidence(items))
     if notice:
         result["notice"] = notice
+    if any(x.status == tools.NOT_VISIBLE for x in results):  # some data asked about can't be read here
+        result["answerKind"] = "not_visible"
     return result
 
 
-def _sources(results: list[tools.ToolResult], search: list[tuple]) -> list[dict]:
-    """The incidents behind the answer, in v1's shape (the web page lists them)."""
+def _evidence(items: list[ev.Evidence]) -> list[dict]:
+    return [{"id": i.id, "type": i.type, "sourceId": i.source_id, "label": i.label, "calculated": i.calculated}
+            for i in items]
+
+
+def _sources(results: list[tools.ToolResult], search: list[tuple], items: list[ev.Evidence] = (),
+             docs: list[dict] = ()) -> list[dict]:
+    """The incidents behind the answer, in v1's shape (the web page lists them): the incidents tool's
+    rows, then the searched incidents that were sent (R3's search rows, or R4's documents that made
+    it into the evidence)."""
     sources = [{"incidentId": x["id"], "title": x["title"], "severity": x["severity"], "status": x["status"],
                 "relevance": None}
-               for res in results if res.tool == "incidents" and res.status == tools.OK
+               for res in results if res.tool in ("incidents", "open_incidents") and res.status == tools.OK
                for x in res.data.get("rows", [])]
     sources += [{"incidentId": row[0], "title": row[2], "severity": row[3], "status": row[4],
                  "relevance": None if row[5] is None else round(1 - row[5], 4)} for row in search]
+    sent = {i.source_id for i in items if i.type == ev.INCIDENT and i.source == "search"}
+    sources += [{"incidentId": d["sourceId"], "title": d["title"], "severity": d["severity"], "status": d["status"],
+                 "relevance": None if d.get("distance") is None else round(1 - d["distance"], 4)}
+                for d in docs if d["sourceType"] == "INCIDENT" and d["sourceId"] in sent]
     return sources
 
 
-PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline")
+PUBLIC_FIELDS = ("answer", "sources", "notice", "evidence", "scope", "pipeline", "citations", "groundedness",
+                 "insufficientEvidence", "model", "answerKind")
 
 
-def answer_live(organization_id: str, question: str) -> dict:
-    """/rag/query with ASSISTANT_PIPELINE=v2: the service's database, model and embedding."""
+def answer_live(organization_id: str, question: str, history: list[dict] | None = None,
+                previous: dict | None = None, tz_name: str | None = None) -> dict:
+    """/rag/query with ASSISTANT_PIPELINE=v2: the service's database, model and embedding, in the
+    asker's timezone when it is a known zone (live_timezone). The evaluation calls answer() itself,
+    with each question's own timezone, so this never applies to it."""
     import rag  # loads the embedding model; imported here so this module stays light
     from assistant import db
 
@@ -271,9 +380,12 @@ def answer_live(organization_id: str, question: str) -> dict:
         return db.fetch_all(url, organization_id, sql, params, scoped=scoped)
 
     catalog = catalog_for((url, organization_id), organization_id, fetch)
-    out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text,
-                 complete=llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL).complete,
-                 live_status=rag.with_live_status, catalog=catalog)
+    provider = llm.GroqProvider(rag.get_groq_client, rag.GROQ_MODEL)
+    out = answer(organization_id, question, fetch=fetch, embed=rag.embed_text, complete=provider.complete,
+                 live_status=rag.with_live_status, catalog=catalog, history=history, previous=previous,
+                 tz_name=live_timezone(tz_name))
+    if out.get("llmCalled") and "notice" not in out:
+        out["model"] = llm.describe(provider)  # which model wrote the answer (shown on the assistant page)
     return {k: out[k] for k in PUBLIC_FIELDS if k in out}
 
 

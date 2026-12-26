@@ -662,6 +662,11 @@ describe('SIEM detection engine (SIEM / INC)', () => {
 
       await engine.evaluateRules();
 
+      // The organization comes from the server record, so the AI service reads only its metrics.
+      expect(anomaly.getAnomalyScore).toHaveBeenCalledWith(
+        A.server.id,
+        A.org.id,
+      );
       const [alert] = await alertsOf(rule);
       expect(alert.details).toMatchObject({
         reconstructionError: 0.42,
@@ -700,7 +705,10 @@ describe('SIEM detection engine (SIEM / INC)', () => {
 
       await engine.evaluateRules();
 
-      expect(anomaly.getAnomalyScore).not.toHaveBeenCalledWith(A.server.id);
+      expect(anomaly.getAnomalyScore).not.toHaveBeenCalledWith(
+        A.server.id,
+        expect.anything(),
+      );
       await expect(alertsOf(rule)).resolves.toHaveLength(0);
     });
   });

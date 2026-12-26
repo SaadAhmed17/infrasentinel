@@ -40,19 +40,31 @@ describe('AnomalyService (AI service client)', () => {
       windowSize: 20,
     });
 
-    await expect(service.getAnomalyScore('s1')).resolves.toMatchObject({
-      isAnomaly: false,
-    });
+    await expect(service.getAnomalyScore('s1', 'org-1')).resolves.toMatchObject(
+      {
+        isAnomaly: false,
+      },
+    );
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringMatching(/\/anomaly-score\/s1$/),
+      expect.stringMatching(/\/anomaly-score\/s1\?organizationId=org-1$/),
       expect.anything(),
     );
+  });
+
+  it('sends the organization as an encoded query value, so it cannot change the path or add parameters', async () => {
+    reply(200, { error: 'No trained model exists for server' });
+
+    await service.getAnomalyScore('s/1', 'org&x=1');
+
+    const sent = new URL((fetchSpy.mock.calls as [string][])[0][0]);
+    expect(sent.pathname).toBe('/anomaly-score/s%2F1');
+    expect([...sent.searchParams]).toEqual([['organizationId', 'org&x=1']]);
   });
 
   it('sends the shared secret so the AI service accepts the call', async () => {
     reply(200, { error: 'No trained model exists for server s1' });
 
-    await service.getAnomalyScore('s1');
+    await service.getAnomalyScore('s1', 'org-1');
 
     const init = (fetchSpy.mock.calls as [string, RequestInit][])[0][1];
     expect(new Headers(init.headers).get('x-internal-secret')).toBe(
@@ -64,7 +76,7 @@ describe('AnomalyService (AI service client)', () => {
     delete process.env.AI_SERVICE_SHARED_SECRET;
     reply(200, { error: 'No trained model exists for server s1' });
 
-    await service.getAnomalyScore('s1');
+    await service.getAnomalyScore('s1', 'org-1');
 
     const init = (fetchSpy.mock.calls as [string, RequestInit][])[0][1];
     expect(new Headers(init.headers).has('x-internal-secret')).toBe(false);
@@ -73,19 +85,19 @@ describe('AnomalyService (AI service client)', () => {
   it('returns null (never throws) when no model exists for the server', async () => {
     reply(200, { error: 'No trained model exists for server s1' });
 
-    await expect(service.getAnomalyScore('s1')).resolves.toBeNull();
+    await expect(service.getAnomalyScore('s1', 'org-1')).resolves.toBeNull();
   });
 
   it('returns null when the AI service responds with an HTTP error', async () => {
     reply(500, { detail: 'boom' });
 
-    await expect(service.getAnomalyScore('s1')).resolves.toBeNull();
+    await expect(service.getAnomalyScore('s1', 'org-1')).resolves.toBeNull();
   });
 
   it('returns null when the AI service is unreachable', async () => {
     fetchSpy.mockRejectedValue(new TypeError('fetch failed'));
 
-    await expect(service.getAnomalyScore('s1')).resolves.toBeNull();
+    await expect(service.getAnomalyScore('s1', 'org-1')).resolves.toBeNull();
   });
 
   it('gives up within 5 seconds when the AI service hangs (DEF-26: the rule engine must not stall)', async () => {
@@ -102,7 +114,7 @@ describe('AnomalyService (AI service client)', () => {
     );
 
     const outcome = await Promise.race([
-      service.getAnomalyScore('s1').then(() => 'settled'),
+      service.getAnomalyScore('s1', 'org-1').then(() => 'settled'),
       new Promise((resolve) =>
         setTimeout(() => resolve('still waiting'), 5500).unref(),
       ),

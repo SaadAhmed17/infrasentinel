@@ -1,7 +1,7 @@
 """Read-only database tools of the new pipeline (R3): incidents, events, metrics, server status and
 rules, plus the organization's catalog of servers and rules for the router.
 
-Safety (D38):
+Safety (D42):
 - Every tool is a fixed SQL template written here. Values from the question (server ids, IPs,
   usernames, times, statuses) are only ever psycopg2 parameters; column names come only from the
   fixed maps below. There is no text-to-SQL and the LLM never chooses a tool.
@@ -14,9 +14,20 @@ Safety (D38):
 
 Numbers come from SQL: counts, averages, maxima, gaps and durations are computed here, and the
 model is told to copy them, not to calculate (assistant/prompt.py).
+
+Calculated items of D46 (derived=True; configuration C4.2), in the same statement:
+- events: the gap at each change of event type on a server (the last event of one type, the next of
+  another), the newest CHANGE_LIMIT;
+- an incident's alerts: the alert's value against its threshold; for a metric-threshold alert, the
+  peak and the time the server's readings were really beyond the threshold; for a heartbeat alert,
+  the gap in the server's metrics around it (an estimate of the down time: no heartbeat history is
+  kept);
+- incidents found by an IP get their alert details.
+A value is compared only when the alert holds a JSON number, so other text can never break the
+statement, and metrics are read only for a server of the organization.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 import psycopg2
@@ -40,6 +51,9 @@ METRICS_NOW = timedelta(minutes=10)
 METRICS_MAX = timedelta(days=31)
 GAP_SECONDS = 60  # no reading for longer than this is a gap (a server is OFFLINE after 60 s)
 STALE_STATUS_SECONDS = 90  # ONLINE with an older heartbeat: the status is not being updated
+CHANGE_LIMIT = 3  # gaps between event types sent (D46)
+BEYOND_BEFORE = timedelta(minutes=10)  # readings read before an alert, besides the rule's duration (D46)
+BEYOND_LONGEST = timedelta(hours=6)  # readings read after an alert, at most (D46)
 
 # Metric fields (router) to "Metric" columns. Never built from user text.
 METRIC_COLUMNS = {
@@ -201,18 +215,73 @@ _INCIDENT_ROW = """json_build_object('id', i.id, 'title', i.title, 'severity', i
             WHERE a."incidentId" = i.id))"""
 
 
-def _incidents_part(route: Route, as_of: datetime, with_events: bool) -> _Part:
+def _list_fields(sel: str) -> list[str]:
+    """The exact count, the count per status and the newest ROW_LIMIT rows of an incident selection."""
+    return [
+        f"'total', (SELECT count(*) FROM {sel})",
+        ("'byStatus', (SELECT coalesce(json_object_agg(status, n), '{}') FROM "
+         f"(SELECT status::text, count(*) n FROM {sel} GROUP BY 1) x)"),
+        (f"'rows', (SELECT coalesce(json_agg({_INCIDENT_ROW} ORDER BY i.\"createdAt\" DESC), '[]') FROM "
+         f"(SELECT * FROM {sel} ORDER BY \"createdAt\" DESC LIMIT {ROW_LIMIT}) i)"),
+    ]
+
+
+def _number(key: str) -> str:
+    """An alert detail as a float, only when it is a JSON number (otherwise NULL, never an error)."""
+    return f"CASE WHEN jsonb_typeof(a.details->'{key}') = 'number' THEN (a.details->>'{key}')::float8 END"
+
+
+_METRIC_VALUE = ("CASE r.\"metricField\"::text "
+                 + " ".join(f"WHEN '{field}' THEN m.\"{column}\"::float8" for field, column in METRIC_COLUMNS.items())
+                 + " END")
+
+# Per alert (D46): the numbers the calculated fields use. own: the alert's server is the organization's.
+_ALERT_NUMBERS = f"""LEFT JOIN LATERAL (SELECT
+      coalesce({_number('value')}, {_number('reconstructionError')}) AS v,
+      CASE WHEN {_number('value')} IS NOT NULL THEN 'value'
+           WHEN {_number('reconstructionError')} IS NOT NULL THEN 'reconstructionError' END AS field,
+      {_number('threshold')} AS th,
+      coalesce({_number('threshold')}, r.threshold) AS limit_,
+      coalesce(r.operator::text, 'GREATER_THAN') AS op,
+      coalesce(s."organizationId" = %(org)s, false) AS own,
+      a."createdAt" - make_interval(secs => r."durationSeconds") - %(in_before)s AS w_from,
+      least(coalesce(i."resolvedAt", %(in_asof)s), a."createdAt" + %(in_longest)s, %(in_asof)s) AS w_to) n ON true"""
+
+_ALERT_CALCULATED = f""",
+  'margin', CASE WHEN n.v IS NOT NULL AND n.th IS NOT NULL THEN json_build_object(
+      'field', n.field, 'value', n.v, 'threshold', n.th, 'difference', n.v - n.th,
+      'ratio', CASE WHEN n.th <> 0 THEN round((n.v / n.th)::numeric, 2) END, 'operator', r.operator) END,
+  'beyond', CASE WHEN r."ruleType" = 'METRIC_THRESHOLD' AND r."metricField" IS NOT NULL AND n.own THEN (
+      SELECT json_build_object('metric', r."metricField", 'operator', n.op, 'threshold', n.limit_,
+        'from', n.w_from, 'to', n.w_to, 'readings', count(*),
+        'peak', round((CASE WHEN n.op = 'LESS_THAN' THEN min(z.v) ELSE max(z.v) END)::numeric, 2),
+        'minutes', round(coalesce(sum(extract(epoch FROM z.nxt - z.t))
+                                  FILTER (WHERE z.beyond AND z.nxt - z.t <= %(in_gap)s), 0)::numeric / 60, 1),
+        'firstBeyond', min(z.t) FILTER (WHERE z.beyond), 'lastBeyond', max(z.t) FILTER (WHERE z.beyond))
+      FROM (SELECT m."timestamp" AS t, {_METRIC_VALUE} AS v,
+                   CASE WHEN n.op = 'LESS_THAN' THEN {_METRIC_VALUE} < n.limit_ ELSE {_METRIC_VALUE} > n.limit_ END
+                     AS beyond,
+                   lead(m."timestamp") OVER (ORDER BY m."timestamp") AS nxt
+            FROM "Metric" m WHERE m."serverId" = a."serverId"
+              AND m."timestamp" >= n.w_from AND m."timestamp" <= n.w_to) z) END,
+  'metricGap', CASE WHEN r."ruleType" = 'HEARTBEAT_MISSING' AND n.own THEN (
+      SELECT json_build_object('lastBefore', g.last_before, 'firstAfter', g.first_after,
+        'minutes', CASE WHEN g.last_before IS NOT NULL THEN round(
+            (extract(epoch FROM coalesce(g.first_after, %(in_asof)s) - g.last_before) / 60)::numeric, 1) END,
+        'ongoing', g.first_after IS NULL)
+      FROM (SELECT (SELECT max(m."timestamp") FROM "Metric" m
+                    WHERE m."serverId" = a."serverId" AND m."timestamp" <= a."createdAt") AS last_before,
+                   (SELECT min(m."timestamp") FROM "Metric" m WHERE m."serverId" = a."serverId"
+                      AND m."timestamp" > a."createdAt" AND m."timestamp" <= %(in_asof)s) AS first_after) g) END"""
+
+
+def _incidents_part(route: Route, as_of: datetime, with_events: bool, derived: bool = True) -> _Part:
     where, params, scope = _incident_filters(route, as_of, "in_")
     stats = "incident_stats" in route.intents
-    detail = "incident_detail" in route.intents
+    asked_detail = "incident_detail" in route.intents
+    detail = asked_detail or (derived and bool(route.ips))  # D46: an IP's incidents get their alerts
     ctes = [f"in_sel AS (SELECT i.* FROM \"Incident\" i WHERE {where})"]
-    fields = [
-        "'total', (SELECT count(*) FROM in_sel)",
-        ("'byStatus', (SELECT coalesce(json_object_agg(status, n), '{}') FROM "
-         "(SELECT status::text, count(*) n FROM in_sel GROUP BY 1) x)"),
-        (f"'rows', (SELECT coalesce(json_agg({_INCIDENT_ROW} ORDER BY i.\"createdAt\" DESC), '[]') FROM "
-         f"(SELECT * FROM in_sel ORDER BY \"createdAt\" DESC LIMIT {ROW_LIMIT}) i)"),
-    ]
+    fields = _list_fields("in_sel")
     if stats:
         params["in_tz"] = route.time.tz if route.time is not None else "Asia/Karachi"
         for name, key, join in (
@@ -226,7 +295,7 @@ def _incidents_part(route: Route, as_of: datetime, with_events: bool) -> _Part:
                 f"ORDER BY 2 DESC, 1 LIMIT {GROUP_LIMIT if name != 'byDay' else 31}) x)")
     if detail:
         events = ""
-        if with_events:
+        if with_events and asked_detail:
             params["in_ctx"] = EVENT_CONTEXT
             events = f""",
             'events', (SELECT coalesce(json_agg(e ORDER BY e."time"), '[]') FROM (
@@ -240,22 +309,63 @@ def _incidents_part(route: Route, as_of: datetime, with_events: bool) -> _Part:
                 AND e."createdAt" BETWEEN i."createdAt" - %(in_ctx)s AND i."createdAt" + %(in_ctx)s
                 AND e."createdAt" <= %(in_asof)s
               ORDER BY e."createdAt" DESC LIMIT {DETAIL_EVENTS}) e)"""
+        calculated, numbers = "", ""
+        if derived:
+            calculated, numbers = _ALERT_CALCULATED, " " + _ALERT_NUMBERS
+            params.update(in_asof=_naive(as_of), in_before=BEYOND_BEFORE, in_longest=BEYOND_LONGEST,
+                          in_gap=timedelta(seconds=GAP_SECONDS))
         fields.append(
             "'detail', (SELECT coalesce(json_agg(json_build_object("
             "'incident', " + _INCIDENT_ROW + ","
             "'alerts', (SELECT coalesce(json_agg(json_build_object('id', a.id, 'time', a.\"createdAt\", "
-            "'rule', r.name, 'ruleType', r.\"ruleType\", 'server', s.name, 'details', a.details) "
+            "'rule', r.name, 'ruleType', r.\"ruleType\", 'server', s.name, 'details', a.details" + calculated + ") "
             "ORDER BY a.\"createdAt\"), '[]') FROM \"Alert\" a JOIN \"Rule\" r ON r.id = a.\"ruleId\" "
-            "LEFT JOIN \"Server\" s ON s.id = a.\"serverId\" WHERE a.\"incidentId\" = i.id)"
+            "LEFT JOIN \"Server\" s ON s.id = a.\"serverId\"" + numbers + " WHERE a.\"incidentId\" = i.id)"
             + events + ") ORDER BY i.\"createdAt\" DESC), '[]') FROM "
             f"(SELECT * FROM in_sel ORDER BY \"createdAt\" DESC LIMIT {DETAIL_INCIDENTS}) i)")
-    return _Part("incidents", "json_build_object(" + ", ".join(fields) + ")", params, ctes, uses_events=detail,
+    return _Part("incidents", "json_build_object(" + ", ".join(fields) + ")", params, ctes, uses_events=asked_detail,
+                 scope=scope)
+
+
+UNRESOLVED = ("OPEN", "INVESTIGATING")
+
+
+def _open_incidents_part(route: Route, as_of: datetime) -> _Part:
+    """Every unresolved incident at the question time, of any age (D45): a general question (no
+    specific rule matched) would otherwise see the open incidents only if the search ranked them
+    high. The same filters, organization check and statement as the incidents tool, with the status
+    fixed to OPEN or INVESTIGATING; a server named in the question still narrows it."""
+    where, params, scope = _incident_filters(replace(route, statuses=list(UNRESOLVED)), as_of, "oi_")
+    scope["asked"] = "unresolved incidents at the question time (any period)"
+    ctes = [f"oi_sel AS (SELECT i.* FROM \"Incident\" i WHERE {where})"]
+    return _Part("open_incidents", "json_build_object(" + ", ".join(_list_fields("oi_sel")) + ")", params, ctes,
                  scope=scope)
 
 
 # --- events -----------------------------------------------------------------------------------------
 
-def _events_part(route: Route, as_of: datetime) -> _Part:
+# D46: at each change of event type on a server, the last event of one type and the next of another.
+_EVENT_CHANGES = f"""'changes', (SELECT coalesce(json_agg(json_build_object(
+      'fromId', x.prev_id, 'fromType', x.prev_type, 'fromTime', x.prev_time, 'fromUser', x.prev_user,
+      'fromIp', x.prev_ip, 'toId', x.id, 'toType', x."eventType", 'toTime', x."createdAt", 'toUser', x.who,
+      'toIp', x.ip, 'server', sv.name,
+      'seconds', floor(extract(epoch FROM x."createdAt" - x.prev_time))::bigint,
+      'minutes', round((extract(epoch FROM x."createdAt" - x.prev_time) / 60)::numeric, 1))
+      ORDER BY x."createdAt" DESC), '[]')
+    FROM (SELECT * FROM (
+            SELECT ev.id, ev."createdAt", ev."eventType", ev.metadata->>'serverId' AS server_id,
+                   coalesce(ev.metadata->>'username', ev.metadata->>'email') AS who, ev.metadata->>'ipAddress' AS ip,
+                   lag(ev.id) OVER w AS prev_id, lag(ev."eventType") OVER w AS prev_type,
+                   lag(ev."createdAt") OVER w AS prev_time,
+                   lag(coalesce(ev.metadata->>'username', ev.metadata->>'email')) OVER w AS prev_user,
+                   lag(ev.metadata->>'ipAddress') OVER w AS prev_ip
+            FROM ev WINDOW w AS (PARTITION BY ev.metadata->>'serverId' ORDER BY ev."createdAt", ev.id)) y
+          WHERE y.prev_type IS NOT NULL AND y.prev_type <> y."eventType"
+          ORDER BY y."createdAt" DESC LIMIT {CHANGE_LIMIT}) x
+    LEFT JOIN "Server" sv ON sv.id = x.server_id AND sv."organizationId" = %(org)s)"""
+
+
+def _events_part(route: Route, as_of: datetime, derived: bool = True) -> _Part:
     selective = bool(route.ips or route.usernames)
     start, end, scope = _window(route, as_of, EVENTS_DEFAULT, EVENTS_MAX_FILTERED if selective else EVENTS_MAX,
                                 now_window=timedelta(hours=1))
@@ -289,7 +399,8 @@ def _events_part(route: Route, as_of: datetime) -> _Part:
             + "ev.metadata->>'ipAddress' AS ip, ev.metadata->>'outcome' AS outcome, "
             + f"left(ev.metadata->>'command', {COMMAND_CHARS}) AS command, "
             + "ev.metadata->>'method' AS method, ev.metadata->>'path' AS path "
-            + f"FROM ev {server_join} ORDER BY ev.\"createdAt\" DESC LIMIT {ROW_LIMIT}) x))")
+            + f"FROM ev {server_join} ORDER BY ev.\"createdAt\" DESC LIMIT {ROW_LIMIT}) x)"
+            + (", " + _EVENT_CHANGES if derived else "") + ")")
     scope.update(types=types, usernames=route.usernames, ips=route.ips, servers=[s.name for s in route.servers])
     return _Part("events", expr, params, [cte], uses_events=True, scope=scope)
 
@@ -389,14 +500,17 @@ def _rules_part(route: Route) -> _Part:
 
 # --- planning and running -----------------------------------------------------------------------------
 
-def plan(route: Route) -> list[str]:
-    """The tools a route needs, in evidence order."""
+def plan(route: Route, open_incidents: bool = True) -> list[str]:
+    """The tools a route needs, in evidence order. open_incidents: a general route also lists every
+    unresolved incident (D45); off only to reproduce the C4 run, which predates it."""
     if route.decline or route.ambiguous or (route.unknown_servers and not route.servers):
         return []
     tools = []
     intents = set(route.intents)
     if "server_status" in intents or intents == {"general"}:
         tools.append("server_status")
+    if open_incidents and intents == {"general"}:
+        tools.append("open_incidents")
     if intents & {"incident_list", "incident_stats", "incident_detail"}:
         tools.append("incidents")
     if "security_events" in intents:
@@ -409,14 +523,17 @@ def plan(route: Route) -> list[str]:
 
 
 def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_events: bool = True,
-          extra: tuple[_Part, ...] = ()) -> tuple[str, dict, list[_Part]]:
-    """One statement for the tools, plus any extra parts (the pipeline's incident search)."""
+          extra: tuple[_Part, ...] = (), derived: bool = True) -> tuple[str, dict, list[_Part]]:
+    """One statement for the tools, plus any extra parts (the pipeline's incident search).
+    derived: the calculated items of D46; False reproduces C4 and C4.1, which predate them."""
     parts = []
     for name in tools:
         if name == "incidents":
-            parts.append(_incidents_part(route, as_of, with_events))
+            parts.append(_incidents_part(route, as_of, with_events, derived))
+        elif name == "open_incidents":
+            parts.append(_open_incidents_part(route, as_of))
         elif name == "events" and with_events:
-            parts.append(_events_part(route, as_of))
+            parts.append(_events_part(route, as_of, derived))
         elif name == "metrics":
             parts.append(_metrics_part(route, as_of))
         elif name == "server_status":
@@ -435,26 +552,27 @@ def build(route: Route, org_id: str, as_of: datetime, tools: list[str], with_eve
 
 
 def run(route: Route, org_id: str, as_of: datetime, fetch, tools: list[str] | None = None,
-        extra: tuple[_Part, ...] = ()) -> list[ToolResult]:
+        extra: tuple[_Part, ...] = (), derived: bool = True) -> list[ToolResult]:
     """Run the planned tools in one statement. fetch(sql, params) -> rows, on the restricted role with
     the organization set (pipeline) or a test connection. If the role may not read "Event" (a
     database without the R2 grant), the statement is sent again without the event parts, and those
     results say "not visible" instead of failing the question.
-    Extra parts ride in the same statement; their results come back as ToolResult(name, "ok", {}, data)."""
+    Extra parts ride in the same statement; their results come back as ToolResult(name, "ok", {}, data).
+    derived: the calculated items of D46 (build)."""
     tools = plan(route) if tools is None else tools
     if not tools and not extra:
         return []
     if as_of.tzinfo is None:
         raise ValueError("as_of must be timezone-aware")
     events_visible = True
-    sql, params, parts = build(route, org_id, as_of, tools, extra=extra)
+    sql, params, parts = build(route, org_id, as_of, tools, extra=extra, derived=derived)
     try:
         data = fetch(sql, params)[0][0]
     except psycopg2.errors.InsufficientPrivilege:
         if not any(p.uses_events for p in parts):
             raise
         events_visible = False
-        sql, params, parts = build(route, org_id, as_of, tools, with_events=False, extra=extra)
+        sql, params, parts = build(route, org_id, as_of, tools, with_events=False, extra=extra, derived=derived)
         data = fetch(sql, params)[0][0] if parts else {}
     extra_names = {p.name for p in extra}
     results = [ToolResult(p.name, OK, {}, data.get(p.name)) if p.name in extra_names
@@ -465,7 +583,7 @@ def run(route: Route, org_id: str, as_of: datetime, fetch, tools: list[str] | No
 
 
 def _result(name: str, scope: dict, data) -> ToolResult:
-    if name in ("incidents", "events"):
+    if name in ("incidents", "open_incidents", "events"):
         status = OK if data["total"] else NONE_FOUND
     elif name == "metrics":
         status = OK if any(s["readings"] for s in data) else (NO_READINGS if data else NONE_FOUND)

@@ -8,6 +8,9 @@
  * It must pass before and after row-level security is enabled. Each run creates two fresh test
  * organizations through the API (plus alerts and incidents through the trusted connection, since
  * only the rule engine creates those) and deletes everything it created at the end.
+ *
+ * The assistant-conversation cases need migration 20261216120000_add_assistant_conversations on
+ * the branch; their restricted-role checks run only when .env.rls-test has the restricted role.
  */
 import { Test } from '@nestjs/testing';
 import { ValidationPipe } from '@nestjs/common';
@@ -18,7 +21,7 @@ import {
 import request from 'supertest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { AppModule } from '../src/app.module';
 
@@ -75,8 +78,14 @@ function startFakeAiService(): Promise<string> {
       }
       aiRequests.push({ path: req.url ?? '', body });
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      // The scope names the asking organization, so a follow-up shows whose scope it was given.
       res.end(
-        JSON.stringify({ answer: 'fake answer', sources: [], indexed: 0 }),
+        JSON.stringify({
+          answer: 'fake answer',
+          sources: [],
+          indexed: 0,
+          scope: { serverIds: [`scope-of-${String(body.organizationId)}`] },
+        }),
       );
     });
   });
@@ -387,5 +396,234 @@ describe('assistant', () => {
     const sent = aiRequests.filter((r) => r.path.startsWith('/rag/'));
     expect(sent.map((r) => r.path)).toEqual(['/rag/query', '/rag/reindex']);
     expect(sent.every((r) => r.body.organizationId === A.orgId)).toBe(true);
+  });
+});
+
+describe('assistant conversations', () => {
+  const conv = { A: '', B: '' };
+  const ask = (org: Org, body: Record<string, unknown>, token = org.token) =>
+    request(server())
+      .post('/rag/query')
+      .set({ Authorization: `Bearer ${token}` })
+      .send(body);
+  const queries = () => aiRequests.filter((r) => r.path === '/rag/query');
+
+  beforeAll(async () => {
+    for (const org of [A, B]) {
+      const res = await ask(org, {
+        question: `What happened to ${org.label}?`,
+      }).expect(201);
+      conv[org.label as 'A' | 'B'] = (
+        res.body as { conversationId: string }
+      ).conversationId;
+    }
+  });
+
+  it('each question is saved in a conversation of the asking organization and user', async () => {
+    for (const org of [A, B]) {
+      const id = conv[org.label as 'A' | 'B'];
+      expect(id).toMatch(/^[0-9a-f-]{36}$/);
+      const saved = await system.assistantConversation.findUniqueOrThrow({
+        where: { id },
+        include: { messages: true },
+      });
+      expect(saved.organizationId).toBe(org.orgId);
+      expect(saved.userId).toBe(org.userId);
+      expect(saved.messages.map((m) => m.organizationId)).toEqual([
+        org.orgId,
+        org.orgId,
+      ]);
+    }
+  });
+
+  it("my list shows only my conversations, and another org's can't be opened, continued or deleted", async () => {
+    const list = await get(A, '/rag/conversations').expect(200);
+    const ids = (list.body as { id: string }[]).map((c) => c.id);
+    expect(ids).toContain(conv.A);
+    expect(ids).not.toContain(conv.B);
+
+    await get(A, `/rag/conversations/${conv.B}`).expect(404);
+    const before = queries().length;
+    await ask(A, { question: 'And then?', conversationId: conv.B }).expect(404);
+    expect(queries().length).toBe(before); // refused before the AI service was asked
+    await del(A, `/rag/conversations/${conv.B}`).expect(404);
+
+    expect(
+      await system.assistantMessage.count({
+        where: { conversationId: conv.B },
+      }),
+    ).toBe(2);
+  });
+
+  it("another user of my own organization can't see, continue or delete my conversation", async () => {
+    const invitation = await system.invitation.findFirstOrThrow({
+      where: { organizationId: A.orgId, status: 'PENDING' },
+    });
+    const accepted = await request(server())
+      .post('/auth/accept-invitation')
+      .send({ token: invitation.token, password: 'cross-tenant-test-2' })
+      .expect(200);
+    const colleague = (accepted.body as { accessToken: string }).accessToken;
+    expect(claims(colleague).organizationId).toBe(A.orgId);
+    const asColleague = { Authorization: `Bearer ${colleague}` };
+
+    const list = await request(server())
+      .get('/rag/conversations')
+      .set(asColleague)
+      .expect(200);
+    expect(list.body).toEqual([]);
+    await request(server())
+      .get(`/rag/conversations/${conv.A}`)
+      .set(asColleague)
+      .expect(404);
+    await ask(
+      A,
+      { question: 'And then?', conversationId: conv.A },
+      colleague,
+    ).expect(404);
+    await request(server())
+      .delete(`/rag/conversations/${conv.A}`)
+      .set(asColleague)
+      .expect(404);
+    expect(
+      await system.assistantConversation.count({ where: { id: conv.A } }),
+    ).toBe(1);
+  });
+
+  it('a follow-up gets only my own history and scope; history, scope and organization in the body are ignored', async () => {
+    aiRequests.length = 0;
+    await ask(A, {
+      question: 'Is it back?',
+      conversationId: conv.A,
+      organizationId: B.orgId,
+      history: [{ role: 'user', content: `asked by B ${runId}` }],
+      previousScope: { serverIds: [B.serverId] },
+    }).expect(201);
+
+    const [sent] = queries();
+    expect(sent.body.organizationId).toBe(A.orgId);
+    expect(sent.body.previousScope).toEqual({
+      serverIds: [`scope-of-${A.orgId}`],
+    });
+    const history = sent.body.history as { role: string; content: string }[];
+    expect(history.map((m) => m.content)).toEqual([
+      'What happened to A?',
+      'fake answer',
+    ]);
+    expect(JSON.stringify(sent.body)).not.toContain(B.serverId);
+  });
+
+  describe('in the database, as the restricted role', () => {
+    const restrictedIt =
+      process.env.CROSS_TENANT_RESTRICTED_ROLE === '1' ? it : it.skip;
+    let restricted: PrismaClient;
+
+    beforeAll(() => {
+      restricted = new PrismaClient({
+        datasourceUrl: process.env.DATABASE_URL,
+      });
+    });
+
+    afterAll(async () => {
+      await restricted.$disconnect();
+    });
+
+    /** One statement as the restricted role, with the organization set for that transaction only. */
+    async function asOrg<T>(
+      orgId: string | null,
+      run: (c: PrismaClient) => Prisma.PrismaPromise<T>,
+    ): Promise<T> {
+      if (orgId === null) return run(restricted);
+      const [, result] = await restricted.$transaction([
+        restricted.$executeRaw`SELECT set_config('app.current_org_id', ${orgId}, true)`,
+        run(restricted),
+      ]);
+      return result;
+    }
+
+    restrictedIt(
+      'an organization sees only its own conversations and messages; with none set, nothing',
+      async () => {
+        const convs = await asOrg<{ organizationId: string }[]>(
+          A.orgId,
+          (c) =>
+            c.$queryRaw`SELECT DISTINCT "organizationId" FROM "AssistantConversation"`,
+        );
+        expect(convs).toEqual([{ organizationId: A.orgId }]);
+        const msgs = await asOrg<{ organizationId: string }[]>(
+          A.orgId,
+          (c) =>
+            c.$queryRaw`SELECT DISTINCT "organizationId" FROM "AssistantMessage"`,
+        );
+        expect(msgs).toEqual([{ organizationId: A.orgId }]);
+        const none = await asOrg<{ n: number }[]>(
+          null,
+          (c) =>
+            c.$queryRaw`SELECT (SELECT count(*) FROM "AssistantConversation")::int
+              + (SELECT count(*) FROM "AssistantMessage")::int AS n`,
+        );
+        expect(none).toEqual([{ n: 0 }]);
+      },
+    );
+
+    restrictedIt(
+      "another organization's conversation can't be created, changed or deleted",
+      async () => {
+        await expect(
+          asOrg(
+            A.orgId,
+            (c) => c.$executeRaw`INSERT INTO "AssistantConversation"
+              ("id", "organizationId", "userId", "title", "updatedAt")
+              VALUES (gen_random_uuid()::text, ${B.orgId}, ${B.userId}, 'x', now())`,
+          ),
+        ).rejects.toThrow(/row-level security/);
+        expect(
+          await asOrg(
+            A.orgId,
+            (c) => c.$executeRaw`UPDATE "AssistantConversation"
+              SET "title" = 'taken' WHERE "id" = ${conv.B}`,
+          ),
+        ).toBe(0);
+        expect(
+          await asOrg(
+            A.orgId,
+            (c) =>
+              c.$executeRaw`DELETE FROM "AssistantConversation" WHERE "id" = ${conv.B}`,
+          ),
+        ).toBe(0);
+        const b = await system.assistantConversation.findUniqueOrThrow({
+          where: { id: conv.B },
+        });
+        expect(b.title).toBe('What happened to B?');
+      },
+    );
+
+    restrictedIt(
+      "a message can't point at another organization's conversation, and messages are never edited",
+      async () => {
+        // Labelled with the caller's organization, the row passes the policy, but the two-column
+        // key finds no conversation with that id in that organization.
+        await expect(
+          asOrg(
+            A.orgId,
+            (c) => c.$executeRaw`INSERT INTO "AssistantMessage"
+              ("id", "conversationId", "organizationId", "role", "content")
+              VALUES (gen_random_uuid()::text, ${conv.B}, ${A.orgId}, 'user', 'x')`,
+          ),
+        ).rejects.toThrow(/foreign key/);
+        await expect(
+          asOrg(
+            A.orgId,
+            (c) =>
+              c.$executeRaw`UPDATE "AssistantMessage" SET "content" = 'changed'`,
+          ),
+        ).rejects.toThrow(/permission denied/);
+        expect(
+          await system.assistantMessage.count({
+            where: { conversationId: conv.B },
+          }),
+        ).toBe(2);
+      },
+    );
   });
 });

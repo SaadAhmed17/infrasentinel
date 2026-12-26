@@ -264,3 +264,94 @@ def test_router_accuracy_on_the_dev_labels_meets_the_targets():
     n = len(data["labels"])
     for key, target in data["targets"].items():
         assert scores[key] / n >= target, (key, scores, misses)
+
+
+# --- follow-up questions (R5) ----------------------------------------------------------------------
+
+def previous_scope(question: str) -> dict:
+    """The scope the pipeline saves with an answer (pipeline.scope_of), as the API sends it back."""
+    from assistant.pipeline import scope_of
+    return json.loads(json.dumps(scope_of(r(question))))
+
+
+def follow(question: str, previous: dict, catalog: Catalog = CATALOG):
+    return route(question, catalog, AS_OF, PK, previous=previous)
+
+
+def test_a_follow_up_reuses_the_previous_servers_period_and_intents():
+    before = previous_scope("What incidents happened on InfraServer01 yesterday?")
+    after = follow("Why?", before)
+    assert after.follow_up and [s.id for s in after.servers] == ["s1"]
+    assert (after.time.start, after.time.end) == (pkt(13), pkt(14))
+    assert after.time.label() == r("What incidents happened on InfraServer01 yesterday?").time.label()
+    assert "incident_list" in after.intents
+
+
+def test_a_continuation_that_names_a_server_or_a_period_keeps_the_other():
+    before = previous_scope("What incidents happened on InfraServer01 yesterday?")
+    other_server = follow("And InfraServer02?", before)
+    assert [s.id for s in other_server.servers] == ["s2"] and other_server.time.start == pkt(13)
+    other_day = follow("What about today?", before)
+    assert [s.id for s in other_day.servers] == ["s1"] and other_day.time.start == pkt(14)
+
+
+def test_a_question_with_its_own_server_and_time_is_not_a_follow_up():
+    after = follow("Did InfraServer02 have incidents today?", previous_scope("What happened on InfraServer01 yesterday?"))
+    assert not after.follow_up and [s.id for s in after.servers] == ["s2"] and after.time.start == pkt(14)
+
+
+@pytest.mark.parametrize("question", [
+    "Have there been any SSH brute-force attacks?", "Which servers are not sending heartbeats right now?",
+    "Summarize the LSTM anomaly detections from today.",
+])
+def test_a_new_full_question_starts_fresh(question):
+    after = follow(question, previous_scope("What happened on InfraServer01 yesterday?"))
+    assert not after.follow_up and after.servers == []
+
+
+@pytest.mark.parametrize("question", ["show open incidents", "cpu usage", "list servers", "alerts?"])
+def test_a_short_question_that_names_its_topic_is_not_a_follow_up(question):
+    after = follow(question, previous_scope("What happened on InfraServer01 yesterday?"))
+    assert not after.follow_up and after.servers == [] and after.time is None
+
+
+@pytest.mark.parametrize("question", ["why?", "and then?", "details?", "more?"])
+def test_a_very_short_question_without_a_topic_is_a_follow_up(question):
+    after = follow(question, previous_scope("What happened on InfraServer01 yesterday?"))
+    assert after.follow_up and [s.id for s in after.servers] == ["s1"]
+
+
+def test_a_follow_up_to_a_question_about_now_asks_about_the_current_time_again():
+    before = previous_scope("Is InfraServer02 online right now?")
+    assert before["kind"] == "now"
+    after = follow("Why?", before)
+    assert after.follow_up and [s.id for s in after.servers] == ["s2"] and after.time is None
+
+
+@pytest.mark.parametrize("question", ["and restart it", "ok, restart it", "also block that ip", "Then reboot it."])
+def test_an_action_request_after_a_connector_is_still_declined(question):
+    before = previous_scope("Is InfraServer02 online right now?")
+    assert "server_status" in before["intents"]
+    after = follow(question, before)
+    assert after.intents == ["action_request"] and after.decline == "action_request"
+
+
+def test_server_ids_from_another_organization_are_dropped():
+    before = previous_scope("What happened on InfraServer01 yesterday?")
+    before["serverIds"] = ["s1", "server-of-another-org"]
+    other_org = Catalog(servers=(ServerRef("server-of-another-org", "Their-Box"),))
+    assert [s.id for s in follow("Why?", before).servers] == ["s1"]
+    assert follow("Why?", before, other_org).servers == [ServerRef("server-of-another-org", "Their-Box")]
+    before["serverIds"] = ["nowhere"]
+    assert follow("Why?", before).servers == []
+
+
+@pytest.mark.parametrize("stored", [
+    {}, {"kind": "period", "to": "not a time"}, {"kind": "future", "to": "2026-12-20T00:00:00+00:00"},
+    {"kind": "period", "from": "2026-12-13T00:00:00", "to": "2026-12-14T00:00:00"},  # no timezone
+    {"kind": "period", "to": "2026-12-14T00:00:00+00:00", "timezone": "Mars/Base"},
+    {"serverIds": "s1", "intents": ["action_request", "not an intent"]},
+])
+def test_a_damaged_or_unusable_previous_scope_is_ignored(stored):
+    after = follow("Why?", stored)
+    assert after.time is None and after.servers == [] and after.intents == ["general"]

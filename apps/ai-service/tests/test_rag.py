@@ -13,17 +13,36 @@ import unittest
 from contextlib import contextmanager
 from unittest import mock
 
+import numpy as np
 import pytest
 
 AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AI_DIR)
 
 
+class _ZeroEmbedder:
+    """Stand-in for the embedder under plain unittest: one zero vector per text, batches included."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def encode(self, text, **_kwargs):
+        return np.zeros((len(text), 384)) if isinstance(text, list) else np.zeros(384)
+
+
 def _import_rag():
-    """Import rag.py without loading the real SentenceTransformer model."""
-    fake = types.ModuleType("sentence_transformers")
-    fake.SentenceTransformer = lambda _name: mock.Mock(encode=lambda _t: mock.Mock(tolist=lambda: [0.0] * 384))
+    """Import rag.py without loading the real SentenceTransformer model.
+
+    Under pytest, conftest.py has already put its FakeEmbedder in place of the package; it is kept,
+    so the embedder rag.py holds is the same whichever test file imports rag first (a Mock here
+    once broke the reindex test of test_assistant_db.py when this file ran first). Under plain
+    unittest there is no conftest, so a small fake of the same shape is used for the import."""
     saved = sys.modules.get("sentence_transformers")
+    if saved is not None and getattr(saved, "__file__", None) is None:  # conftest's fake package
+        import rag
+        return rag
+    fake = types.ModuleType("sentence_transformers")
+    fake.SentenceTransformer = _ZeroEmbedder
     sys.modules["sentence_transformers"] = fake
     try:
         import rag
@@ -172,7 +191,7 @@ class TestPrompt(unittest.TestCase):
 
 
 class TestConnection(unittest.TestCase):
-    """The organization setting is sent only with the restricted role (RAG_DATABASE_URL)."""
+    """The organization setting is always sent, with or without RAG_DATABASE_URL (D44)."""
 
     def retrieve(self, rag_url):
         retrieval = FakeRetrieval([], [], [])
@@ -188,10 +207,25 @@ class TestConnection(unittest.TestCase):
         self.assertEqual((call["url"], call["org"], call["scoped"]),
                          ("postgresql://infrasentinel_app@db/neondb", "org-1", True))
 
-    def test_rolled_back_to_the_owner_no_organization_setting_is_sent(self):
+    def test_without_rag_database_url_the_organization_is_still_set(self):
         for rag_url in (None, ""):
             call = self.retrieve(rag_url)
-            self.assertEqual((call["url"], call["scoped"]), ("postgresql://owner@db/neondb", False))
+            self.assertEqual((call["url"], call["org"], call["scoped"]),
+                             ("postgresql://owner@db/neondb", "org-1", True))
+
+    def test_writes_without_rag_database_url_are_scoped_too(self):
+        with mock.patch.object(rag, "RAG_DATABASE_URL", ""), \
+                mock.patch.object(rag, "DATABASE_URL", "postgresql://infrasentinel_app@db/neondb"), \
+                mock.patch.object(rag.db, "transaction") as transaction:
+            rag.org_transaction("org-1")
+        transaction.assert_called_once_with("postgresql://infrasentinel_app@db/neondb", "org-1", scoped=True)
+
+    def test_with_no_database_url_at_all_the_assistant_is_unavailable(self):
+        with mock.patch.object(rag, "RAG_DATABASE_URL", None), mock.patch.object(rag, "DATABASE_URL", None), \
+                mock.patch.object(rag.db, "fetch_all") as fetch, \
+                self.assertRaisesRegex(rag.db.DatabaseUnavailable, "neither RAG_DATABASE_URL nor DATABASE_URL"):
+            rag.retrieve_incidents("org-1", [0.0] * 384)
+        fetch.assert_not_called()
 
     def test_writes_use_one_pooled_transaction_scoped_the_same_way(self):
         with mock.patch.object(rag, "RAG_DATABASE_URL", "postgresql://infrasentinel_app@db/neondb"), \

@@ -444,4 +444,86 @@ describe('AuthService', () => {
       );
     });
   });
+
+  describe('change password', () => {
+    it('sets the new password, records when, and gives this session fresh tokens', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+      const before = Date.now();
+
+      const result = await service.changePassword('user-1', {
+        currentPassword: 'correctpassword',
+        newPassword: 'brand-new-password',
+      });
+
+      const { data } = argOf(prisma.user.update, 0) as {
+        data: { passwordHash: string; passwordChangedAt: Date };
+      };
+      expect(
+        await bcrypt.compare('brand-new-password', data.passwordHash),
+      ).toBe(true);
+      // Dated at the start of the next whole second, after every token issued so far.
+      const changedAt = data.passwordChangedAt.getTime();
+      expect(changedAt % 1000).toBe(0);
+      expect(changedAt).toBeGreaterThan(before);
+      // Both fresh tokens carry exactly that second as their issue time.
+      for (const [payload] of jwt.signAsync.mock.calls as [{ iat: number }][])
+        expect(payload.iat).toBe(changedAt / 1000);
+      expect(result).toEqual({
+        success: true,
+        accessToken: 'fake-token',
+        refreshToken: 'fake-token',
+      });
+      // The tokens are issued after the change is saved.
+      expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
+        jwt.signAsync.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('signs out sessions from before the change, even from the same second, but keeps the new one', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+      await service.changePassword('user-1', {
+        currentPassword: 'correctpassword',
+        newPassword: 'brand-new-password',
+      });
+      const { data } = argOf(prisma.user.update, 0) as {
+        data: { passwordChangedAt: Date };
+      };
+      const changedAtSeconds = data.passwordChangedAt.getTime() / 1000;
+      prisma.user.findUnique.mockResolvedValue({
+        ...(await verifiedUser()),
+        passwordChangedAt: data.passwordChangedAt,
+      });
+
+      // A token issued in the same second as the change, just before it.
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        iat: changedAtSeconds - 1,
+      });
+      await expect(service.refreshTokens('old')).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      // The tokens changePassword just issued.
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        iat: changedAtSeconds,
+      });
+      await expect(service.refreshTokens('new')).resolves.toHaveProperty(
+        'accessToken',
+      );
+    });
+
+    it('rejects a wrong current password without changing anything', async () => {
+      prisma.user.findUnique.mockResolvedValue(await verifiedUser());
+
+      await expect(
+        service.changePassword('user-1', {
+          currentPassword: 'wrongpassword',
+          newPassword: 'brand-new-password',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+  });
 });
