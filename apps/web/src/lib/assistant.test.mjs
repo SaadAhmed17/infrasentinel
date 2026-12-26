@@ -2,7 +2,7 @@
 //   pnpm --filter web test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answerStyle, browserTimeZone } from './assistant.ts';
+import { answerStyle, browserTimeZone, showSuggestions } from './assistant.ts';
 
 test("the browser's timezone is sent as it is", () => {
   assert.equal(browserTimeZone(() => 'Europe/London'), 'Europe/London');
@@ -48,4 +48,14 @@ test('an ordinary answer, or a kind the page does not know, keeps the normal sty
 
 test('an answer that only says nothing was found still gets the nothing-found style', () => {
   assert.deepEqual(answerStyle(undefined, true), answerStyle('insufficient'));
+});
+
+test('the example questions show only until the first question of a conversation', () => {
+  assert.equal(showSuggestions([]), true);
+  assert.equal(showSuggestions([{ role: 'user' }]), false); // already while the answer is loading
+  assert.equal(showSuggestions([{ role: 'user' }, { role: 'assistant' }]), false);
+});
+
+test('a reindex note alone does not hide the example questions', () => {
+  assert.equal(showSuggestions([{ role: 'assistant' }]), true);
 });

@@ -6,7 +6,6 @@ import { ProtectedRoute } from '@/components/protected-route';
 import { useAuth } from '@/contexts/auth-context';
 import { apiClient } from '@/lib/api-client';
 import { SeverityBadge, StatusBadge } from '@/components/ui/badges';
-import { PageHeader } from '@/components/ui/states';
 import {
   AnswerKindNote,
   CitedText,
@@ -21,7 +20,7 @@ import {
   type Groundedness,
 } from '@/components/assistant/cited-answer';
 import { ConversationList, type ConversationSummary } from '@/components/assistant/conversation-list';
-import { answerStyle, browserTimeZone } from '@/lib/assistant';
+import { answerStyle, browserTimeZone, showSuggestions } from '@/lib/assistant';
 
 interface Source {
   incidentId: string;
@@ -83,6 +82,9 @@ const EXAMPLE_QUESTIONS = [
   'Summarize the LSTM anomaly detections from today.',
   'Have there been any SSH brute-force attacks?',
 ];
+
+// The messages and the input share one centred column, so lines stay readable on a wide window.
+const COLUMN = 'mx-auto w-full max-w-5xl px-4 lg:px-6';
 
 // The style of an answer that is not from the evidence (lib/assistant.ts); null otherwise.
 const kindOf = (m: ChatMessage) => (m.role === 'assistant' ? answerStyle(m.answerKind, m.insufficientEvidence) : null);
@@ -159,10 +161,10 @@ function AssistantContent() {
     }
   }
 
-  // Keep the newest message in view.
+  // Keep the newest message in view. The empty screen stays at its top.
   useEffect(() => {
     const list = listRef.current;
-    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+    if (list && messages.length > 0) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
   async function handleSend(e: React.FormEvent) {
@@ -226,61 +228,59 @@ function AssistantContent() {
   }
 
   return (
-    // fills the content area below the top bar; the message list scrolls inside it
-    <div className="flex h-full flex-col p-6 lg:p-8">
-      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col lg:flex-row lg:gap-6">
-        <ConversationList
-          conversations={conversations}
-          currentId={conversationId}
-          disabled={loading}
-          onSelect={(id) => void openConversation(id)}
-          onNew={newConversation}
-          onDelete={(id) => void deleteConversation(id)}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <PageHeader
-            title="AI Incident Assistant"
-            description="Answers from your organization's own monitoring records. It only reads data and can't change anything."
-            actions={
-              canReindex ? (
-                <button
-                  onClick={handleReindex}
-                  disabled={reindexing}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
-                >
-                  <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
-                  {reindexing ? 'Reindexing...' : 'Reindex incidents'}
-                </button>
-              ) : undefined
-            }
-          />
+    // Fills the content area below the top bar: conversations on the left, the chat on the right.
+    // Only the message area scrolls, so the input stays at the bottom.
+    <div className="flex h-full flex-col lg:flex-row">
+      <ConversationList
+        conversations={conversations}
+        currentId={conversationId}
+        disabled={loading}
+        onSelect={(id) => void openConversation(id)}
+        onNew={newConversation}
+        onDelete={(id) => void deleteConversation(id)}
+      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-2 lg:px-6">
+          <h1 className="truncate text-base font-semibold text-slate-900">AI Incident Assistant</h1>
+          {canReindex && (
+            <button
+              onClick={handleReindex}
+              disabled={reindexing}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`size-4 ${reindexing ? 'animate-spin' : ''}`} aria-hidden />
+              {reindexing ? 'Reindexing...' : 'Reindex incidents'}
+            </button>
+          )}
+        </div>
 
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           <div
-            ref={listRef}
-            className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+            className={`${COLUMN} flex min-h-full flex-col gap-6 py-4 wrap-anywhere ${messages.length === 0 ? 'justify-center' : ''}`}
           >
             {messages.length === 0 && (
-              <div className="flex h-full flex-col items-center justify-center text-center">
+              <div className="flex flex-col items-center text-center">
                 <span className="mb-3 flex size-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
                   <MessageSquareText className="size-6" aria-hidden />
                 </span>
-                <p className="text-sm font-medium text-slate-700">Ask about your incidents</p>
-                <p className="mt-1 max-w-sm text-sm text-slate-500">
-                  Type a question below, or pick one of the example questions.
+                <p className="text-lg font-medium text-slate-800">Ask about your incidents</p>
+                <p className="mt-1 max-w-md text-sm text-slate-500">
+                  Answers from your organization&apos;s own monitoring records. It only reads data and can&apos;t change
+                  anything.
                 </p>
               </div>
             )}
             {messages.map((m, i) => (
               <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
                 <Avatar role={m.role} />
-                <div className={`flex max-w-[85%] flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                <div className={`flex min-w-0 flex-col ${m.role === 'user' ? 'max-w-[85%] items-end' : 'flex-1 items-start'}`}>
                   <div
-                    className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    className={`text-sm leading-relaxed ${
                       m.role === 'user'
-                        ? 'rounded-tr-sm bg-indigo-600 text-white'
+                        ? 'rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-white'
                         : kindOf(m)
-                          ? `rounded-tl-sm ${kindOf(m)?.bubble}`
-                          : 'rounded-tl-sm bg-slate-100 text-slate-800'
+                          ? `rounded-2xl rounded-tl-sm px-4 py-2.5 ${kindOf(m)?.bubble}`
+                          : 'pt-1 text-slate-800' // an ordinary answer is plain text, without a bubble
                     }`}
                   >
                     {m.citations ? (
@@ -339,39 +339,47 @@ function AssistantContent() {
                 </div>
               </div>
             )}
+            {showSuggestions(messages) && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {EXAMPLE_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => ask(q)}
+                    disabled={loading}
+                    className="rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+        </div>
 
-          {error && <p className="mt-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            {EXAMPLE_QUESTIONS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => ask(q)}
-                disabled={loading}
-                className="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={handleSend} className="mt-3 flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
+        <div className={`${COLUMN} shrink-0 pb-4 pt-2`}>
+          {error && <p className="mb-2 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
+          <form
+            onSubmit={handleSend}
+            className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20"
+          >
+            {/* 16px text on phones: iOS zooms the page into smaller inputs */}
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               maxLength={MAX_QUESTION_LENGTH}
+              aria-label="Your question"
               placeholder="Ask about your incidents, or a follow-up such as “why?”"
-              className="flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base focus:outline-none sm:text-sm"
             />
             <button
               type="submit"
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              aria-label="Send"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 sm:px-4"
             >
               <SendHorizontal className="size-4" aria-hidden />
-              Send
+              <span className="hidden sm:inline">Send</span>
             </button>
           </form>
         </div>

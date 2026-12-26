@@ -54,3 +54,9 @@ export function answerStyle(kind?: string | null, insufficientEvidence?: boolean
   if (kind && Object.hasOwn(ANSWER_STYLES, kind)) return ANSWER_STYLES[kind as AnswerKind];
   return insufficientEvidence ? ANSWER_STYLES.insufficient : null;
 }
+
+// The example questions show until the first question of a conversation. Other messages, such as
+// the "Reindexed ..." note, do not hide them.
+export function showSuggestions(messages: { role: string }[]): boolean {
+  return !messages.some((m) => m.role === 'user');
+}
