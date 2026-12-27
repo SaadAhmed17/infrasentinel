@@ -2,7 +2,7 @@
 
 Current status, verified results, known issues and next steps. Feature history lives in [CHANGELOG.md](../CHANGELOG.md); planned work in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md); rationale in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
 
-**Last updated:** 2026-12-26 · **Branch:** `develop` (assistant work from `team-dev`)
+**Last updated:** 2026-12-27 · **Branch:** `develop`
 
 ## Legend
 
@@ -635,7 +635,13 @@ Owner decision: RLS live on the real database before the presentation. Design an
 
 The Ledger redesign (branch `claude/ui-redesign-4c49be`, D40) was merged into `team-dev` in `6e3208a` (git: 2026-12-15) without the owner's approval. The merge was reverted on 2026-12-18. The work is kept unchanged on branch `ui-ledger-redesign` (`198924f`, pushed to origin) for a separate review; its full record (what was done, verified and left open) stays in that branch's PROGRESS.md.
 
-## Merging team-dev into develop (owner's decision, 2026-12-20)
+## Working directly on develop (owner's decision, 2026-12-27)
+
+- `team-dev` was merged into `develop` in `6170a8b` (the assistant, its evaluation and the security fixes) and `36c3172` (the full-window assistant page).
+- The owner now works directly on `develop`. The teammates work on `team-dev`, which reaches `develop` only through a merge the owner confirms, after green CI.
+- Bigger or risky changes (migrations, redesigns) use a short-lived branch, merged after green CI with the owner's confirmation and then deleted. The full rules are in CLAUDE.md, section 4.
+
+## Merging team-dev into develop (owner's decision, 2026-12-20; done)
 
 - `team-dev` is merged into `develop` once, after all the assistant (RAG) work is finished: R5 (conversation tables), R6 (reviewed and completed) and R8 (the sealed test run). It is one merge, reviewed before it is made, and the owner confirms it.
 - Until then, `team-dev` is pushed after each phase, with CI green on the pushed commit.
