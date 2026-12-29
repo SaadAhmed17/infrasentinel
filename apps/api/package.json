@@ -13,11 +13,15 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:cov": "jest --coverage",
+    "test:check-db": "ts-node --transpile-only test/setup/check-test-database.ts",
+    "test": "ts-node --transpile-only test/setup/check-test-database.ts && jest",
+    "test:watch": "ts-node --transpile-only test/setup/check-test-database.ts && jest --watch",
+    "test:cov": "ts-node --transpile-only test/setup/check-test-database.ts && jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:e2e": "ts-node --transpile-only test/setup/check-test-database.ts && jest --config ./test/jest-integration.json --runInBand",
+    "test:integration": "ts-node --transpile-only test/setup/check-test-database.ts && jest --config ./test/jest-integration.json --runInBand",
+    "test:all": "ts-node --transpile-only test/setup/check-test-database.ts && jest && jest --config ./test/jest-integration.json --runInBand",
+    "test:cross-tenant": "jest --config ./test/jest-cross-tenant.json --runInBand",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -31,12 +35,16 @@
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "nodemailer": "^10.6.6",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
+    "@electric-sql/pglite-pgvector": "0.0.9",
+    "@electric-sql/pglite-socket": "0.2.11",
     "@eslint/eslintrc": "^3.2.0",
     "@eslint/js": "^9.18.0",
     "@nestjs/cli": "^11.0.0",
@@ -46,6 +54,7 @@
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/passport-jwt": "^4.0.1",
     "@types/supertest": "^7.0.0",
     "eslint": "^9.18.0",
@@ -76,9 +85,15 @@
       "^.+\\.(t|j)s$": "ts-jest"
     },
     "collectCoverageFrom": [
-      "**/*.(t|j)s"
+      "**/*.(t|j)s",
+      "!main.ts",
+      "!**/*.module.ts"
     ],
-    "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "coverageDirectory": "../coverage/unit",
+    "testEnvironment": "node",
+    "displayName": "unit",
+    "setupFiles": [
+      "<rootDir>/../test/setup/env.ts"
+    ]
   }
 }

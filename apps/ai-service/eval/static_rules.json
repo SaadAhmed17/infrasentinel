@@ -1,0 +1,17 @@
+{
+ "approved_utc_date": "2026-12-10",
+ "note": "Owner-approved METRIC_THRESHOLD rules for the static-rule baseline (Stage 2 M4, decision 1). The snapshot step reads the organization's active METRIC_THRESHOLD rules (read-only) and refuses unless they equal this list; the run refuses a snapshot whose recorded rules differ. cross_check: whether the rule may be used to compare simulated alerts with real Alert rows of the dev period (the load rule changed on 2026-12-10, during the dev period).",
+ "rules": [
+  {"name": "High CPU alert", "metricField": "CPU_USAGE", "operator": "GREATER_THAN", "threshold": 80.0,
+   "durationSeconds": 100, "cross_check": true},
+  {"name": "High Memory Alert", "metricField": "MEM_USAGE", "operator": "GREATER_THAN", "threshold": 90.0,
+   "durationSeconds": 60, "cross_check": true},
+  {"name": "High Disk Usage", "metricField": "DISK_USAGE", "operator": "GREATER_THAN", "threshold": 85.0,
+   "durationSeconds": 60, "cross_check": true},
+  {"name": "High process count", "metricField": "PROCESS_COUNT", "operator": "GREATER_THAN", "threshold": 360.0,
+   "durationSeconds": 60, "cross_check": true},
+  {"name": "High Load Alert", "metricField": "LOAD_AVERAGE", "operator": "GREATER_THAN", "threshold": 4.0,
+   "durationSeconds": 60, "cross_check": false, "changed_utc_date": "2026-12-10",
+   "change": "threshold 1.0 -> 4.0"}
+ ]
+}

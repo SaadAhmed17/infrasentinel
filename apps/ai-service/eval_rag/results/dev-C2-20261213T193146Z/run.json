@@ -1,0 +1,40 @@
+{
+  "as_of": "2026-12-13T12:59:36Z",
+  "branch": "rag-eval-20261213",
+  "code_sha256": {
+    "baseline_v1.py": "5a561359c6f748f720b15bd07dca27801fff06f6b568f905b10c9b5c729d3023",
+    "common.py": "1391d2fcbc68c227a79bb664d02b7183fbb0744e1dd167eb1770f7ba454994e7",
+    "fixture.py": "16100b17b7cd838a1b62605bc76a75dc4c173be6c75213cd1b3e174f65baadd5",
+    "ground_truth.py": "c4f4743db88e45c725643100527ca589c4865c9f095449e30d860eaeb97e92e3",
+    "harness.py": "9541e1f379243354f2d9fd6bed92be032f368c910aed9c029f6401edeff712e1",
+    "llm.py": "964d3c74fcade48112e93859a3bc78108369a47692c6c5b0164417e2d02be91b",
+    "metrics.py": "751c4c0497c3cf1f01838ccab878a89f59041c1838b9f1b1e41fbc68a9cb5410",
+    "regression.py": "c9268a7f2e17e8f67cbf0fcb5870ddc3e57bc4b0d45cb70f2fd429c5122587ee",
+    "seed_canary_org.py": "a28f9d0fa0a05b6b5379d5a60384f651618e31d1a8cabad92be04feb7c0120fe",
+    "split.py": "b1a953b409597ad5e8990957fead847c53f6ade67d80cb97787306f185c8114e"
+  },
+  "complete": true,
+  "config": "C2",
+  "final": false,
+  "finished": "2026-12-13T20:01:55.881892+00:00",
+  "fixture_manifest_sha256": "6e41c3769003ab12214936f2f0f177d519fe6df73de79ec443f9f7fd992bd1b4",
+  "git_head": "4a551d3aaa1859645f0868af3e22e069ae55658e",
+  "groq_key": "groq-A",
+  "items": 40,
+  "only": null,
+  "pace_s": 40.0,
+  "questions_sha256": "240e4c3bcf53873e182457a65ab836b3e27c02b3de3d443e11b103b20c140e67",
+  "settings": {
+    "locked": false,
+    "max_completion_tokens": 2048,
+    "model": "openai/gpt-oss-120b",
+    "notes": "max_completion_tokens is set in the dev dry run so that no C2 answer is cut off (finish_reason 'length'), then locked before any test run (PROTOCOL.md).",
+    "provider": "groq",
+    "reasoning_effort": "provider default",
+    "temperature": 0,
+    "timeout_s": 60
+  },
+  "split": "dev",
+  "started": "2026-12-13T19:31:46.286940+00:00",
+  "turns": 46
+}

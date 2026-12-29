@@ -1,0 +1,10 @@
+#!/bin/sh
+# Refuse commit messages that carry AI attribution (owner's rule, 2026-12-17).
+# Turn on once per clone:  git config core.hooksPath .githooks
+msg_file="$1"
+if grep -Eiq '^(co-authored-by:.*(claude|anthropic|noreply@anthropic\.com)|.*generated with \[?claude code)' "$msg_file"; then
+  echo "commit-msg: AI attribution found (Co-Authored-By Claude / Generated with Claude Code)." >&2
+  echo "Remove that line; this project does not use AI co-author trailers." >&2
+  exit 1
+fi
+exit 0

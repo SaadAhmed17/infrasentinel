@@ -1,0 +1,135 @@
+vm3/server3
+saad@server1:~$ grep -n -B1 'stress' ~/.bash_history        # a "#1723456789" line above a match is a timestamp
+date -u -d @1723456789                      # convert that number to UTC
+sudo grep -n -B1 'stress' /root/.bash_history
+29-cd ..
+30:sudo apt install stress-ng
+31:stress-ng --hdd 1 --timeout 120s
+32:stress-ng --cpu 2 --timeout 300s
+33:stress-ng --hdd 1 --timeout 120s
+34:stress-ng --hdd 1 --timeout 220s
+35:stress-ng --hdd 1 --timeout 320s
+36:stress-ng --cpu 1 --timeout 300s
+37:stress-ng --vm 1 --vm-bytes 512M --timeout 120s
+38:stress-ng --cpu 2 --timeout 300s
+39:stress-ng --vm 1 --vm-bytes 512M --timeout 120s
+40:stress-ng --vm 1 --vm-bytes 512M --timeout 320s
+--
+43-python3 agent.py .env.server3
+44:stress-ng --hdd 1 --timeout 320s
+45:stress-ng --hdd 1 --timeout 620s
+46:stress-ng --hdd 1 --timeout 920s
+47:stress-ng --hdd 1 --timeout 1020s
+48:stress-ng --vm 1 --vm-bytes 512M --timeout 320s
+49-cd ..
+50:stress-ng --vm 1 --vm-bytes 512M --timeout 320s
+51:stress-ng --vm 1 --vm-bytes 512M --timeout 620s
+52:stress-ng --vm 1 --vm-bytes 512M --timeout 920s
+53:stress-ng --vm 1 --vm-bytes 512M --timeout 1020s
+--
+57-cd ..
+58:stress-ng --hdd 1 --timeout 1220s
+59-cd ..
+60:stress-ng --vm 1 --vm-bytes 512M --timeout 1320s
+--
+64-cd ..
+65:stress-ng --hdd 1 --timeout 1220s
+66-cd ..
+67:stress-ng --vm 1 --vm-bytes 512M --timeout 1320s
+--
+70-python3 agent.py .env.server3
+71:stress-ng --vm 1 --vm-bytes 512M --timeout 1320s
+72:stress-ng --hdd 1 --timeout 1220s
+--
+79-tmux new -s agent
+80:stress-ng --vm 1 --vm-bytes 512M --timeout 120s
+81:stress-ng --vm 1 --vm-bytes 512M --timeout 320s
+82:stress-ng --vm 1 --vm-bytes 512M --timeout 1020s
+83:stress-ng --hdd 1 --timeout 120s
+84:stress-ng --hdd 1 --timeout 320s
+85:stress-ng --hdd 1 --timeout 1020s
+--
+102-pgrep -af "agent.py"
+103:stress-ng --hdd 1 --timeout 20s
+104:sudo apt update && sudo apt install -y stress-ng
+--
+113-jobs
+114:ps aux | grep stress-ng
+115-pkill -f load_variation.sh
+116:pkill stress-ng
+117-tmux new -s agent
+118:ps aux | grep stress-ng
+--
+121-jobs
+122:ps aux | grep stress-ng
+123-pkill -f load_variation.sh
+124:pkill stress-ng
+125:ps aux | grep -E 'stress-ng|load_variation'
+--
+136-python3 agent.py .env.server3
+137:stress-ng --cpu 2 --cpu-load 100 --vm 1 --vm-bytes 800M --timeout 60s
+138:stress-ng --cpu 2 --cpu-load 100 --vm 1 --vm-bytes 800M --timeout 90s
+Mon Aug 12 09:59:49 AM UTC 2024
+[sudo] password for saad: 
+grep: /root/.bash_history: No such file or directory
+saad@server1:~$
+
+saad@server1:~$ find ~ -name 'load_variation*' 2>/dev/null
+ls -l --time-style=full-iso ~/load_variation.*
+cat ~/load_variation.sh
+head -3 ~/load_variation.log; tail -3 ~/load_variation.log; wc -l ~/load_variation.log
+zgrep -h -A4 'stress-ng' /var/log/apt/history.log*
+/home/saad/load_variation.sh
+/home/saad/load_variation.log
+/home/saad/agent/load_variation.log
+-rw-rw-r-- 1 saad saad 192062 2026-08-16 11:11:24.430947858 +0500 /home/saad/load_variation.log
+-rwxrwxr-x 1 saad saad    962 2026-08-09 12:01:17.728824131 +0500 /home/saad/load_variation.sh
+#!/bin/bash
+# Generates varied, semi-random system load so metrics have real behavioral range
+# for LSTM training, instead of a flat idle baseline.
+
+while true; do
+  PATTERN=$((RANDOM % 5))
+  DURATION=$((30 + RANDOM % 90))  # 30-120 seconds per burst
+
+  case $PATTERN in
+    0)
+      echo "[$(date)] Idle period (${DURATION}s)"
+      sleep $DURATION
+      ;;
+    1)
+      LOAD=$((20 + RANDOM % 60))
+      echo "[$(date)] CPU load at ${LOAD}% (${DURATION}s)"
+      stress-ng --cpu 1 --cpu-load $LOAD --timeout ${DURATION}s
+      ;;
+    2)
+      echo "[$(date)] Memory pressure (${DURATION}s)"
+      stress-ng --vm 1 --vm-bytes 128M --timeout ${DURATION}s
+      ;;
+    3)
+      echo "[$(date)] Disk I/O burst (${DURATION}s)"
+      stress-ng --hdd 1 --hdd-bytes 50M --timeout ${DURATION}s
+      ;;
+    4)
+      echo "[$(date)] Mixed light load (${DURATION}s)"
+      stress-ng --cpu 1 --io 1 --timeout ${DURATION}s
+      ;;
+  esac
+
+  sleep $((5 + RANDOM % 15))
+done
+nohup: ignoring input
+[Sat Aug 15 11:12:50 PM PKT 2026] Memory pressure (30s)
+stress-ng: info:  [4140] setting to a 30 secs run per stressor
+stress-ng: info:  [51578] failed: 0
+stress-ng: info:  [51578] metrics untrustworthy: 0
+stress-ng: info:  [51578] successful run completed in 1 min, 25.52 secs
+3498 /home/saad/load_variation.log
+Commandline: apt install stress-ng
+Requested-By: saad (1000)
+Install: libipsec-mb1:amd64 (1.5-1build1, automatic), libsctp1:amd64 (1.0.19+dfsg-2build1, automatic), libjudydebian1:amd64 (1.0.5-5.1build1, automatic), stress-ng:amd64 (0.17.06-1build1)
+End-Date: 2026-08-02  14:54:02
+
+Start-Date: 2026-08-02  22:21:04
+Commandline: apt install tmux
+saad@server1:~$ 

@@ -5,20 +5,27 @@ import { EventsService } from './events.service';
 interface IncomingRequest {
   method: string;
   url: string;
+  originalUrl?: string;
   ip?: string;
   headers: Record<string, string | string[] | undefined>;
 }
 
-// Routes that poll on a timer from the dashboard — excluded so normal
-// browsing doesn't get logged as "API traffic" and skew abuse detection.
+// Requests that are not user API usage: dashboard pages that poll on a timer
+// (so normal browsing isn't counted as "API traffic"), agent telemetry
+// (machine traffic authenticated by API key) and health checks.
 const EXCLUDED_PATTERNS: RegExp[] = [
+  /^\/agent\//,
   /^\/servers$/,
   /^\/servers\/[^/]+\/metrics/,
   /^\/servers\/[^/]+\/anomaly-score$/,
   /^\/incidents$/,
+  /^\/incidents\/dashboard-summary$/,
   /^\/health$/,
 ];
 
+// Records every user API request as an API_REQUEST event, so an
+// EVENT_FREQUENCY rule (e.g. 100 requests per minute from one IP address)
+// can detect API abuse.
 @Injectable()
 export class ApiUsageMiddleware implements NestMiddleware {
   private readonly logger = new Logger(ApiUsageMiddleware.name);
@@ -29,7 +36,9 @@ export class ApiUsageMiddleware implements NestMiddleware {
   ) {}
 
   use(req: IncomingRequest, res: unknown, next: () => void) {
-    const path = req.url.split('?')[0];
+    // On Fastify, middleware sees `url` relative to its mount point ("/");
+    // originalUrl keeps the full request path.
+    const path = (req.originalUrl ?? req.url).split('?')[0];
 
     if (
       req.method === 'OPTIONS' ||
@@ -39,16 +48,15 @@ export class ApiUsageMiddleware implements NestMiddleware {
       return;
     }
 
-    // Fire-and-forget — logging must never slow down or block the real request
+    // Fire-and-forget: logging must never slow down or block the real request.
     void this.logRequest(req, path);
     next();
   }
 
   private async logRequest(req: IncomingRequest, path: string) {
-    // Middleware runs BEFORE auth guards, so req.user isn't populated yet.
-    // We decode the token ourselves, best-effort — a missing/invalid token
-    // (e.g. a login attempt) just means the event has no organizationId,
-    // same pattern as your existing AUTH_LOGIN_FAILURE-on-unknown-email events.
+    // Middleware runs before the auth guards, so the token is decoded here,
+    // best effort: without a valid token (e.g. a login attempt) the event has
+    // no organization, like failed logins for unknown e-mails.
     let organizationId: string | undefined;
     const authHeader = req.headers['authorization'];
     const authValue = Array.isArray(authHeader) ? authHeader[0] : authHeader;
@@ -61,7 +69,7 @@ export class ApiUsageMiddleware implements NestMiddleware {
           });
         organizationId = payload.organizationId;
       } catch {
-        // invalid/expired token — proceed without organizationId
+        // invalid or expired token: record without an organization
       }
     }
 

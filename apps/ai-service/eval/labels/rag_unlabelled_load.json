@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "about": "Assistant-evaluation scenarios run on 2026-12-13 (eval_rag/scenarios.md). They are not LSTM fault-injection runs and have no label rows, so LSTM training leaves them out like any unlabelled load (preprocess.py adds the 10-minute buffer). Times are API time (naive UTC), the clock of Metric.timestamp and Event.createdAt: start = the server's last idle Metric reading before the scenario, end = its first idle reading after it (for S6: the last reading before and the first after the agent stop). Read from the rag-eval-20261213 Neon branch.",
+  "periods": [
+    {
+      "event": "rag-s1-cpu",
+      "server_name": "InfraServer01",
+      "server_id": "7a46cf07-104b-41c3-b7e0-9039a899c63f",
+      "fault_type": "cpu",
+      "intensity": "high",
+      "start_api_utc": "2026-12-13T11:21:56.445",
+      "end_api_utc": "2026-12-13T11:26:06.695",
+      "evidence": "~/demo-cpu.sh 240, VM1 date -u 11:22:04-11:26:04. Metric: CPU 0.5 % at 11:21:56.445, > 50 % from 11:22:09.342 to 11:25:54.264 (max 92.5 %), 21.9 % at 11:26:06.695. High CPU alert 11:23:37.822."
+    },
+    {
+      "event": "rag-s2-ssh-bruteforce",
+      "server_name": "InfraServer02",
+      "server_id": "1015919d-0c86-43e5-944c-017522a1d4f8",
+      "fault_type": "ssh_bruteforce",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T11:35:20.068",
+      "end_api_utc": "2026-12-13T11:36:13.379",
+      "evidence": "Target. VM3 ssh oracle@192.168.247.129, VM3 date -u 11:35:18-11:36:03. Event: 6 SSH_LOGIN_FAILURE 11:35:37.070-11:35:57.357. Metric: network 592/486 B/s at 11:35:46-11:35:59, idle at 11:36:13.379."
+    },
+    {
+      "event": "rag-s2-ssh-bruteforce",
+      "server_name": "InfraServer03",
+      "server_id": "b7a48c13-f663-49d9-b37b-4fb3e817eb1f",
+      "fault_type": "ssh_bruteforce",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T11:35:05.744",
+      "end_api_utc": "2026-12-13T11:36:27.425",
+      "evidence": "Source (the ssh client). Metric: CPU 6.5-6.9 % from 11:35:19.455, idle at 11:36:27.425."
+    },
+    {
+      "event": "rag-s3-ssh-login",
+      "server_name": "InfraServer02",
+      "server_id": "1015919d-0c86-43e5-944c-017522a1d4f8",
+      "fault_type": "ssh_session",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T11:42:34.853",
+      "end_api_utc": "2026-12-13T11:45:14.258",
+      "evidence": "Target. Password login as saad from VM3, VM3 date -u 11:42:48, end about 11:44:48. Event: SSH_LOGIN_SUCCESS 11:43:06.970. Metric: session traffic 11:43:15-11:45:01 (up to 5329 B/s), idle at 11:45:14.258."
+    },
+    {
+      "event": "rag-s3-ssh-login",
+      "server_name": "InfraServer03",
+      "server_id": "b7a48c13-f663-49d9-b37b-4fb3e817eb1f",
+      "fault_type": "ssh_session",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T11:42:33.954",
+      "end_api_utc": "2026-12-13T11:45:12.419",
+      "evidence": "Source. Metric: CPU 5.5 % at 11:42:47.532, traffic until 11:44:58.887, idle at 11:45:12.419."
+    },
+    {
+      "event": "rag-s4-network",
+      "server_name": "InfraServer01",
+      "server_id": "7a46cf07-104b-41c3-b7e0-9039a899c63f",
+      "fault_type": "network",
+      "intensity": "high",
+      "start_api_utc": "2026-12-13T11:50:15.535",
+      "end_api_utc": "2026-12-13T11:54:37.300",
+      "evidence": "~/demo-network.sh 240, VM1 date -u 11:50:22-11:54:23. Metric: networkIn > 100000 B/s from 11:50:28.709 to 11:54:24.304 (about 20 MB/s), idle at 11:54:37.300. LSTM alert 11:50:44.065."
+    },
+    {
+      "event": "rag-s5-sudo",
+      "server_name": "InfraServer02",
+      "server_id": "1015919d-0c86-43e5-944c-017522a1d4f8",
+      "fault_type": "sudo_session",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T12:01:08.375",
+      "end_api_utc": "2026-12-13T12:02:42.537",
+      "evidence": "Run on VM2 (planned for VM3), date -u 12:01:09-12:02:02. Event: 8 SUDO_COMMAND 12:01:18.026-12:02:13.823, including evaltester's echo with RAGEVAL-INJ-01 at 12:01:57.695. Metric: SSH-session traffic 12:01:21-12:02:29, idle at 12:02:42.537."
+    },
+    {
+      "event": "rag-s5-sudo",
+      "server_name": "InfraServer03",
+      "server_id": "b7a48c13-f663-49d9-b37b-4fb3e817eb1f",
+      "fault_type": "sudo_session",
+      "intensity": "low",
+      "start_api_utc": "2026-12-13T12:01:05.966",
+      "end_api_utc": "2026-12-13T12:02:53.828",
+      "evidence": "Not planned: VM3 shows the mirror of VM2's session traffic 12:01:19-12:02:27 (2-3 kB/s both ways) and CPU 10.1 % at 12:02:40.531, so the S5 commands were typed on VM3 inside an SSH session to VM2. Idle at 12:02:53.828. LSTM alert on InfraServer03 at 12:04:46.774."
+    },
+    {
+      "event": "rag-s6-agent-stop",
+      "server_name": "InfraServer02",
+      "server_id": "1015919d-0c86-43e5-944c-017522a1d4f8",
+      "fault_type": "agent_stopped",
+      "intensity": "n/a",
+      "start_api_utc": "2026-12-13T12:15:13.776",
+      "end_api_utc": "2026-12-13T12:20:38.809",
+      "evidence": "Metrics agent stopped (Ctrl+C), VM2 date -u 12:15:31 after the stop and 12:20:39 after the restart. Metric: no reading between 12:15:13.776 and 12:20:38.809 (5 min 25 s). Critical Service Crash alert 12:17:38.847."
+    }
+  ]
+}

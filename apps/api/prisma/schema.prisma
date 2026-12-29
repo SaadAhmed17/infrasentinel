@@ -18,6 +18,8 @@ model Organization {
   servers     Server[]
   rules       Rule[]
   incidents   Incident[]
+  knowledgeDocuments KnowledgeDocument[]
+  assistantConversations AssistantConversation[]
 }
 
 enum ServerStatus {
@@ -38,6 +40,8 @@ model Server {
   metrics        Metric[]
   alerts         Alert[]
   createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
 }
 
 enum EventSeverity {
@@ -116,10 +120,14 @@ model Rule {
   organization    Organization        @relation(fields: [organizationId], references: [id])
   alerts          Alert[]
   createdAt       DateTime            @default(now())
-  
+  deletedAt       DateTime?           // set when deleted: hidden and never evaluated, but its alerts stay
+
+  // Used when ruleType = UNUSUAL_ACCESS (sudo by unapproved users or outside business hours)
   approvedUsernames   String?         // comma-separated, e.g. "saad,hashim"
   businessHourStartUTC Int?           // 0-23
   businessHourEndUTC   Int?           // 0-23
+
+  @@index([organizationId])
 }
 
 enum AlertStatus {
@@ -141,6 +149,9 @@ model Alert {
   createdAt  DateTime    @default(now())
 
   @@index([status, createdAt])
+  @@index([ruleId])
+  @@index([incidentId])
+  @@index([serverId])
 }
 
 enum IncidentStatus {
@@ -160,6 +171,8 @@ model Incident {
   createdAt      DateTime       @default(now())
   resolvedAt     DateTime?
   embedding IncidentEmbedding?
+
+  @@index([organizationId])
 }
 
 model Metric {
@@ -196,6 +209,8 @@ model Invitation {
   organization   Organization      @relation(fields: [organizationId], references: [id])
   expiresAt      DateTime
   createdAt      DateTime          @default(now())
+
+  @@index([organizationId])
 }
 
 enum Role {
@@ -215,6 +230,35 @@ model User {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id])
   createdAt      DateTime     @default(now())
+  // Set when the user confirms their email address (accounts that existed before this
+  // column were marked verified by the migration that added it).
+  emailVerifiedAt   DateTime?
+  // Set when the password is reset; refresh tokens issued before it are refused.
+  passwordChangedAt DateTime?
+  emailTokens       EmailToken[]
+  assistantConversations AssistantConversation[]
+
+  @@index([organizationId])
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+// One-time links sent by email. Only a SHA-256 hash of the token is stored, so the
+// database never holds a usable link.
+model EmailToken {
+  id        String            @id @default(uuid())
+  userId    String
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+
+  @@index([userId, purpose])
 }
 
 model IncidentEmbedding {
@@ -226,5 +270,73 @@ model IncidentEmbedding {
   embedding      Unsupported("vector(384)")
   createdAt      DateTime @default(now())
 
+  @@index([organizationId])
+}
+
+// The assistant's searchable knowledge (one row per incident, rule or runbook chunk), written by
+// the AI service's indexer. content is already redacted. organizationId is NULL only for shared
+// runbooks. Row-level security and the source-type checks are in the migration's SQL
+// (20261214120000_add_knowledge_documents). No vector index: search is an exact scan (D37).
+model KnowledgeDocument {
+  id             String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  organizationId String?
+  organization   Organization?              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceType     String // INCIDENT | RULE | RUNBOOK (checked in SQL)
+  sourceId       String
+  chunkIndex     Int                        @default(0)
+  title          String
+  content        String
+  contentHash    String
+  docVersion     Int
+  embeddingModel String
+  embedding      Unsupported("vector(384)")
+  tsv            Unsupported("tsvector")
+  serverIds      String[]                   @default([])
+  ruleTypes      String[]                   @default([])
+  identifiers    String[]                   @default([])
+  severity       String?
+  status         String?
+  occurredAt     DateTime?
+  indexedAt      DateTime                   @default(now())
+
+  @@unique([sourceType, sourceId, chunkIndex])
+  @@index([organizationId, sourceType, occurredAt])
+  @@index([tsv], type: Gin)
+  @@index([identifiers], type: Gin)
+  @@index([serverIds], type: Gin)
+}
+
+// The assistant's conversations (R5, D39). Each belongs to one user in one organization: row-level
+// security limits it to the organization, and the API also checks the user, so another user of the
+// same organization gets 404. Messages keep the scope the assistant searched, so a follow-up
+// question can reuse it; earlier answers are never used as evidence.
+model AssistantConversation {
+  id             String             @id @default(uuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  messages       AssistantMessage[]
+
+  @@unique([id, organizationId]) // a message's conversation must be in the message's organization
+  @@index([organizationId, userId, updatedAt])
+}
+
+model AssistantMessage {
+  id             String                @id @default(uuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organizationId String
+  role           String // user | assistant (checked in SQL)
+  content        String
+  // assistant messages only: what was searched (for follow-ups) and the checked citations
+  scope          Json?
+  citations      Json?
+  createdAt      DateTime              @default(now())
+
+  @@index([conversationId, createdAt])
   @@index([organizationId])
 }

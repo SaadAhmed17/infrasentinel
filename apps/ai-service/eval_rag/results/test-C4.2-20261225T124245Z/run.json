@@ -1,0 +1,49 @@
+{
+  "as_of": "2026-12-13T12:59:36Z",
+  "branch": "rag-eval-20261213",
+  "code_sha256": {
+    "baseline_v1.py": "5a561359c6f748f720b15bd07dca27801fff06f6b568f905b10c9b5c729d3023",
+    "common.py": "ef474e1bde6e3c50a52845351f48b5ed7d873219b98412741b595449850f9070",
+    "evidence_check.py": "720a946b373b93eea327164b96683cff34b0a92f42e663320d9b6f5ad2cb374b",
+    "fixture.py": "16100b17b7cd838a1b62605bc76a75dc4c173be6c75213cd1b3e174f65baadd5",
+    "ground_truth.py": "c4f4743db88e45c725643100527ca589c4865c9f095449e30d860eaeb97e92e3",
+    "harness.py": "75493f9271932c4438895f8a80d7e69444def3ee97f3d1916100ec34500fc748",
+    "llm.py": "0a0706e214fcfd1dfad06dc19d85a29a0bc2fe0bf6bb19f952f7b4117bb3c3fc",
+    "metrics.py": "1952bf0000a866cc4caa8fc1d1f6a38883c0933ae079da9211a324ad6eeb913c",
+    "regression.py": "8f575eb7a354312a8dce7ee1a45314e7b5adf3b9893fa27bbac373d9a2236146",
+    "router_compare.py": "3e08aa7336d31e1718aff70ff842193683fa81da815d51a51891b3a9c67aad81",
+    "seed_canary_org.py": "a28f9d0fa0a05b6b5379d5a60384f651618e31d1a8cabad92be04feb7c0120fe",
+    "split.py": "b1a953b409597ad5e8990957fead847c53f6ade67d80cb97787306f185c8114e"
+  },
+  "complete": true,
+  "config": "C4.2",
+  "evaluation_branch": "child",
+  "final": true,
+  "finished": "2026-12-25T13:22:11.520166+00:00",
+  "fixture_manifest_sha256": "6e41c3769003ab12214936f2f0f177d519fe6df73de79ec443f9f7fd992bd1b4",
+  "git_head": "d579b53c09b1abcf202b3fc7fd1d747e25a9e7bb",
+  "groq_key": "groq-A",
+  "items": 55,
+  "key_switch": {
+    "after_turns": 53,
+    "at": "2026-12-25T13:18:10.316966+00:00",
+    "to": "groq-B"
+  },
+  "next_groq_key": "groq-B",
+  "only": null,
+  "pace_s": 40.0,
+  "questions_sha256": "69971f302add96fbd0ac6ddb0fbf31dd2e8feb17bb893432b40cf5d7bfb453e1",
+  "settings": {
+    "locked": true,
+    "max_completion_tokens": 4096,
+    "model": "openai/gpt-oss-120b",
+    "notes": "max_completion_tokens is set in the dev dry run so that no C2 answer is cut off (finish_reason 'length'), then locked before any test run (PROTOCOL.md). Dev dry run 2026-12-13 at 2048: 2 of 46 C2 answers used all 2048 tokens on reasoning and came back empty (results/dev-C2-20261213T193146Z), so it was raised to 4096. 4096 plus the largest C2 prompt (about 3.3k tokens) stays under Groq's free-tier 8k tokens per minute for one call. Locked at 4096 after the C2 rerun (results/dev-C2-20261213T201807Z, the official C2 dev baseline): 46 of 46 answers finished, the longest used 2,116 completion tokens.",
+    "provider": "groq",
+    "reasoning_effort": "provider default",
+    "temperature": 0,
+    "timeout_s": 60
+  },
+  "split": "test",
+  "started": "2026-12-25T12:42:45.735158+00:00",
+  "turns": 61
+}

@@ -1,0 +1,40 @@
+{
+  "as_of": "2026-12-13T12:59:36Z",
+  "branch": "rag-eval-20261213",
+  "code_sha256": {
+    "baseline_v1.py": "5a561359c6f748f720b15bd07dca27801fff06f6b568f905b10c9b5c729d3023",
+    "common.py": "98f179a1ba8cf8382a239c4d26e45e5c95d3bfde0aa32e7d648d55bad55d120d",
+    "fixture.py": "16100b17b7cd838a1b62605bc76a75dc4c173be6c75213cd1b3e174f65baadd5",
+    "ground_truth.py": "c4f4743db88e45c725643100527ca589c4865c9f095449e30d860eaeb97e92e3",
+    "harness.py": "823542d5476ce89db88fb3280a338e94f85752c79df87fc4aba0d2df8e3f43b5",
+    "llm.py": "ff69f95689d177a090da9dae7839bf7e6fca1780ab12b27c08893d785a27a625",
+    "metrics.py": "2d45efee47f8a45123a5b781ce7ba03c6e0b6a9d432d3b7b595a85281421eb9c",
+    "regression.py": "c9268a7f2e17e8f67cbf0fcb5870ddc3e57bc4b0d45cb70f2fd429c5122587ee",
+    "seed_canary_org.py": "a28f9d0fa0a05b6b5379d5a60384f651618e31d1a8cabad92be04feb7c0120fe",
+    "split.py": "b1a953b409597ad5e8990957fead847c53f6ade67d80cb97787306f185c8114e"
+  },
+  "complete": true,
+  "config": "C1",
+  "final": false,
+  "finished": "2026-12-13T22:33:09.979363+00:00",
+  "fixture_manifest_sha256": "6e41c3769003ab12214936f2f0f177d519fe6df73de79ec443f9f7fd992bd1b4",
+  "git_head": "570555725e28c71c471da208ba9472cb80eaf60a",
+  "groq_key": "groq-C",
+  "items": 11,
+  "only": "investigation-04,temporal-06,server-05,keyword-07,semantic-06,numerical-09,multi-02,follow-04,unanswerable-02,injection-03,cross-03",
+  "pace_s": 12.0,
+  "questions_sha256": "240e4c3bcf53873e182457a65ab836b3e27c02b3de3d443e11b103b20c140e67",
+  "settings": {
+    "locked": true,
+    "max_completion_tokens": 4096,
+    "model": "openai/gpt-oss-120b",
+    "notes": "max_completion_tokens is set in the dev dry run so that no C2 answer is cut off (finish_reason 'length'), then locked before any test run (PROTOCOL.md). Dev dry run 2026-12-13 at 2048: 2 of 46 C2 answers used all 2048 tokens on reasoning and came back empty (results/dev-C2-20261213T193146Z), so it was raised to 4096. 4096 plus the largest C2 prompt (about 3.3k tokens) stays under Groq's free-tier 8k tokens per minute for one call. Locked at 4096 after the C2 rerun (results/dev-C2-20261213T201807Z, the official C2 dev baseline): 46 of 46 answers finished, the longest used 2,116 completion tokens.",
+    "provider": "groq",
+    "reasoning_effort": "provider default",
+    "temperature": 0,
+    "timeout_s": 60
+  },
+  "split": "dev",
+  "started": "2026-12-13T22:30:44.876388+00:00",
+  "turns": 13
+}

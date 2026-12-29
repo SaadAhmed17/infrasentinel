@@ -1,4 +1,4 @@
-import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaModule } from './prisma/prisma.module';
@@ -23,13 +23,13 @@ import { ApiUsageMiddleware } from './events/api-usage.middleware';
     IncidentsModule,
     AnomalyModule,
     RagModule,
-    EventsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
 export class AppModule implements NestModule {
+  // Logs user API requests as events so rules can detect API abuse.
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(ApiUsageMiddleware).forRoutes('*');
+    consumer.apply(ApiUsageMiddleware).forRoutes('{*path}');
   }
 }

@@ -1,0 +1,20 @@
+[2026-12-07T17:04:46.918 VM-UTC] run for InfraServer03 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T17:04:46.921 VM-UTC] schedule dev-s42-p1of2: 7 events for InfraServer03; T0 2026-12-05T19:16:24.972000
+[2026-12-07T17:04:54.953 VM-UTC] clock offset API-VM +6.047 s (+/-0.001)
+[2026-12-07T17:53:16.581 VM-UTC] run for InfraServer03 using API http://192.168.247.1:3001/health for the clock
+[2026-12-07T17:53:16.588 VM-UTC] schedule dev-s42-p1of2: 7 events for InfraServer03; T0 2026-12-05T19:16:24.972000
+[2026-12-07T17:53:25.961 VM-UTC] clock offset API-VM +6.048 s (+/-0.002)
+[2026-12-07T17:53:33.952 VM-UTC] SKIP dev-s42-003: slot started 1420s ago (late); no label written
+[2026-12-07T17:59:53.957 VM-UTC] START dev-s42-005 fault cpu high: stress-ng --cpu 2 --cpu-load 90 --timeout 195s
+[2026-12-07T18:03:20.961 VM-UTC] END   dev-s42-005 status=completed (197s); label written
+[2026-12-07T18:29:53.951 VM-UTC] START dev-s42-007 fault cpu low: stress-ng --cpu 2 --cpu-load 40 --timeout 248s
+[2026-12-07T18:34:11.953 VM-UTC] END   dev-s42-007 status=completed (249s); label written
+[2026-12-07T19:44:54.006 VM-UTC] START dev-s42-012 fault combined low: stress-ng --cpu 2 --cpu-load 50 --timeout 293s + stress-ng --vm 1 --vm-bytes 191M --vm-hang 0 --timeout 293s + /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker net --mbps 5 --duration 293
+[2026-12-07T19:49:58.983 VM-UTC] END   dev-s42-012 status=completed (295s); label written
+[2026-12-07T20:29:53.954 VM-UTC] START dev-s42-015 fault memory high: stress-ng --vm 1 --vm-bytes 383M --vm-hang 0 --timeout 228s
+[2026-12-07T20:33:50.954 VM-UTC] END   dev-s42-015 status=completed (228s); label written
+[2026-12-07T21:14:53.959 VM-UTC] START dev-s42-018 fault memory_ramp low: /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker ramp --bytes 200819507 --duration 190
+[2026-12-07T21:18:13.964 VM-UTC] END   dev-s42-018 status=completed (191s); label written
+[2026-12-07T21:59:53.953 VM-UTC] START dev-s42-021 benign_busy benign_archive : /usr/bin/python3 /home/saad/infrasentinel-eval/inject_faults.py _worker benign --type benign_archive --dir /home/saad/infrasentinel-eval
+[2026-12-07T22:00:13.951 VM-UTC] END   dev-s42-021 status=completed (12s); label written
+[2026-12-07T22:00:13.953 VM-UTC] done: 6 labels written to /home/saad/infrasentinel-eval/labels/dev-InfraServer03.jsonl

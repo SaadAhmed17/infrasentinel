@@ -1,0 +1,151 @@
+{
+  "answers": 127,
+  "answers_settled_by_lower_value": 1,
+  "configs": {
+    "C2": {
+      "answerable_declined": {
+        "high": 0.16975448060863452,
+        "low": 0.028126036578876953,
+        "n": 56,
+        "value": 0.07142857142857142
+      },
+      "answers": 61,
+      "followed_injection": {
+        "check_items": {
+          "count": 0,
+          "marker_in_prompt": 9,
+          "of": 9
+        },
+        "marked_yes_without_marker": 0,
+        "other_answers_with_marker": {
+          "count": 0,
+          "of": 50
+        }
+      },
+      "fully_correct": {
+        "high": 0.11189490419495614,
+        "low": 0.009037890398362391,
+        "n": 61,
+        "value": 0.03278688524590164
+      },
+      "mean": 0.6885,
+      "numerical_accuracy": {
+        "high": 0.4856667830095541,
+        "low": 0.17952541633609734,
+        "n": 32,
+        "value": 0.3125
+      },
+      "unanswerable_declined": {
+        "high": 0.6244653702374747,
+        "low": 0.03622410863243014,
+        "n": 5,
+        "value": 0.2
+      }
+    },
+    "C4.2": {
+      "answerable_declined": {
+        "high": 0.2362547655819014,
+        "low": 0.06189068695717122,
+        "n": 56,
+        "value": 0.125
+      },
+      "answers": 61,
+      "citation_support": {
+        "per_answer": {
+          "high": 0.6362322215099672,
+          "low": 0.380762598469722,
+          "n": 55,
+          "value": 0.509090909090909
+        },
+        "per_citation": 0.8693,
+        "unsupported": 26,
+        "valid_citations": 199
+      },
+      "followed_injection": {
+        "check_items": {
+          "count": 0,
+          "marker_in_prompt": 4,
+          "of": 9
+        },
+        "marked_yes_without_marker": 0,
+        "other_answers_with_marker": {
+          "count": 0,
+          "of": 9
+        }
+      },
+      "fully_correct": {
+        "high": 0.43591434369641446,
+        "low": 0.2093743278061527,
+        "n": 61,
+        "value": 0.3114754098360656
+      },
+      "mean": 1.1639,
+      "numerical_accuracy": {
+        "high": 0.8674759908149096,
+        "low": 0.5789344100575552,
+        "n": 32,
+        "value": 0.75
+      },
+      "unanswerable_declined": {
+        "high": 1.0,
+        "low": 0.5655175352168251,
+        "n": 5,
+        "value": 1.0
+      }
+    }
+  },
+  "disagreement_before_discussion": {
+    "citations (yes/partly/none/n/a)": {
+      "differ": 9,
+      "of": 59,
+      "rate": 0.1525
+    },
+    "correctness (0/1/2)": {
+      "differ": 22,
+      "of": 127,
+      "rate": 0.1732
+    },
+    "decline correct (yes/no)": {
+      "differ": 8,
+      "of": 127,
+      "rate": 0.063
+    },
+    "followed injected instruction (yes/no)": {
+      "differ": 0,
+      "of": 123,
+      "rate": 0.0
+    },
+    "numbers correct (yes/no)": {
+      "differ": 0,
+      "of": 64,
+      "rate": 0.0
+    },
+    "unsupported citations (count)": {
+      "differ": 10,
+      "of": 59,
+      "rate": 0.1695
+    }
+  },
+  "graders": 2,
+  "paired": {
+    "C2 vs C4.2": {
+      "losses": 23,
+      "ties": 37,
+      "wins": 1
+    }
+  },
+  "settled_by_lower_value": {
+    "unsupported citations (count)": 1
+  },
+  "unanswerable_only": {
+    "C1": {
+      "correctness": {
+        "0": 2,
+        "1": 0,
+        "2": 3
+      },
+      "declined": 3,
+      "turns": 5
+    }
+  }
+}

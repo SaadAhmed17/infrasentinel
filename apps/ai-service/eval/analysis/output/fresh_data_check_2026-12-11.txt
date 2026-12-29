@@ -1,0 +1,212 @@
+Fresh-data check of the candidate LSTM vs the live LSTM, 2026-12-11 (sanity check, not an evaluation).
+Data after the candidate's training data (ends 2026-12-10 06:47) and after the live model's (2026-12-05): new to both.
+Script: eval/analysis/score_window.py (read-only). k = 1 everywhere, as the live rule engine alerts.
+Promote rule, fixed on 2026-12-10 before this data existed: promote the candidate at P99 x1.25 only if it gives
+no more alarms than the live model (P95 x1) in the quiet and admin windows AND catches every demo fault the live
+model catches. Otherwise keep the live model.
+
+Windows (UTC):
+  quiet     2026-12-10 20:40 -> 2026-12-11 05:02   VMs and agents started ~20:20; owner kept them idle
+  admin     2026-12-11 05:02 -> 05:22               SSH login, ls -la, df -h, top, apt list --installed, nano on each VM
+                                                    (VM1 05:07:16-05:10:09, VM2 05:12:26-05:14:36, VM3 05:15:56-05:17:43 by date -u;
+                                                    VM1 session started a few minutes before its first date -u)
+  network   05:25:02 -> 05:29:03 (+5 min scored)    InfraServer01, inject_faults.py _worker net --mbps 20
+  cpu       05:45:55 -> 05:49:55 (+5 min scored)    InfraServer01, stress-ng --cpu 2 --cpu-load 90
+  combined  06:04:22 -> 06:08:22 (+5 min scored)    InfraServer01, cpu 70 % + 15 % RAM + 10 MB/s network
+
+Real alerts and incidents since 2026-12-10 17:00 UTC (read-only):
+server | type | rule | created | lastSeen | autoResolved | alert | incident | incident resolvedAt
+InfraServer01 | HEARTBEAT_MISSING | Critical Service Crash | 2026-12-10 17:18:11 | 2026-12-10T20:22:43.351Z | 2026-12-10T20:33:00.013Z | RESOLVED | RESOLVED | 2026-12-10 20:33:00.013000
+InfraServer02 | HEARTBEAT_MISSING | Critical Service Crash | 2026-12-10 17:18:12.035000 | 2026-12-10T20:22:44.617Z | 2026-12-10T20:33:00.013Z | RESOLVED | RESOLVED | 2026-12-10 20:33:00.013000
+Hashim-Laptop | HEARTBEAT_MISSING | Critical Service Crash | 2026-12-10 17:18:12.634000 | 2026-12-11T06:18:40.419Z | - | OPEN | OPEN | -
+InfraServer04 | HEARTBEAT_MISSING | Critical Service Crash | 2026-12-10 17:18:13.111000 | 2026-12-11T06:18:40.865Z | - | OPEN | OPEN | -
+InfraServer03 | HEARTBEAT_MISSING | Critical Service Crash | 2026-12-10 17:18:39.702000 | 2026-12-10T20:22:44.170Z | 2026-12-10T20:33:00.013Z | RESOLVED | RESOLVED | 2026-12-10 20:33:00.013000
+InfraServer01 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-10 21:06:47.085000 | 2026-12-10T21:13:43.431Z | 2026-12-10T21:24:00.010Z | RESOLVED | RESOLVED | 2026-12-10 21:24:00.010000
+InfraServer02 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 00:32:47.964000 | 2026-12-11T00:35:14.297Z | 2026-12-11T00:46:00.008Z | RESOLVED | RESOLVED | 2026-12-11 00:46:00.008000
+InfraServer02 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 01:49:12.679000 | 2026-12-11T01:52:13.740Z | 2026-12-11T02:03:00.004Z | RESOLVED | RESOLVED | 2026-12-11 02:03:00.004000
+InfraServer01 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 05:02:42.634000 | 2026-12-11T05:13:16.142Z | 2026-12-11T05:24:00.014Z | RESOLVED | RESOLVED | 2026-12-11 05:24:00.014000
+InfraServer02 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 05:13:48.094000 | 2026-12-11T05:16:46.189Z | 2026-12-11T05:27:00.002Z | RESOLVED | RESOLVED | 2026-12-11 05:27:00.002000
+InfraServer01 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 05:25:16.010000 | 2026-12-11T05:32:45.397Z | 2026-12-11T05:43:00.011Z | RESOLVED | RESOLVED | 2026-12-11 05:43:00.011000
+InfraServer01 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 05:46:23.629000 | 2026-12-11T05:53:17.418Z | 2026-12-11T06:04:00.016Z | RESOLVED | RESOLVED | 2026-12-11 06:04:00.016000
+InfraServer01 | METRIC_THRESHOLD | High CPU alert | 2026-12-11 05:47:35.050000 | 2026-12-11T05:50:05.978Z | 2026-12-11T06:01:00.016Z | RESOLVED | RESOLVED | 2026-12-11 06:01:00.016000
+InfraServer01 | ANOMALY_DETECTION | LSTM Anomaly Detection | 2026-12-11 06:04:48.898000 | 2026-12-11T06:12:14.792Z | - | OPEN | OPEN | -
+
+=================== quiet
+
+LIVE
+  InfraServer02: 990 scored checks
+    P95 x1: 15 checks alarm, 2 alert(s), peak 1.57x thr
+    P99 x1: 5 checks alarm, 2 alert(s), peak 1.23x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.98x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.82x thr
+  InfraServer01: 996 scored checks
+    P95 x1: 7 checks alarm, 1 alert(s), peak 1.15x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.87x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.70x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.58x thr
+  InfraServer03: 996 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.97x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.80x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.64x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.54x thr
+
+CANDIDATE
+  InfraServer02: 990 scored checks
+    P95 x1: 37 checks alarm, 5 alert(s), peak 3.27x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.66x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.53x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.44x thr
+  InfraServer01: 996 scored checks
+    P95 x1: 10 checks alarm, 2 alert(s), peak 1.63x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.88x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.70x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.59x thr
+  InfraServer03: 996 scored checks
+    P95 x1: 74 checks alarm, 9 alert(s), peak 3.49x thr
+    P99 x1: 21 checks alarm, 5 alert(s), peak 2.09x thr
+    P99 x1.25: 12 checks alarm, 4 alert(s), peak 1.67x thr
+    P99 x1.5: 5 checks alarm, 2 alert(s), peak 1.39x thr
+
+=================== admin
+
+LIVE
+  InfraServer02: 40 scored checks
+    P95 x1: 8 checks alarm, 1 alert(s), peak 1.65x thr
+    P99 x1: 2 checks alarm, 1 alert(s), peak 1.29x thr
+    P99 x1.25: 1 checks alarm, 1 alert(s), peak 1.03x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.86x thr
+  InfraServer01: 40 scored checks
+    P95 x1: 16 checks alarm, 1 alert(s), peak 1.80x thr
+    P99 x1: 8 checks alarm, 1 alert(s), peak 1.37x thr
+    P99 x1.25: 3 checks alarm, 1 alert(s), peak 1.10x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.92x thr
+  InfraServer03: 40 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.97x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.81x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.65x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.54x thr
+
+CANDIDATE
+  InfraServer02: 40 scored checks
+    P95 x1: 13 checks alarm, 1 alert(s), peak 4.58x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.92x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.74x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.62x thr
+  InfraServer01: 40 scored checks
+    P95 x1: 23 checks alarm, 1 alert(s), peak 5.50x thr
+    P99 x1: 12 checks alarm, 1 alert(s), peak 2.97x thr
+    P99 x1.25: 10 checks alarm, 1 alert(s), peak 2.38x thr
+    P99 x1.5: 8 checks alarm, 1 alert(s), peak 1.98x thr
+  InfraServer03: 40 scored checks
+    P95 x1: 12 checks alarm, 1 alert(s), peak 3.44x thr
+    P99 x1: 9 checks alarm, 1 alert(s), peak 2.05x thr
+    P99 x1.25: 7 checks alarm, 1 alert(s), peak 1.64x thr
+    P99 x1.5: 4 checks alarm, 1 alert(s), peak 1.37x thr
+
+=================== network
+
+LIVE
+  InfraServer02: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.39x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.30x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.24x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.20x thr
+  InfraServer01: 18 scored checks
+    P95 x1: 16 checks alarm, 1 alert(s), peak 7.76x thr
+    P99 x1: 16 checks alarm, 1 alert(s), peak 5.91x thr
+    P99 x1.25: 16 checks alarm, 1 alert(s), peak 4.73x thr
+    P99 x1.5: 15 checks alarm, 1 alert(s), peak 3.94x thr
+  InfraServer03: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.43x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.36x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.29x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.24x thr
+
+CANDIDATE
+  InfraServer02: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.23x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.05x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.04x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.03x thr
+  InfraServer01: 18 scored checks
+    P95 x1: 16 checks alarm, 1 alert(s), peak 76.72x thr
+    P99 x1: 16 checks alarm, 1 alert(s), peak 41.45x thr
+    P99 x1.25: 16 checks alarm, 1 alert(s), peak 33.16x thr
+    P99 x1.5: 16 checks alarm, 1 alert(s), peak 27.63x thr
+  InfraServer03: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.42x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.25x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.20x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.17x thr
+
+=================== cpu
+
+LIVE
+  InfraServer02: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.39x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.31x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.25x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.21x thr
+  InfraServer01: 17 scored checks
+    P95 x1: 15 checks alarm, 1 alert(s), peak 2.97x thr
+    P99 x1: 15 checks alarm, 1 alert(s), peak 2.26x thr
+    P99 x1.25: 13 checks alarm, 1 alert(s), peak 1.81x thr
+    P99 x1.5: 10 checks alarm, 1 alert(s), peak 1.51x thr
+  InfraServer03: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.41x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.34x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.27x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.22x thr
+
+CANDIDATE
+  InfraServer02: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.28x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.06x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.05x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.04x thr
+  InfraServer01: 17 scored checks
+    P95 x1: 16 checks alarm, 1 alert(s), peak 16.48x thr
+    P99 x1: 15 checks alarm, 1 alert(s), peak 8.90x thr
+    P99 x1.25: 13 checks alarm, 1 alert(s), peak 7.12x thr
+    P99 x1.5: 13 checks alarm, 1 alert(s), peak 5.94x thr
+  InfraServer03: 18 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.74x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.44x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.36x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.30x thr
+
+=================== combined
+
+LIVE
+  InfraServer02: 17 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.45x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.35x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.28x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.24x thr
+  InfraServer01: 18 scored checks
+    P95 x1: 15 checks alarm, 1 alert(s), peak 9.43x thr
+    P99 x1: 15 checks alarm, 1 alert(s), peak 7.18x thr
+    P99 x1.25: 15 checks alarm, 1 alert(s), peak 5.74x thr
+    P99 x1.5: 15 checks alarm, 1 alert(s), peak 4.79x thr
+  InfraServer03: 17 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.36x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.30x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.24x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.20x thr
+
+CANDIDATE
+  InfraServer02: 17 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.50x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.10x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.08x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.07x thr
+  InfraServer01: 18 scored checks
+    P95 x1: 17 checks alarm, 1 alert(s), peak 85.85x thr
+    P99 x1: 16 checks alarm, 1 alert(s), peak 46.39x thr
+    P99 x1.25: 15 checks alarm, 1 alert(s), peak 37.11x thr
+    P99 x1.5: 15 checks alarm, 1 alert(s), peak 30.92x thr
+  InfraServer03: 17 scored checks
+    P95 x1: 0 checks alarm, 0 alert(s), peak 0.27x thr
+    P99 x1: 0 checks alarm, 0 alert(s), peak 0.16x thr
+    P99 x1.25: 0 checks alarm, 0 alert(s), peak 0.13x thr
+    P99 x1.5: 0 checks alarm, 0 alert(s), peak 0.11x thr

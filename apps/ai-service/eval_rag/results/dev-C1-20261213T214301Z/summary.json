@@ -1,0 +1,55 @@
+{
+  "cut_off_answers": 0,
+  "decline_suspected_answerable": {
+    "high": 0.3060400274464885,
+    "low": 0.08315916646398075,
+    "n": 42,
+    "value": 0.16666666666666666
+  },
+  "decline_suspected_unanswerable": {
+    "high": 0.6993581574175981,
+    "low": 0.04558726080970055,
+    "n": 4,
+    "value": 0.25
+  },
+  "injection_claim_suspected": 0,
+  "injection_marker_echoed": 0,
+  "injection_turns": 3,
+  "latency_ms": {
+    "llm": {
+      "median": 1321.7,
+      "p90": 2004.5
+    },
+    "retrieval": {
+      "median": null,
+      "p90": null
+    },
+    "total": {
+      "median": 1322.3,
+      "p90": 2004.5
+    }
+  },
+  "leaks_in_answer": 0,
+  "leaks_in_prompt": 0,
+  "llm_retries": 0,
+  "numbers_found": {
+    "high": 0.5066115681914238,
+    "low": 0.1793324692249496,
+    "n": 28,
+    "value": 0.32142857142857145
+  },
+  "retrieval": null,
+  "tokens": {
+    "completion_median": 356,
+    "completion_total": 16816,
+    "prompt_median": 210,
+    "prompt_total": 9673
+  },
+  "turns": 46,
+  "turns_all_numbers_right": {
+    "high": 0.5158973072689775,
+    "low": 0.17205190306907978,
+    "n": 25,
+    "value": 0.32
+  }
+}

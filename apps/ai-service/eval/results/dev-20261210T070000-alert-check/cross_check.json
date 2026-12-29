@@ -1,0 +1,209 @@
+{
+ "excluded_rules": [
+  "High Load Alert"
+ ],
+ "firing_starts_without_alert": [],
+ "inputs": {
+  "alerts": {
+   "file": "dev-20261210T070000-alerts.json",
+   "rows": 4,
+   "sha256": "4367ecbb3498a2558eeea61100ca6898c0279639e279b4971924659e1faab60d"
+  },
+  "code": {
+   "eval/baseline_rules.py": "455078f48b87494bfb2d4d664712da360894f0812697bc03cb0c0f75c50004c9",
+   "eval/cross_check.py": "d622e6f0206b34d589219f3f7e91eca62f7a0463b71385a67b892c3326ed33cc",
+   "eval/evaluate.py": "39b8ac19b3f8546133d71b908923fb12ce1492de52c84a3f097ed39244ae47e8"
+  },
+  "snapshot": {
+   "file": "dev-20261210T070000.csv",
+   "sha256": "5e38c397ebe34a86146a61422d80a1773aac653cf14e65d149b8e706f69e74fe"
+  },
+  "static_rules": {
+   "approved_utc_date": "2026-12-10",
+   "file": "static_rules.json",
+   "rules": 5,
+   "sha256": "d786109db6c69ca07c6e3d56c6ec56a46b6cd6aee7c1d810085390b98c7d6cb2"
+  }
+ },
+ "notes": [
+  "Checks every 30 s at :00 and :30 of the API clock in (T0, end] per server, as the live engine runs.",
+  "Check A: a real alert is explained when its rule fires on its server at the check before its creation time or at the creation time itself (live reads the rows a moment after the check), and the threshold stored in the alert equals the approved one.",
+  "Check B: a simulated firing start is 'raised' when a real alert was created by the same check or the one before or after it (in [start - 30 s, start + 60 s)), 'suppressed' when an earlier alert of the same rule and server was still open (status OPEN today, or resolved after the firing start), otherwise it is a mismatch.",
+  "Alert open times are approximate: the database keeps only an incident's latest resolve time, and reopening an incident sets its alerts back to OPEN.",
+  "The live engine only ran while the API ran; metrics are stored by the API, so periods with metric rows are periods in which the rule engine was running."
+ ],
+ "per_rule": {
+  "High CPU alert": {
+   "InfraServer01": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 163,
+    "firing_starts": 3,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 3
+   },
+   "InfraServer02": {
+    "checks": 12928,
+    "explained": 1,
+    "firing_checks": 7,
+    "firing_starts": 2,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 1,
+    "real_alerts": 1,
+    "suppressed": 1
+   },
+   "InfraServer03": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 3,
+    "firing_starts": 1,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 1
+   }
+  },
+  "High Disk Usage": {
+   "InfraServer01": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer02": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer03": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   }
+  },
+  "High Memory Alert": {
+   "InfraServer01": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer02": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer03": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   }
+  },
+  "High process count": {
+   "InfraServer01": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer02": {
+    "checks": 12928,
+    "explained": 0,
+    "firing_checks": 0,
+    "firing_starts": 0,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 0,
+    "real_alerts": 0,
+    "suppressed": 0
+   },
+   "InfraServer03": {
+    "checks": 12928,
+    "explained": 1,
+    "firing_checks": 17,
+    "firing_starts": 2,
+    "no_alert": 0,
+    "not_simulated": 0,
+    "raised": 1,
+    "real_alerts": 1,
+    "suppressed": 1
+   }
+  }
+ },
+ "ranges": {
+  "InfraServer01": [
+   "2026-12-05T19:16:26.997000",
+   "2026-12-10T07:00:00"
+  ],
+  "InfraServer02": [
+   "2026-12-05T19:16:18.206000",
+   "2026-12-10T07:00:00"
+  ],
+  "InfraServer03": [
+   "2026-12-05T19:16:24.972000",
+   "2026-12-10T07:00:00"
+  ]
+ },
+ "real_alerts_not_simulated": [],
+ "rules": [
+  "High CPU alert",
+  "High Disk Usage",
+  "High Memory Alert",
+  "High process count"
+ ],
+ "schema": 1,
+ "totals": {
+  "explained": 2,
+  "firing_starts": 8,
+  "no_alert": 0,
+  "not_simulated": 0,
+  "raised": 2,
+  "real_alerts": 2,
+  "suppressed": 6
+ },
+ "verdict": "match"
+}
