@@ -10,7 +10,7 @@ Active development — Final Year Project (FYP), Air University Islamabad. Core 
 
 ## Architecture
 
-- **`apps/web`** — Next.js 15 + Tailwind + shadcn/ui dashboard
+- **`apps/web`** — Next.js 16 + Tailwind + shadcn/ui dashboard
 - **`apps/api`** — NestJS (Fastify) backend: auth, multi-tenancy, RBAC, organizations, servers, SIEM rule engine, anomaly/RAG proxies, API-usage middleware
 - **`apps/ai-service`** — Python FastAPI: LSTM-Autoencoder anomaly detection, RAG-based AI incident assistant
 - **`apps/agent`** — Lightweight Python agent (psutil) on monitored servers, pushing metrics via API key; also ships real SSH auth-log and sudo-command events
@@ -74,7 +74,7 @@ A redesigned pipeline (`assistant/`, switched on with `ASSISTANT_PIPELINE=v2`; t
 pnpm install
 pnpm dev
 ```
-Runs all three apps concurrently: web (`:3000`), api (`:3001`), ai-service (`:8001` in this dev environment).
+Runs all three apps concurrently: web (`:3000`), api (`:3001`), ai-service (`:8000`).
 
 See `apps/api/.env.example`, `apps/web/.env.local` (create from example), `apps/agent/.env.example`, and `apps/ai-service/.env.example` for required environment variables — including `GROQ_API_KEY` (free tier, console.groq.com) for the RAG assistant.
 
