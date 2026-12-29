@@ -3,7 +3,7 @@
 Cycle 1 baseline: `develop` @ `c1f7b6a` = identical code to `main` @ `ca86cfa`; the system test (SYSTEM_TEST_REPORT.md) ran `main` itself. DEF-01..DEF-45 were found there.
 Status column: the state on **`team-dev` on 2026-10-06**, after the fixes the team lead
 approved (see [FIX_VERIFICATION_REPORT.md](FIX_VERIFICATION_REPORT.md)). DEF-46..DEF-54 were
-found while fixing and testing `team-dev`.
+found while fixing and testing `team-dev`. DEF-01, DEF-02 and DEF-38 were updated on 2026-12-29.
 
 Every product defect still open or partly fixed has an automated known-defect test
 (Jest `it.failing` / pytest `xfail(strict=True)`) that encodes the *correct* behaviour,
@@ -20,26 +20,27 @@ converted into a normal regression test.
 > Security note: this repository is public. Credential details for DEF-01/DEF-02 were
 > shared privately with the team lead and are intentionally omitted here.
 
-## Summary (`team-dev`, 2026-10-08)
+## Summary (`team-dev`, 2026-10-08; DEF-01, DEF-02 and DEF-38 updated 2026-12-29)
 
 | Severity | Total | Fixed | Partly fixed | Open | Not applicable |
 |---|---|---|---|---|---|
-| Critical | 3 | 1 | 0 | 2 (DEF-01, DEF-38) | 0 |
-| High | 7 | 6 | 0 | 1 (DEF-02) | 0 |
+| Critical | 3 | 3 | 0 | 0 | 0 |
+| High | 7 | 7 | 0 | 0 | 0 |
 | Medium | 27 | 24 | 2 (DEF-12, DEF-29) | 1 | 0 |
 | Low | 18 | 11 | 0 | 7 | 0 |
-| **Total** | **55** | **42** | **2** | **11** | **0** |
+| **Total** | **55** | **45** | **2** | **8** | **0** |
 
 "Fixed" = the fix is a commit on `team-dev` and its proof test passes (or, for UI-only
-fixes, code review, because the frontend has no test runner yet). "Live" in the evidence
+fixes, code review, because the frontend has no test runner yet). DEF-01 and DEF-02 were
+fixed by changing the secrets, and DEF-38 is proved by the dependency audit. "Live" in the evidence
 column means the defect was also observed on the running system (`main`, system test ST-xx).
 
 ## Defects
 
 | ID | Sev | Area | Title | Evidence (test ID / method) | Status on `team-dev` |
 |---|---|---|---|---|---|
-| DEF-01 | Critical | Security | A database credential exists in public Git history (removed from the current file, not proven rotated) | history scan (details private) | Open — rotation to be confirmed |
-| DEF-02 | High | Security | `apps/api/.env.example` contains real-looking JWT signing secrets; if reused, tokens for any org/role can be forged | static review | Open — still in `.env.example` on `team-dev`; live secrets to be rotated |
+| DEF-01 | Critical | Security | A database credential exists in public Git history (removed from the current file, not proven rotated) | history scan (details private) | **Fixed** (2026-12-29): the leaked password differs from the current one of that role in every `.env` file (compared by SHA-256). Old Neon backup branches deleted or their owner password reset by the owner on 29-12-2026. The old value stays in Git history |
+| DEF-02 | High | Security | `apps/api/.env.example` contains real-looking JWT signing secrets; if reused, tokens for any org/role can be forged | static review | **Fixed**: placeholders since `94c2e85` (2026-12-12); the owner changed the live secrets, and on 2026-12-29 the leaked ones were confirmed different from the current ones. The old values stay in Git history |
 | DEF-03 | High | RBAC | Role hierarchy not enforced: an ADMIN can promote anyone (incl. self) to OWNER, demote the OWNER and issue OWNER invitations; the last OWNER can demote themselves. The UI hides this; the API allows it | RBAC-011..015 | **Fixed** `46a6a49` — RBAC-011..016 pass |
 | DEF-04 | High | Tenant isolation | Mass assignment: `PATCH /rules/:id` accepts any field (`Partial<CreateRuleDto>` is not validated), so `organizationId` can move a rule into another tenant | TENANT-021 | **Fixed** `1610b94`, `4631bcb` — TENANT-020, 021, 025 pass |
 | DEF-05 | High | Tenant isolation / SIEM | Event-based rules also count events with no organization (`OR organizationId IS NULL`): one set of such events raises alerts in **every** tenant and puts another tenant's IPs/e-mails in alert details | SIEM-035 | **Fixed** `75a78ca` — SIEM-035 passes |
@@ -75,7 +76,7 @@ column means the defect was also observed on the running system (`main`, system 
 | DEF-35 | Low | Agent | A network-counter reset yields a negative rate; the API rejects the whole payload, losing that heartbeat | AGENT-MET-005 | Open |
 | DEF-36 | Low | Test code | Scaffold e2e test was Express-based and required a database; always failed | ran suite | **Fixed** `6c27fd8` |
 | DEF-37 | Low | ML | Training writes model artifacts relative to the working directory; inference reads them from the service folder | ML-PRE-008 | **Fixed** `60d0fcd` — ML-PRE-008 passes |
-| DEF-38 | Critical | Dependencies | `next@16.2.10` is affected by advisories incl. unauthenticated RCE on Windows-hosted servers (fixed ≥ 16.3.3) | `pnpm audit --prod` | Open — upgrade prepared in cycle 1, not approved for `team-dev` yet |
+| DEF-38 | Critical | Dependencies | `next@16.2.10` is affected by advisories incl. unauthenticated RCE on Windows-hosted servers (fixed ≥ 16.3.3) | `pnpm audit --prod` | **Fixed** `6ccc493` (2026-12-29): `next` 16.4.6; `pnpm audit --prod` lists no advisory for `next` any more |
 | DEF-39 | Low | Dependencies | `shadcn` (a code-generator CLI) is a production dependency of `web`, adding 23 advisories to the production tree | `pnpm audit --prod` | Open (dependency change, not approved yet) |
 | DEF-40 | Low | Dependencies | `anyio 4.14.1` in the AI service has 3 CVEs (fixed in 4.14.2) | `pip-audit` | Open (dependency change, not approved yet) |
 | DEF-41 | Low | Frontend | Rule "Quick preset" buttons fill a hidden form and never open it — clicking one appears to do nothing | **live ST-07**, code review | **Fixed** `a0a7424` (rules page redesign) — code review |
@@ -96,7 +97,7 @@ column means the defect was also observed on the running system (`main`, system 
 
 ## Suggested fix order (what is left)
 
-1. DEF-01, DEF-02 (rotate secrets — minutes; placeholders in `.env.example`).
-2. DEF-38, DEF-39, DEF-40, DEF-31 — dependency changes, prepared in cycle 1, waiting for approval.
-3. DEF-13, DEF-12 (rest) — login throttling and refresh-token rotation (needs a small design decision: limits, token store).
-4. DEF-23, DEF-29 (rest), DEF-35, DEF-44, DEF-45.
+1. DEF-39, DEF-40, DEF-31 — dependency changes, prepared in cycle 1, waiting for approval; together with the
+   other critical and high audit findings (see SECURITY_TESTING.md), after the 1.0.0 release.
+2. DEF-13, DEF-12 (rest) — login throttling and refresh-token rotation (needs a small design decision: limits, token store).
+3. DEF-23, DEF-29 (rest), DEF-35, DEF-44, DEF-45.

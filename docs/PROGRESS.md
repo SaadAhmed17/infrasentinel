@@ -2,7 +2,7 @@
 
 Current status, verified results, known issues and next steps. Feature history lives in [CHANGELOG.md](../CHANGELOG.md); planned work in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md); rationale in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
 
-**Last updated:** 2026-12-27 · **Branch:** `develop`
+**Last updated:** 2026-12-29 · **Branch:** `develop`
 
 ## Legend
 
@@ -95,7 +95,7 @@ Found by reading the code on 2026-12-05 (K12 onward found later). K3 and K7 were
 | K7 | **Fixed (Stage 1)**: the inference cache reloads when `config.json` changes, and `ARTIFACTS_DIR` is absolute (`lstm_config.py`), with a test | Was: `inference.py` caches models in memory forever, so retrained models need an ai-service restart. `preprocess.py`/`train.py` use the relative path `artifacts/` and must run from `apps/ai-service`. | ai-service |
 | K8 | Low | `PATCH /incidents/:id/status` takes an unvalidated `status` string. An invalid value fails inside Prisma (500), not with a 400. | `incidents.controller.ts` |
 | K9 | Low | Refresh tokens are stateless: no revocation on logout or change password. Tokens live in `localStorage`. **Partly addressed (2026-12-12):** a password *reset* by email now makes every older refresh token invalid (`passwordChangedAt`, D32); access tokens still last up to 15 minutes. | `auth.service.ts`, web |
-| K10 | Low (docs/config) | README says the ai-service runs on `:8001`, but code and `.env.example` use `8000`. README's "9 remaining" attack types lists only 8 names. **Secrets part fixed (2026-12-12):** the `.env.example` files now hold placeholders only. They had held the real JWT secrets (the same as the API's local `.env`), the Neon host and user, and an agent key that no server uses. The repository is public, so the owner rotates the JWT secrets in the local `.env`. A real Neon password is still in git history (commit `ead8090`, July); it differs from the current one. | docs, `.env.example` |
+| K10 | Low (docs/config) | **Port fixed (2026-12-29):** the README said the ai-service runs on `:8001`; it now says `8000`, like the code. README's "9 remaining" attack types lists only 8 names. **Secrets part fixed (2026-12-12):** the `.env.example` files now hold placeholders only. They had held the real JWT secrets (the same as the API's local `.env`), the Neon host and user, and an agent key that no server uses. The repository is public, so the owner rotates the JWT secrets in the local `.env`. A real Neon password is still in git history (commit `ead8090`, July); it differs from the current one. | docs, `.env.example` |
 | K11 | Info | CORS origin is hard-coded to `http://localhost:3000`, and there is no deployment config (only the `chore: prep for Render deployment` commit). | `main.ts` |
 | K12 | Low (found 2026-12-10) | A `METRIC_THRESHOLD` rule "for N s" fires when every reading in the last N s breaches, even when only one reading is in that window (for example right after a data gap or agent restart). There is no minimum number of readings. **Do not change it before the Stage 2 evaluation ends:** the evaluation must match what ran (D27). Fix afterwards, e.g. by requiring a minimum number of readings in the window. **Fixed in code by the team-dev merge (2026-12-12, DEF-15):** the breaching readings must now cover the whole duration (give or take 15 s). Owner decision (2026-12-12): the live engine uses the fixed behaviour. Before the sealed test (after the presentation) the simulator and the real-alert cross-check move to "engine v2" (K12 fix, auto-resolve, restart pause) and the cross-check is re-run (DEVELOPMENT_PLAN.md, Stage 2 next steps 8 and 9). | `rule-engine.service.ts` `evaluateMetricRule` |
 | K13 | Medium (found 2026-12-10) | Alerts never resolve by themselves. An alert stays OPEN until someone resolves its incident, and the rule engine raises no new alert for that rule and server while one is OPEN. So one stale alert silently blocks every later alert: during the dev period, 4 alerts left open since 2026-12-05/07 blocked 6 of 8 static-rule firing starts (real-alert cross-check). **Fixed in code on 2026-12-11 (owner decision, before the presentation; D30):** metric, LSTM-anomaly and heartbeat alerts now auto-resolve once their condition has not been seen for 10 minutes; live after the API restarts. The dev evaluation is unaffected (it reads the saved snapshot and alert file). Before the sealed test, the simulator and the real-alert cross-check must model this ("engine v2", planned after the presentation). | `rule-engine.service.ts`, `incidents.service.ts` |
@@ -640,6 +640,16 @@ The Ledger redesign (branch `claude/ui-redesign-4c49be`, D40) was merged into `t
 - `team-dev` was merged into `develop` in `6170a8b` (the assistant, its evaluation and the security fixes) and `36c3172` (the full-window assistant page).
 - The owner now works directly on `develop`. The teammates work on `team-dev`, which reaches `develop` only through a merge the owner confirms, after green CI.
 - Bigger or risky changes (migrations, redesigns) use a short-lived branch, merged after green CI with the owner's confirmation and then deleted. The full rules are in CLAUDE.md, section 4.
+
+## Next.js upgrade and leaked secrets check (2026-12-29)
+
+Preparation for release 1.0.0, on the short-lived branch `upgrade-nextjs`.
+
+- **Next.js 16.2.10 → 16.4.6** (`6ccc493`, DEF-38): fixes five critical advisories, including code execution without sign-in on Windows-hosted servers. No code change was needed.
+  - Web lint: 0 errors, 2 warnings from a rule that is new in this version (full page reloads in `reset-password/page.tsx` and `api-client.ts`). `tsc` clean, 17 tests passed, build passed.
+  - Production audit: critical 7 → 2, high 67 → 57. The rest is a separate round after the release (see [SECURITY_TESTING.md](sqa/SECURITY_TESTING.md)).
+- **Leaked secrets in Git history** (DEF-01, DEF-02): the old owner password of the main database, the old JWT secrets and an old agent API key all differ from the values in the current `.env` files. No other real secret was found.
+  - Old Neon backup branches deleted or their owner password reset by the owner on 29-12-2026.
 
 ## Merging team-dev into develop (owner's decision, 2026-12-20; done)
 

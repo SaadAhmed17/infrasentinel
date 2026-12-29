@@ -22,7 +22,7 @@ only — never against the team's shared database or any third-party system.
 | API5 Broken Function Level Authorization | every endpoint × 6 roles; anonymous access; route-policy scan | **126/126 pass**, scan passes · **DEF-03** role-hierarchy bypass | **120/120 pass** (20 endpoints on `team-dev`), scan passes; DEF-03 fixed |
 | API6 Unrestricted Access to Sensitive Business Flows | invitations granting OWNER; last-owner removal; account recovery | **DEF-03** | DEF-03 fixed; forgot password gives the same answer for every e-mail (PWR-001) and sends the e-mail in the background, so timing should not reveal accounts either (by design, not measured) |
 | API7 Server Side Request Forgery | no user-controlled outbound URLs found in the API | not applicable (noted) | not applicable |
-| API8 Security Misconfiguration | secrets in repo/history, unauthenticated internal AI service, 500 errors | **DEF-01**, **DEF-02**, **DEF-24**, DEF-20 | DEF-24, DEF-20 fixed; DEF-01, DEF-02 open |
+| API8 Security Misconfiguration | secrets in repo/history, unauthenticated internal AI service, 500 errors | **DEF-01**, **DEF-02**, **DEF-24**, DEF-20 | DEF-24, DEF-20 fixed; DEF-01, DEF-02 fixed 2026-12-29 |
 | API9 Improper Inventory Management | route-policy scan discovers every route automatically | all 31 routes inventoried; public list verified | all 32 routes inventoried; public list verified (incl. forgot/reset password) |
 | API10 Unsafe Consumption of APIs | LLM/AI-service failures, stored content fed to LLM | **DEF-26**, **DEF-27**, **DEF-25** | still open (RAG/LLM changes on hold) |
 
@@ -58,7 +58,11 @@ no string-built SQL with user input was found.
 ## Secrets and configuration
 
 - Git history scan: a database credential was committed and later removed (DEF-01,
-  details private); JWT secrets in `.env.example` (DEF-02). Both still need rotation.
+  details private); JWT secrets in `.env.example` (DEF-02). Both have been
+  changed. On 2026-12-29 every branch, tag and pull request was scanned again: the leaked
+  database password, the JWT secrets and one agent API key all differ from the values in
+  the current `.env` files, and no real Groq key or other real database URL was found.
+  Old Neon backup branches deleted or their owner password reset by the owner on 29-12-2026.
 - Service-to-service authentication (DEF-24 fix): the API sends a shared secret
   (`AI_SERVICE_SHARED_SECRET`, header `x-internal-secret`) on every AI-service call; the
   AI service compares it in constant time, answers 401 to a wrong or missing secret and
@@ -85,6 +89,12 @@ were published since cycle 1. The upgrades prepared in cycle 1 (Next 16.3.8, `sh
 devDependencies, NestJS 11.2.7, `anyio` 4.14.2) are waiting for approval; the CI job
 `dependency-audit` reports the current state on every push. It is report-only: findings
 appear as warnings on the run (full list in the step log) and the job does not fail.
+
+**Update 2026-12-29:** Next.js was upgraded to 16.4.6 (DEF-38 fixed). `pnpm audit --prod` went
+from 161 advisories (7 critical, 67 high) to 131 (2 critical, 57 high), and none is in `next`.
+The two critical ones left are `proxy-addr` (through the API's NestJS packages) and
+`cross-spawn` (through `shadcn`). They and the high ones, such as `fast-uri`, are planned as a
+separate round after the 1.0.0 release.
 
 ## Limitations
 
